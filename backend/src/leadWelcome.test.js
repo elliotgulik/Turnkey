@@ -41,7 +41,7 @@ test('migration is repeatable, isolates configuration and queues each new lead o
  const db=new PGlite();
  try{
  await db.exec(`create role anon;create role authenticated;create role service_role;
- create table public.businesses(id text primary key);create table public.leads(id uuid primary key default gen_random_uuid(),business_id text,payload jsonb not null,source text,created_at timestamptz default now());
+ create table public.businesses(id text primary key);create table public.leads(id bigserial primary key,business_id text,payload jsonb not null,source text,created_at timestamptz default now());
  insert into businesses values('b'),('other');`);
  const sql=fs.readFileSync(new URL('../../supabase/migrations/20261120223607_lead_welcome_messages.sql',import.meta.url),'utf8');
  await db.exec(sql);await db.exec(sql);

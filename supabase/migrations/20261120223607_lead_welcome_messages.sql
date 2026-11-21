@@ -8,7 +8,7 @@ create table if not exists public.lead_welcome_settings (
 create table if not exists public.lead_welcome_messages (
  id uuid primary key default gen_random_uuid(),
  business_id text not null references public.businesses(id) on delete cascade,
- lead_id uuid not null unique references public.leads(id) on delete cascade,
+ lead_id bigint not null unique references public.leads(id) on delete cascade,
  channel text not null check(channel in ('sms','email')),
  settings jsonb not null,
  status text not null default 'queued' check(status in ('queued','sending','accepted','skipped','failed','unknown')),
