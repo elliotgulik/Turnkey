@@ -126,8 +126,8 @@ test('new leads older than 72 hours stay under All while contacted leads belong 
   {id:3,name:'Older contacted',stage:'contacted',createdAt:now-10*86400000},
   {id:4,name:'Unknown date',stage:'new'});
  const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1])).sort();
- f.manager.render();assert.deepEqual(ids(),[1,4]);
- f.scope('new');assert.deepEqual(ids(),[1,4]);
+ f.manager.render();assert.deepEqual(ids(),[1]);
+ f.scope('new');assert.deepEqual(ids(),[1]);
  f.scope('all');assert.deepEqual(ids(),[1,2,4]);
  assert.equal(f.records[1].stage,'new');
 });
@@ -360,4 +360,20 @@ test('square grade badges keep readable labels, reasons and manual overrides acr
   assert.match(f.host.innerHTML,/aria-label="Grade A: Urgent enquiry, tentative: confirm service area and requested services"/);
   f.records.splice(0,f.records.length,{id:2,stage:'new'});f.manager.render();
   assert.match(f.host.innerHTML,/aria-label="Needs review: No usable enquiry details recorded"[^>]*>\?</);
+});
+
+
+test('Recent excludes unknown/future arrivals, responded enquiries and completion evidence without changing saved jobs',()=>{
+ const f=statusFixture(),now=Date.now();f.records.splice(0,f.records.length,
+ {id:1,name:'New',stage:'new',createdAt:now-1000},
+ {id:2,stage:'new',createdAt:now+86400000},
+ {id:3,stage:'new'},
+ {id:4,stage:'new',createdAt:now-1000,completedAt:now-500},
+ {id:5,stage:'new',createdAt:now-1000,jobStatus:'completed'},
+ {id:6,stage:'new',createdAt:now-1000,firstResponseAt:now-500},
+ {id:7,stage:'new',createdAt:now-1000,clientResponded:true});
+ const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1])).sort();
+ f.manager.render();assert.deepEqual(ids(),[1]);
+ f.scope('all');assert.deepEqual(ids(),[1,2,3,6,7]);
+ assert.equal(f.records.length,7);assert.equal(f.records[3].stage,'new');
 });
