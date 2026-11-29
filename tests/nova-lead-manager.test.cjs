@@ -49,7 +49,7 @@ function statusFixture() {
   const handlers = {};
   const store = new Map();
   const records = ['new', 'scheduled', 'won', 'completed', 'paid', 'cancelled', 'lost'].map((stage, id) => ({
-    id, stage, name: `Customer ${id}`, source: 'ServiceM8', total: 100,
+    id, stage, createdAt: Date.now(), name: `Customer ${id}`, source: 'ServiceM8', total: 100,
     nextFollowUpAt: new Date(Date.now() - 86400000).toISOString(),
   }));
   const context = {
@@ -260,7 +260,7 @@ test('switching companies clears lead filters and company-specific dialogs befor
   assert.match(f.host.innerHTML, /nlm-area-dialog/);
   f.context.currentBusinessId = 'another-company';
   // Reused local IDs must not reopen a different company's customer drawer.
-  f.records.splice(0, f.records.length, { id: 0, stage: 'new', source: 'Wix', name: 'Company B enquiry' });
+  f.records.splice(0, f.records.length, { id: 0, stage: 'new', source: 'Wix', name: 'Company B enquiry', createdAt: Date.now() });
   f.manager.render();
   assert.match(f.host.innerHTML, /data-nlm-record="0"/);
   assert.doesNotMatch(f.host.innerHTML, /nlm-record-panel|nlm-area-dialog/);
@@ -281,7 +281,7 @@ test('commercial intake answers receive the commercial grade and match its filte
   assert.equal(m.grade({ formAnswers: [{ label: 'Message', answer: 'Call after business hours' }] }).grade, 'B');
   assert.equal(m.grade({ formAnswers: [{ label: 'Property Type', answer: 'Residential' }] }).grade, 'B');
   const f = statusFixture();
-  f.records.splice(0, f.records.length, { id: 1, stage: 'new', formAnswers: [{ label: 'Property Type', answer: 'Commercial' }] });
+  f.records.splice(0, f.records.length, { id: 1, stage: 'new', createdAt: Date.now(), formAnswers: [{ label: 'Property Type', answer: 'Commercial' }] });
   f.handlers.change({ target: { matches: s => s === '[data-nlm-filter]', dataset: { nlmFilter: 'grade' }, value: 'A' } });
   assert.match(f.host.innerHTML, /data-nlm-record="1"/);
 });
@@ -295,10 +295,10 @@ test('personal dashboard defaults to own assignments and resets on another compa
   {id:'luca',name:'Luca Anderson',aliases:['luca','servicem8:luca']}
  ]};
  f.records.splice(0,f.records.length,
-  {id:11,stage:'new',name:'Elliot customer',assignedSalespersonId:'servicem8:elliot'},
-  {id:12,stage:'new',name:'Luca customer',assignedSalespersonId:'luca'},
-  {id:13,stage:'new',name:'Unassigned customer'},
-  {id:14,stage:'new',name:'Different person',assignedSalespersonId:'different-elliot',salespersonName:'Elliot Gulik'});
+  {id:11,stage:'new',createdAt:Date.now(),name:'Elliot customer',assignedSalespersonId:'servicem8:elliot'},
+  {id:12,stage:'new',createdAt:Date.now(),name:'Luca customer',assignedSalespersonId:'luca'},
+  {id:13,stage:'new',createdAt:Date.now(),name:'Unassigned customer'},
+  {id:14,stage:'new',createdAt:Date.now(),name:'Different person',assignedSalespersonId:'different-elliot',salespersonName:'Elliot Gulik'});
  const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1]));
  const owner=key=>f.handlers.click({target:{closest:selector=>selector==='[data-nlm-owner]'?{dataset:{nlmOwner:key}}:null}});
  f.manager.render();assert.match(f.host.innerHTML,/Elliot’s Leads Dashboard/);assert.deepEqual(ids(),[11]);
@@ -346,7 +346,7 @@ test('partial enquiries get explained tentative grades without changing intake d
 });
 
 test('square grade badges keep readable labels, reasons and manual overrides across surfaces', () => {
-  const f=statusFixture();
+  const f=statusFixture();f.scope('all');
   const record={id:1,stage:'new',name:'Customer <name>',urgency:'ASAP',novaLeadManager:{gradeOverride:'C'}};
   f.records.splice(0,f.records.length,record);
   const before=JSON.stringify(record);f.manager.render();
