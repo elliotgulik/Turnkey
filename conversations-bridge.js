@@ -138,9 +138,12 @@
       if(matches.length!==1)return;
       r=recordFor(matches[0]);
     }
+    const confirmedAt=Date.now();
+    r.responseEvents=[...(r.responseEvents||[]),{type:'email_sent',at:confirmedAt}];
+    r.firstResponseAt=r.firstResponseAt||confirmedAt;
     const mode = payload.document?.mode;
     if(!mode){
-      if(!global.TK_PIPELINE.applyEvent(r,'contacted'))return;
+      global.TK_PIPELINE.applyEvent(r,'contacted');
       await syncRecordToSupabase(r);assertScope(start);
       if(typeof render==='function')render();
       if(typeof renderAll==='function')renderAll();

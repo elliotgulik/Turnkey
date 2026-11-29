@@ -1371,6 +1371,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 <link rel="stylesheet" href="reference-shell.css?v=20261103pdf1">
 <link rel="stylesheet" href="reference-sales.css?v=20261103workflow1">
 <link rel="stylesheet" href="reference-leads.css?v=20261110a">
+<link rel="stylesheet" href="quote-intake.css?v=20261130a">
 </head>
 <body data-session-checking>
 <div id="workspace-loading" class="ux-boot" role="status" aria-live="polite"><img src="icon-192.png" width="48" height="48" alt="TurnKey"><h1>Opening your workspace</h1><p id="workspace-loading-message">Restoring your secure session…</p><button class="btn ghost" id="workspace-retry" hidden onclick="retryWorkspaceSession()">Try again</button></div>
@@ -2471,8 +2472,9 @@ async function sendLifecycleEmail(r,key){
    team_member_joined has no natural per-event "quiet it down" case (it's
    rare and always relevant to an owner) — both still fire, just without a
    dedicated Settings toggle. */
-const ACTIONABLE_NOTIFICATION_TYPES=new Set(['customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
+const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
 const NOTIFICATION_EVENTS=[
+  {key:'new_lead',label:'New leads'},
   {key:'customer_question',label:'Quote questions'},
   {key:'quote_accepted',label:'Quote accepted'},
   {key:'payment_received',label:'Payment received'}
@@ -2771,6 +2773,7 @@ function subscribeNotificationsRealtime(){
 // without building a new one, so this is the honest, currently-achievable
 // scope: the right page, not (yet) the right record within it.
 function notificationTypeToView(type){
+  if(type==='new_lead')return 'leads';
   if(['customer_reply','email_received'].includes(type))return 'inbox';
   if(type==='job_booked')return 'calendar';
   return 'pipeline';
@@ -11220,5 +11223,8 @@ async function retryPendingPhotos(){
 <script src="assets/vendor/qrcode-generator-2.0.4.js"></script>
 <script src="assets/vendor/qrcode-generator-utf8-2.0.4.js"></script>
 <script src="post-job-checklist.js?v=20261116picker1"></script>
+<script src="quote-intake-model.js?v=20261130a"></script>
+<script src="lead-response-tracking.js?v=20261130a"></script>
+<script src="quote-intake.js?v=20261130a"></script>
 </body>
 </html>

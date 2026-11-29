@@ -248,6 +248,7 @@
     }
     const picker=document.getElementById('sales-dialog');
     if(picker&&picker.open&&typeof picker.close==='function')picker.close();
+    if(window.TK_QUOTE_INTAKE?.open)return window.TK_QUOTE_INTAKE.open(recordId);
       if((!r.customerId||!r.jobId)&&typeof syncRecordToSupabase==='function'){
         const biz=currentBusinessId,version=typeof businessSessionVersion!=='undefined'?businessSessionVersion:null;
         try{await syncRecordToSupabase(r);}catch(e){/* handled below as a validation error in the modal */}

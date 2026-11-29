@@ -15,8 +15,8 @@ const ONESIGNAL_API_KEY = process.env.ONESIGNAL_API_KEY || '' // REST API key, n
 
 export const isConfigured = () => !!(ONESIGNAL_APP_ID && ONESIGNAL_API_KEY)
 
-// Customer outcomes and replies only. Reminders remain in task/history views.
-export const ACTIONABLE_NOTIFICATION_TYPES = new Set(['customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
+// New enquiries, customer outcomes and replies. Reminders remain in task/history views.
+export const ACTIONABLE_NOTIFICATION_TYPES = new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
 export const isActionableNotification = type => ACTIONABLE_NOTIFICATION_TYPES.has(type);
 
 
