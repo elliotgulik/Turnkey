@@ -2478,124 +2478,128 @@ export function installSalesPlatform(
   timer.unref();
   const reminderTimer = setInterval(reminders, 60000);
   reminderTimer.unref();
+  // Shared with company-scoped callers; the caller supplies the authorized business ID.
+  async function getMetrics(businessId, { start, end, bucket }) {
+    start = Number(start);
+    end = Number(end);
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start >= end ||
+      end - start > 3660 * 86400000
+    )
+      throw fail("Choose a reporting range shorter than ten years.");
+    const [jobs, customers, quotes, spend] = await Promise.all([
+      allRows(db, "jobs", businessId),
+      allRows(db, "customers", businessId),
+      allRows(db, "quotes", businessId),
+      allRows(db, "sales_spend", businessId),
+    ]);
+    const cs = new Map(customers.map((c) => [c.id, c])),
+      qs = new Map(quotes.map((q) => [q.id, q]));
+    const c = await conn(businessId);
+    const maps = c ? await unwrap(db.from("external_object_mappings").select("local_id,external_uuid,snapshot")
+      .eq("business_id", businessId).eq("connection_generation", c.generation).eq("object_type", "job")) : [];
+    const priceCoverage = { source: "Current ServiceM8 snapshots for linked jobs; saved quote/job totals for other jobs",
+      taxLabel: "Tax basis not specified", linked: 0, currentTotals: 0, unknownTotals: 0 };
+    let records = jobs.filter(j=>!j.details?.testLeadArchivedAt).map((j) => {
+      const c = cs.get(j.customer_id) || {},
+        q = qs.get(j.quote_id);
+      const links = maps.filter(m => m.local_id === j.id);
+      const link = links.length === 1 ? links[0] : null;
+      const latest = link && [j.details?.serviceM8Pricing, link.snapshot?.pricing, link.snapshot?.profile?.pricing]
+        .filter(snapshot => snapshot?.jobUuid === link.external_uuid)
+        .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
+      const pricing = latest && serviceM8Number(latest.total) !== null ? latest : null;
+      if (links.length) {
+        priceCoverage.linked++;
+        if (pricing) priceCoverage.currentTotals++; else priceCoverage.unknownTotals++;
+      }
+      return {
+        ...j.details,
+        jobId: j.id,
+        databaseCreatedAt: j.created_at,
+        quoteId: j.quote_id || j.details?.quoteId || null,
+        serviceM8JobUuid: link?.external_uuid || j.details?.serviceM8JobUuid || null,
+        stage: link?.snapshot?.status === "Unsuccessful" ? "lost" : j.status,
+        name: c.name,
+        source: c.source,
+        total: links.length ? (pricing ? serviceM8Number(pricing.total) : null) : q?.amount ?? j.details?.total ?? 0,
+        // Once a job is unlinked or its snapshot fails the uuid/generation/
+        // tenant check above, only the verified `pricing` (or nothing) may be
+        // read as the current ServiceM8 total downstream (by sales-metrics.js)
+        // — the raw, unverified details.serviceM8Pricing from the initial
+        // spread must never reach it, or a wrong-tenant/stale/mismatched or
+        // no-longer-linked price could be reported as this job's booked
+        // revenue.
+        serviceM8Pricing: pricing || undefined,
+        // A snapshot's tax basis is unknown; historical costs/GST cannot imply
+        // a current margin. These are report-only overrides, never stored edits.
+        ...(links.length ? { opportunityValue: pricing ? serviceM8Number(pricing.total) : 0,
+          gstRegistered: undefined, estimatedMarginPct: undefined } : {}),
+        // Imported rows are inserted today even when their original arrival
+        // date is unknown. A saved quote date is usable; import time is not.
+        createdAt: j.details?.createdAt || (j.details?.importedFrom === "servicem8" ? q?.created_at || null : j.created_at),
+      };
+    });
+    records = LEAD_IDENTITY.selectRepresentatives(records,businessId);
+    const settings = await unwrap(
+      db
+        .from("sales_settings")
+        .select("probabilities")
+        .eq("business_id", businessId)
+        .maybeSingle(),
+    );
+    const report = METRICS.comparison(records, {
+      range: { start, end },
+      bucket: ["day", "week", "month"].includes(bucket)
+        ? bucket
+        : "day",
+      spend,
+      probabilities: settings?.probabilities || {},
+    });
+    report.pricing = priceCoverage;
+    const importedRecords = records.filter(record => record.importedFrom === "servicem8");
+    report.dateCoverage = {
+      unknownLeadDates: importedRecords.filter(record => METRICS.leadTime(record) == null).length,
+      unknownQuoteDates: importedRecords.filter(record => ["quoted", "followup"].includes(record.stage) && METRICS.quoteTime(record) == null).length,
+      note: "Imported records without original arrival dates are excluded from lead cohorts. Imported quote stages without sent dates are excluded from date-based quote counts. Import time is not an original arrival, quote or win date.",
+    };
+    if (c) {
+      const wins = records.filter(
+        (r) =>
+          METRICS.won(r) &&
+          METRICS.winTime(r) >= start &&
+          METRICS.winTime(r) < end,
+      );
+      const linked = wins
+        .map((r) => maps.find((m) => m.local_id === r.jobId)?.snapshot)
+        .filter(Boolean);
+      report.invoicedRevenue =
+        linked.length === wins.length &&
+        linked.length > 0 &&
+        linked.every((x) => x.invoicedTotal != null)
+          ? linked.reduce((s, x) => s + x.invoicedTotal, 0)
+          : null;
+      report.collectedRevenue =
+        linked.length === wins.length &&
+        linked.length > 0 &&
+        linked.every((x) => x.collectedTotal != null)
+          ? linked.reduce((s, x) => s + x.collectedTotal, 0)
+          : null;
+      report.financialCoverage =
+        linked.length +
+        " of " +
+        wins.length +
+        " sales have linked ServiceM8 snapshots";
+    }
+    return report;
+  }
   app.get(
     "/api/sales/metrics",
     requireBusiness,
     wrap(async (req, res) => {
-      const start = Number(req.query.start),
-        end = Number(req.query.end);
-      if (
-        !Number.isFinite(start) ||
-        !Number.isFinite(end) ||
-        start >= end ||
-        end - start > 3660 * 86400000
-      )
-        throw fail("Choose a reporting range shorter than ten years.");
-      const [jobs, customers, quotes, spend] = await Promise.all([
-        allRows(db, "jobs", req.businessId),
-        allRows(db, "customers", req.businessId),
-        allRows(db, "quotes", req.businessId),
-        allRows(db, "sales_spend", req.businessId),
-      ]);
-      const cs = new Map(customers.map((c) => [c.id, c])),
-        qs = new Map(quotes.map((q) => [q.id, q]));
-      const c = await conn(req.businessId);
-      const maps = c ? await unwrap(db.from("external_object_mappings").select("local_id,external_uuid,snapshot")
-        .eq("business_id", req.businessId).eq("connection_generation", c.generation).eq("object_type", "job")) : [];
-      const priceCoverage = { source: "Current ServiceM8 snapshots for linked jobs; saved quote/job totals for other jobs",
-        taxLabel: "Tax basis not specified", linked: 0, currentTotals: 0, unknownTotals: 0 };
-      let records = jobs.filter(j=>!j.details?.testLeadArchivedAt).map((j) => {
-        const c = cs.get(j.customer_id) || {},
-          q = qs.get(j.quote_id);
-        const links = maps.filter(m => m.local_id === j.id);
-        const link = links.length === 1 ? links[0] : null;
-        const latest = link && [j.details?.serviceM8Pricing, link.snapshot?.pricing, link.snapshot?.profile?.pricing]
-          .filter(snapshot => snapshot?.jobUuid === link.external_uuid)
-          .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
-        const pricing = latest && serviceM8Number(latest.total) !== null ? latest : null;
-        if (links.length) {
-          priceCoverage.linked++;
-          if (pricing) priceCoverage.currentTotals++; else priceCoverage.unknownTotals++;
-        }
-        return {
-          ...j.details,
-          jobId: j.id,
-          databaseCreatedAt: j.created_at,
-          quoteId: j.quote_id || j.details?.quoteId || null,
-          serviceM8JobUuid: link?.external_uuid || j.details?.serviceM8JobUuid || null,
-          stage: link?.snapshot?.status === "Unsuccessful" ? "lost" : j.status,
-          name: c.name,
-          source: c.source,
-          total: links.length ? (pricing ? serviceM8Number(pricing.total) : null) : q?.amount ?? j.details?.total ?? 0,
-          // Once a job is unlinked or its snapshot fails the uuid/generation/
-          // tenant check above, only the verified `pricing` (or nothing) may be
-          // read as the current ServiceM8 total downstream (by sales-metrics.js)
-          // — the raw, unverified details.serviceM8Pricing from the initial
-          // spread must never reach it, or a wrong-tenant/stale/mismatched or
-          // no-longer-linked price could be reported as this job's booked
-          // revenue.
-          serviceM8Pricing: pricing || undefined,
-          // A snapshot's tax basis is unknown; historical costs/GST cannot imply
-          // a current margin. These are report-only overrides, never stored edits.
-          ...(links.length ? { opportunityValue: pricing ? serviceM8Number(pricing.total) : 0,
-            gstRegistered: undefined, estimatedMarginPct: undefined } : {}),
-          // Imported rows are inserted today even when their original arrival
-          // date is unknown. A saved quote date is usable; import time is not.
-          createdAt: j.details?.createdAt || (j.details?.importedFrom === "servicem8" ? q?.created_at || null : j.created_at),
-        };
-      });
-      records = LEAD_IDENTITY.selectRepresentatives(records,req.businessId);
-      const settings = await unwrap(
-        db
-          .from("sales_settings")
-          .select("probabilities")
-          .eq("business_id", req.businessId)
-          .maybeSingle(),
-      );
-      const report = METRICS.comparison(records, {
-        range: { start, end },
-        bucket: ["day", "week", "month"].includes(req.query.bucket)
-          ? req.query.bucket
-          : "day",
-        spend,
-        probabilities: settings?.probabilities || {},
-      });
-      report.pricing = priceCoverage;
-      const importedRecords = records.filter(record => record.importedFrom === "servicem8");
-      report.dateCoverage = {
-        unknownLeadDates: importedRecords.filter(record => METRICS.leadTime(record) == null).length,
-        unknownQuoteDates: importedRecords.filter(record => ["quoted", "followup"].includes(record.stage) && METRICS.quoteTime(record) == null).length,
-        note: "Imported records without original arrival dates are excluded from lead cohorts. Imported quote stages without sent dates are excluded from date-based quote counts. Import time is not an original arrival, quote or win date.",
-      };
-      if (c) {
-        const wins = records.filter(
-          (r) =>
-            METRICS.won(r) &&
-            METRICS.winTime(r) >= start &&
-            METRICS.winTime(r) < end,
-        );
-        const linked = wins
-          .map((r) => maps.find((m) => m.local_id === r.jobId)?.snapshot)
-          .filter(Boolean);
-        report.invoicedRevenue =
-          linked.length === wins.length &&
-          linked.length > 0 &&
-          linked.every((x) => x.invoicedTotal != null)
-            ? linked.reduce((s, x) => s + x.invoicedTotal, 0)
-            : null;
-        report.collectedRevenue =
-          linked.length === wins.length &&
-          linked.length > 0 &&
-          linked.every((x) => x.collectedTotal != null)
-            ? linked.reduce((s, x) => s + x.collectedTotal, 0)
-            : null;
-        report.financialCoverage =
-          linked.length +
-          " of " +
-          wins.length +
-          " sales have linked ServiceM8 snapshots";
-      }
-      res.json(report);
+      res.json(await getMetrics(req.businessId, req.query));
     }),
   );
   // Mounted before the legacy router: connection writes must use the tenant-safe adapter.
@@ -2605,6 +2609,7 @@ export function installSalesPlatform(
       .json({ error: "Use the sales Connections integration endpoints." }),
   );
   return {
+    getMetrics,
     tick,
     reminders,
     scheduleAutomaticFollowups,

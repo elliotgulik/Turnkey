@@ -1932,6 +1932,56 @@ test('full import: database failures never stamp completion and retries preserve
 });
 
 const metricsRange={start:Date.parse('2026-10-01T00:00:00Z'),end:Date.parse('2026-11-01T00:00:00Z')};
+test('metrics helper scopes every input to the business and route retains business middleware',async()=>{
+  const tables={jobs:[],customers:[],quotes:[],sales_spend:[],sales_settings:[],servicem8_connections:[],external_object_mappings:[]};
+  for(const [business_id,total,generation] of [['A',120,id(2)],['B',980,id(3)]]){
+    // Deliberately shared local IDs expose any unscoped joins or settings reads.
+    const pricing=serviceM8PricingSnapshot({uuid:id(9004),total_invoice_amount:String(total)},[]);
+    tables.jobs.push({id:id(9001),business_id,customer_id:id(9002),quote_id:id(9003),status:'won',
+      created_at:'2026-10-02T00:00:00Z',details:{acceptedAt:'2026-10-05T00:00:00Z'}});
+    tables.customers.push({id:id(9002),business_id,name:business_id,source:business_id});
+    tables.quotes.push({id:id(9003),business_id,amount:total+50});
+    tables.sales_spend.push({id:id(9005),business_id,source:business_id,amount:total/10,spent_at:'2026-10-03T00:00:00Z'});
+    tables.sales_settings.push({business_id,probabilities:{quoted:total/1000}});
+    tables.servicem8_connections.push({business_id,generation});
+    tables.external_object_mappings.push({business_id,connection_generation:generation,object_type:'job',
+      local_id:id(9001),external_uuid:id(9004),snapshot:{pricing,invoicedTotal:total+1,collectedTotal:total-1}});
+  }
+  let middlewareCalls=0;
+  const {worker,route}=setup(database(tables),undefined,{requireBusiness:(req,res,next)=>{
+    middlewareCalls++;req.businessId='A';return next();
+  }});
+  for(const businessId of ['A','B']){
+    const isolated=Object.fromEntries(Object.entries(tables).map(([table,rows])=>
+      [table,rows.filter(row=>row.business_id===businessId)]));
+    const expected=await setup(database(isolated)).worker.getMetrics(businessId,{...metricsRange,bucket:'week'});
+    const actual=await worker.getMetrics(businessId,{...metricsRange,bucket:'week'});
+    assert.deepEqual(actual,expected);
+    assert.equal(actual.bookedSales,businessId==='A'?120:980);
+  }
+  const query={start:String(metricsRange.start),end:String(metricsRange.end),bucket:'week',businessId:'B'};
+  const res=await route('GET','/api/sales/metrics',{query});
+  assert.equal(middlewareCalls,1);
+  assert.equal(res.statusCode,200);
+  assert.deepEqual(res.body,await worker.getMetrics('A',query));
+});
+
+test('metrics helper preserves range validation and bucket fallback before database reads',async()=>{
+  let reads=0;
+  const db=database(),from=db.from;
+  db.from=table=>{reads++;return from(table);};
+  const {worker,route}=setup(db);
+  for(const query of [{},{start:'invalid',end:metricsRange.end},{start:1,end:1},
+    {start:2,end:1},{start:0,end:3660*86400000+1}]){
+    await assert.rejects(worker.getMetrics('A',query),{status:400,publicMessage:'Choose a reporting range shorter than ten years.'});
+    const res=await route('GET','/api/sales/metrics',{businessId:'A',query});
+    assert.equal(res.statusCode,400);
+  }
+  assert.equal(reads,0);
+  assert.deepEqual(await worker.getMetrics('A',{...metricsRange,bucket:'unsupported'}),
+    await worker.getMetrics('A',{...metricsRange,bucket:'day'}));
+});
+
 test('analytics coalesces repeated intake without collapsing separate customer jobs',async()=>{
   const details={externalSource:'wix',externalId:'same-submission',createdAt:'2026-10-03T00:00:00Z'};
   const jobs=[{id:id(4501),business_id:'A',customer_id:id(4500),status:'new',details:{...details,total:0}},
@@ -1939,8 +1989,9 @@ test('analytics coalesces repeated intake without collapsing separate customer j
     {id:id(4503),business_id:'A',customer_id:id(4500),quote_id:id(4505),status:'quoted',details:{...details,externalId:'different-submission',total:300}}];
   const db=database({jobs,customers:[{id:id(4500),business_id:'A',name:'One Customer',source:'Wix'}],
     quotes:[{id:id(4504),business_id:'A',amount:465},{id:id(4505),business_id:'A',amount:300}]});
-  const before=structuredClone(jobs),{route}=setup(db);
+  const before=structuredClone(jobs),{route,worker}=setup(db);
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);
   assert.equal(res.body.leads,2);
   assert.deepEqual(jobs,before);
@@ -1956,8 +2007,9 @@ test('full import: analytics uses verified current prices including zero without
       customers:[{id:id(4403),business_id:'A',source:'Wix'}],external_object_mappings:[{
         business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4401),snapshot:{profile:{pricing:snapshot}}}]});
     const before=structuredClone({job,quote});
-    const {route}=setup(db);
+    const {route,worker}=setup(db);
     const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
     assert.equal(res.statusCode,200);assert.equal(res.body.bookedSales,total);
     assert.equal(res.body.source[0].revenue,total);
     assert.equal(res.body.estimatedProfit,null);assert.equal(res.body.costCoverage.known,0);
@@ -1975,15 +2027,18 @@ test('full import: analytics rejects wrong UUID/generation/tenant snapshots and 
     {business_id:'A',connection_generation:id(999),object_type:'job',local_id:job.id,external_uuid:id(4501),snapshot:{profile:{pricing:snapshot}}},
     {business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4503),snapshot:{profile:{pricing:snapshot}}},
   ]});
-  const {route}=setup(db);
+  const {route,worker}=setup(db);
   let res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.cohortWonValue,0);
   assert.equal(res.body.unknownWinDates,1);assert.equal(res.body.pricing.unknownTotals,1);
   db.tables.external_object_mappings.pop();
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.cohortWonValue,123,'unlinked saved total remains available');assert.equal(res.body.pricing.linked,0);
   db.fail=(table,op)=>table==='external_object_mappings'&&op==='select';
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,503);assert.equal(res.body.bookedSales,undefined);
 });
 
@@ -1995,11 +2050,13 @@ test('full import: analytics prefers the newest verified snapshot and never fall
   const mapping={business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4601),
     snapshot:{profile:{pricing:old},pricing:current}};
   const db=database({servicem8_connections:[privateConnection()],jobs:[job],external_object_mappings:[mapping]});
-  const {route}=setup(db);
+  const {route,worker}=setup(db);
   let res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.pricing.currentTotals,1);
   mapping.snapshot.pricing=serviceM8PricingSnapshot({uuid:id(4601)},[],{updatedAt:'2026-10-03T00:00:00Z'});
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.pricing.unknownTotals,1);
 });
 
@@ -2007,8 +2064,9 @@ test('full import: undated historical imports never become leads or quotes on da
   const jobs=['quoted','won','completed'].map((status,index)=>({id:id(4701+index),business_id:'A',status,
     created_at:'2026-10-15T00:00:00Z',details:{importedFrom:'servicem8',total:100}}));
   const original=structuredClone(jobs);
-  const {route}=setup(database({jobs}));
+  const {route,worker}=setup(database({jobs}));
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);
   assert.equal(res.body.leads,0);assert.equal(res.body.newLeads,0);
   assert.equal(res.body.quotes,0);assert.equal(res.body.bookedSales,0);
@@ -2030,8 +2088,9 @@ test('full import: original arrival and saved quote creation dates remain usable
   ];
   const quotes=[{id:id(4812),business_id:'A',created_at:'2026-09-02T00:00:00Z'},
     {id:id(4813),business_id:'A',created_at:'2026-10-03T00:00:00Z'}];
-  const {route}=setup(database({jobs,quotes}));
+  const {route,worker}=setup(database({jobs,quotes}));
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);assert.equal(res.body.leads,3);assert.equal(res.body.newLeads,2);
   assert.equal(res.body.quotes,1,'only the real sent date counts; quote creation is not a sent date');
   assert.equal(res.body.dateCoverage.unknownLeadDates,0);
@@ -2043,7 +2102,8 @@ test('metrics exclude database-trigger import win dates but retain independently
  const inserted='2026-10-15T00:00:00Z',stamp=Date.parse(inserted);
  const jobs=[{id:id(4991),business_id:'A',status:'completed',created_at:inserted,details:{importedFrom:'servicem8',wonAt:stamp+0.137,total:88000}},
  {id:id(4992),business_id:'A',status:'completed',created_at:inserted,details:{importedFrom:'servicem8',wonAt:stamp,acceptedAt:'2026-10-05T00:00:00Z',total:500}}];
- const {route}=setup(database({jobs}));const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+ const {route,worker}=setup(database({jobs}));const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
  assert.equal(res.statusCode,200);assert.equal(res.body.bookedSales,500);assert.equal(res.body.unknownWinDates,1);
 });
 
