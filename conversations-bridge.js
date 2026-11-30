@@ -43,12 +43,12 @@
     // buildDocPDF is the existing customer-facing renderer. Give it only its
     // public inputs, never internal costs, margins, notes or attachments.
     const out = {};
-    for (const k of ['id', 'name', 'email', 'phone', 'address', 'suburb', 'total', 'gstRegistered', 'stage', 'dueDate', 'quotePublicToken', '_mapSnapshotDataUrl', '_mapSnapshotWidth', '_mapSnapshotHeight', 'areaPolys']) {
+    for (const k of ['id', 'name', 'email', 'phone', 'address', 'suburb', 'total', 'gstRegistered', 'stage', 'dueDate', 'quotePublicToken']) {
       if (r[k] !== undefined) out[k] = structuredClone(r[k]);
     }
     out.services = (r.services || []).map(line => {
       const safe = {};
-      for (const k of ['svc', 'qty', 'customRate', 'fixedPrice', 'priceSnapshot', 'roofType', 'storeys', 'sides']) if (line[k] !== undefined) safe[k] = structuredClone(line[k]);
+      for (const k of ['svc', 'label', 'pricingMode', 'unit', 'unitPrice', 'qty', 'customRate', 'fixedPrice', 'priceSnapshot', 'roofType', 'storeys', 'sides']) if (line[k] !== undefined) safe[k] = structuredClone(line[k]);
       return safe;
     });
     out.payments = (r.payments || []).map(p => ({ amount: Number(p.amount) || 0 }));
@@ -97,12 +97,9 @@
     const cacheKey = [start.generation, start.businessId, start.userId, mode, r.id, fingerprint].join(':');
     const cached = documentCache.get(cacheKey);
     if (cached) return { record: r, start, attachment: { ...cached } };
-    // Reopening an unchanged quote must not wait for map imagery a second time.
-    if (typeof preloadMapSnapshot === 'function') {
-      await preloadMapSnapshot(r); assertScope(start);
-    }
-    if (recordFor(r.id) !== r) throw Error('The opportunity changed. Select it again.');
-    if (global.TK_MAP_SNAPSHOT?.getAreas(r.areaPolys).length && !r._mapSnapshotDataUrl) throw Error('The property outline could not be prepared. Please retry. Nothing was sent.');
+    // Customer PDFs contain services and prices only; no map fetch is required.
+    assertScope(start);
+    if(recordFor(r.id)!==r)throw Error('The opportunity changed. Select it again.');
     const safe = publicRecord(r);
     // Actual helper contract: buildDocPDF(mode, record, 'base64') returns raw
     // base64; its default returns a Blob and is intentionally not used here.

@@ -2328,3 +2328,9 @@ test('custom public service metadata is token scoped, read only, cost private an
  res=await get(token);assert.equal(res.body.services[0].label,'Move furniture');
  const history=await route('GET','/api/sales/quotes/:quoteId/history',{...owner,params:{quoteId}});assert.equal(history.body.versions[0].snapshot.details.services[0].unitPrice,20.01);assert.equal(history.body.versions[0].snapshot.details.services[0].fixedPrice,40.02);assert.doesNotMatch(JSON.stringify(history.body),/customCost|98765|estCost/);
 });
+
+test('missing saved GST returns an actionable conflict and never queues or transfers',async()=>{
+ const f=quoteHandoffFixture();delete f.db.tables.jobs[0].details.gstRegistered;delete f.version.snapshot.details.gstRegistered;
+ const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(res.statusCode,409);assert.match(res.body.error,/GST snapshot/);assert.equal(f.calls.length,0);assert.equal(f.db.tables.integration_tasks,undefined);
+});

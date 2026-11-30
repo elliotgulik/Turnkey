@@ -31,7 +31,8 @@ location.replace('/reset-password.html'+location.search+location.hash);
      unset (initOneSignal() below just never calls OneSignal.init() in that
      case), so this stays a plain unconditional tag like every other CDN
      dependency above rather than something injected at runtime. -->
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer integrity="sha384-2wnYx15rQsmZrVtmmzEUBNLXYS2jTxPuN8lwiPLUeI8nlS64/CZ3ucrOrKx0eD17" crossorigin="anonymous"></script>
+<script>window.OneSignalDeferred=window.OneSignalDeferred||[];</script>
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer crossorigin="anonymous"></script>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2e9486">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1774,7 +1775,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
   <div class="modal-foot"><button class="btn ghost" onclick="closeModal('payment-overlay')">Cancel</button><button class="btn primary" onclick="confirmRecordPayment()">Record payment</button></div>
 </div></div>
 
-<div class="overlay" id="lead-alert-overlay"><div class="modal"><div class="modal-head"><div><h3>New lead alerts</h3><p>Unresponded enquiries from the last three days. Alerts disappear after contact or three days; customer records are kept.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-alert-overlay')">×</button></div><div class="modal-body" id="lead-alert-list"></div></div></div>
+<div class="overlay" id="lead-alert-overlay"><div class="modal"><div class="modal-head"><div><h3>New lead alerts</h3><p>Unresponded enquiries from the last three days. Alerts disappear after contact or three days; customer records are kept.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-alert-overlay')">×</button></div><div class="modal-body"><button type="button" class="btn accent" onclick="enablePushNotifications(this)">Enable phone alerts</button><p class="muted" style="font-size:13px">iPhone: Share → Add to Home Screen, open TurnKey from its icon, then enable alerts.</p><div id="lead-alert-list"></div></div></div></div>
 <div class="overlay" id="notif-overlay"><div class="modal">
   <div class="modal-head"><div><h3>Notifications</h3><p>New enquiries, quote activity, payments — everything TurnKey has alerted you to.</p></div><button class="x" aria-label="Close" onclick="closeModal('notif-overlay')">×</button></div>
   <div class="modal-body"><div id="notif-list"></div></div>
@@ -2385,7 +2386,7 @@ function emailTemplateVars(r,mode){
   const addr=TK_FORMAT.address(r,{fallback:'—'});
   const servicesList=(r.services||[]).map(s=>{
     const v=quoteService(s);
-    return v?TK_PRICING.lineLabel(s)+(s.qty?' ('+s.qty+' '+v.unit+')':''):s.svc;
+    return v?TK_PRICING.lineLabel(s):s.svc;
   }).join(', ')||'—';
   return {
     customer_name:(r.name||'').split(' ')[0]||r.name||'there',
@@ -2592,13 +2593,13 @@ function initOneSignal(){
         console.log('[Push] calling OneSignal.init({appId, serviceWorkerPath:"sw.js", serviceWorkerParam:{scope:"/"}})…');
         await OneSignal.init({appId,serviceWorkerPath:'sw.js',serviceWorkerParam:{scope:'/'}});
         console.log('[Push] OneSignal.init() resolved OK. Current subscription id:',OneSignal.User.PushSubscription.id||'(none yet)','optedIn:',OneSignal.User.PushSubscription.optedIn);
-        pushSubscribed=!!(OneSignal.User.PushSubscription.id);
-        if(pushSubscribed)syncPushSubscription(OneSignal.User.PushSubscription.id);
+        pushSubscribed=!!OneSignal.User.PushSubscription.id&&OneSignal.User.PushSubscription.optedIn===true;
+        if(OneSignal.User.PushSubscription.id)syncPushSubscription(OneSignal.User.PushSubscription.id,pushSubscribed);
         OneSignal.User.PushSubscription.addEventListener('change',(event)=>{
           const id=event&&event.current&&event.current.id;
           console.log('[Push] PushSubscription "change" event — id:',id||'(none)','optedIn:',event&&event.current&&event.current.optedIn);
-          pushSubscribed=!!id;
-          if(id)syncPushSubscription(id);
+          pushSubscribed=!!id&&event.current.optedIn===true;
+          if(id)syncPushSubscription(id,pushSubscribed);
           // The id is often still null right when enablePushNotifications()'s
           // own optIn() call resolves (OneSignal assigns it asynchronously,
           // after this listener already exists) — if Settings is still open
@@ -2648,14 +2649,14 @@ function waitForPushSubscriptionId(timeoutMs){
 // silently reporting success) depend on knowing whether this actually wrote.
 // Logs the full Supabase error (code/message/hint) since an RLS policy
 // blocking this write is otherwise indistinguishable from any other failure.
-async function syncPushSubscription(subscriptionId){
+async function syncPushSubscription(subscriptionId,enabled=true){
   if(!sb||!currentBusinessId||!currentUserId||!subscriptionId){
     console.warn('[Push] syncPushSubscription() skipped — missing a prerequisite:',{hasSupabaseClient:!!sb,currentBusinessId,currentUserId,subscriptionId});
     return false;
   }
   const {error}=await sb.from('notification_subscriptions').upsert({
     business_id:currentBusinessId,user_id:currentUserId,onesignal_subscription_id:subscriptionId,
-    device_type:'web',enabled:true,updated_at:new Date().toISOString()
+    device_type:'web',enabled:enabled===true,updated_at:new Date().toISOString()
   },{onConflict:'onesignal_subscription_id'});
   if(error){console.error('[Push] Supabase upsert to notification_subscriptions FAILED — if this is a permission/policy error, the RLS policy on that table needs to allow an authenticated user to write their own row:',error);return false;}
   console.log('[Push] Supabase upsert to notification_subscriptions OK — subscription id',subscriptionId,'business',currentBusinessId,'user',currentUserId);
@@ -4878,7 +4879,7 @@ function buildDocPDF(mode,r,outputType){
     y+=4.5*Math.max(1,serviceNameLines.length);
     doc.setFont('helvetica','normal');doc.setFontSize(8);
     doc.setTextColor(100,110,120);
-    var sub=s.svc==='windows'?'Service total':s.priceSnapshot!=null||s.fixedPrice!=null?(s.qty+' '+v.unit+' \u00b7 agreed price'):(s.qty+' '+v.unit+' \u00d7 '+TK_FORMAT.money(rate)+'/'+v.unit+(note?' \u00b7 '+note:''));
+    var sub='Service total';
     doc.text(sub,ML,y);
     doc.setTextColor(30,40,50);
     y+=7;
@@ -4901,21 +4902,7 @@ function buildDocPDF(mode,r,outputType){
   doc.text(docMoney(mode==='invoice'?financials.balance:r.total),MR,y,{align:'right'});
   y+=12;
 
-  // Compressed image includes measured outlines and their quantity legend. A labelled
-  // diagram remains available without aerial imagery; use the returned
-  // dimensions so the legend is neither cropped nor stretched in the PDF.
-  if(r._mapSnapshotDataUrl){
-    const snapshotRatio=(r._mapSnapshotHeight>0&&r._mapSnapshotWidth>0)?r._mapSnapshotHeight/r._mapSnapshotWidth:400/640;
-    const imgW=Math.min(TW,120,78/snapshotRatio),imgH=imgW*snapshotRatio;
-    if(y+imgH+4>265){doc.addPage();y=20;}
-    try{
-      doc.setFont('helvetica','bold');doc.setFontSize(7);doc.setTextColor(120,130,140);
-      doc.text('PROPERTY AREA',ML,y);y+=4;
-      const mfmt=/data:image\/(\w+)/.exec(r._mapSnapshotDataUrl);
-      doc.addImage(r._mapSnapshotDataUrl,(mfmt&&mfmt[1]?mfmt[1]:'PNG').toUpperCase(),ML,y,imgW,imgH);
-      y+=imgH+8;
-    }catch(e){console.warn('Map snapshot image failed in PDF',e);}
-  }
+  // Internal measurements and imagery are intentionally omitted from customer documents.
 
   // terms box
   var terms=mode==='quote'?t.quoteTerms:t.invoiceTerms;
@@ -4951,7 +4938,7 @@ function buildDocEmailBody(mode,r){
     var rate=TK_PRICING.effectiveRate(s);
     var amt=s._price!=null?s._price:s.priceSnapshot??TK_PRICING.lineTotal(s);
     var note=lineVariantNote(s);
-    var desc=s.svc==='windows'?TK_PRICING.lineLabel(s):isCustomQuoteLine(s)?TK_PRICING.lineLabel(s)+' ('+s.qty+' '+v.unit+')':s._price!=null?TK_PRICING.lineLabel(s)+' ('+s.qty+' panes)':s.fixedPrice!=null?TK_PRICING.lineLabel(s)+' (fixed price)':TK_PRICING.lineLabel(s)+': '+s.qty+' '+v.unit+' × '+TK_FORMAT.money(rate)+'/'+v.unit+(note?' · '+note:'');
+    var desc=TK_PRICING.lineLabel(s);
     return '  · '+desc+' = '+docMoney(amt);
   }).join('\n');
   var gst=TK_PRICING.gstFromInclusive(r.total).gst;
@@ -4974,16 +4961,7 @@ function docNumber(mode,r){
 // Shared by both quote and invoice documents — the preview uses the same
 // public geometry as the PDF. Prefer a current rendered snapshot; show an
 // immediate measured diagram otherwise.
-function docMapSectionHtml(r){
-  if(!window.TK_MAP_SNAPSHOT)return '';
-  const mapsKey=(window.TURNKEY_CONFIG&&window.TURNKEY_CONFIG.mapsKey)||'';
-  const hasOutline=TK_MAP_SNAPSHOT.getAreas(r.areaPolys).length>0;
-  const cached=mapSnapshotLoads.get(r);
-  const image=cached&&cached.key===mapSnapshotKey(r)&&cached.result;
-  const url=(image&&image.dataUrl)||TK_MAP_SNAPSHOT.buildSvgUrl(r.areaPolys)||TK_MAP_SNAPSHOT.buildUrl(null,mapsKey,{size:'640x400',scale:2,fallbackAddress:TK_FORMAT.address(r)});
-  if(!url)return '';
-  return `<div class="doc-map"><div class="dp-label">${hasOutline?'Property area':'Property'}</div><img src="${url}" alt="${hasOutline?'Property outline and measurements':'Property photo'}" loading="lazy"></div>`;
-}
+function docMapSectionHtml(r){return ''; /* Measurements stay in the internal quote editor. */}
 
 function renderDocHTML(mode,r){
   const t=docTemplate,f=docFinancials(r),esc=escapeHtmlSafe;
@@ -4992,7 +4970,7 @@ function renderDocHTML(mode,r){
   const rows=(r.services||[]).map((s,i)=>{
     const v=quoteService(s);
     const note=lineVariantNote(s),fixed=s.priceSnapshot!=null||s.fixedPrice!=null;
-    return `<tr><td><div class="di-name">${esc(TK_PRICING.lineLabel(s))}</div><div class="di-sub">${esc(s.svc==='windows'?'Service total':s.qty+' '+v.unit+(fixed?' · agreed price':' @ '+docMoney(TK_PRICING.effectiveRate(s))+'/'+v.unit)+(note?' · '+note:''))}</div></td><td class="di-amt">${docMoney(f.lines[i])}</td></tr>`;
+    return `<tr><td><div class="di-name">${esc(TK_PRICING.lineLabel(s))}</div></td><td class="di-amt">${docMoney(f.lines[i])}</td></tr>`;
   }).join('');
   const terms=mode==='quote'?t.quoteTerms:t.invoiceTerms;
   const title=mode==='quote'?'QUOTE':f.taxed?'TAX INVOICE':'INVOICE';
@@ -10745,6 +10723,8 @@ async function persistRecordToSupabase(r){
   r.legacyQuoteMissing=!!(isWon(r)&&!r.quoteId&&r.jobId);
   if(isWon(r)&&!r.jobId)throw new Error('Save a sent quote on this opportunity before marking it won.');
   if(!acceptedDetails&&r.total>0&&r.services?.length&&!r.legacyQuoteMissing){
+    // Freeze tax with the editable quote; accepted snapshots are reconciled above.
+    if(typeof r.gstRegistered!=='boolean')r.gstRegistered=COST_INPUTS.gstRegistered===true;
     const quotePayload={business_id:biz,lead_id:r.customerId,amount:r.total,status:isWon(r)?'accepted':isLost(r)?'declined':r.quoteSentAt?'sent':'draft'};
     if(r.quoteId){
       // The predicate closes the read/update race with public acceptance.

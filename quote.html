@@ -388,7 +388,7 @@ function pubPropertySummary(services){
   if(!services||!services.length)return '';
   const rows=services.map(s=>{
     const svc=s.svc==='custom'&&s.pricingMode==='fixed'?{unit:['item','hour','day'].includes(s.unit)?s.unit:'item'}:TK_PRICING.SERVICES[s.svc]; if(!svc)return '';
-    return `<div class="psum-row"><span class="n">${escapeHtml(TK_PRICING.lineLabel(s))}</span><span class="v">${s.svc==='windows'?'Included':escapeHtml(s.qty)+' '+escapeHtml(svc.unit)}</span></div>`;
+    return `<div class="psum-row"><span class="n">${escapeHtml(TK_PRICING.lineLabel(s))}</span><span class="v">Included</span></div>`;
   }).join('');
   const checks=services.map(s=>{
     const svc=s.svc==='custom'&&s.pricingMode==='fixed'?{unit:['item','hour','day'].includes(s.unit)?s.unit:'item'}:TK_PRICING.SERVICES[s.svc]; if(!svc)return '';
@@ -409,7 +409,7 @@ function pubPriceBreakdown(q){
     const note=(svc.usesRoofType&&s.roofType&&TK_PRICING.ROOF_TYPES[s.roofType])?TK_PRICING.ROOF_TYPES[s.roofType].label
       :(s.svc==='housewash'&&s.storeys&&TK_PRICING.STOREY_TYPES[s.storeys])?TK_PRICING.STOREY_TYPES[s.storeys].label
       :(s.svc==='fence'&&s.sides&&TK_PRICING.FENCE_SIDES[s.sides])?TK_PRICING.FENCE_SIDES[s.sides].label:'';
-    const sub=s.svc==='windows'?'Service total':s.svc==='custom'&&s.pricingMode==='fixed'?s.qty+' '+svc.unit+' · agreed price':s.fixedPrice!=null?'Fixed price':(s.qty+' '+svc.unit+' × '+TK_FORMAT.money(TK_PRICING.effectiveRate(s))+'/'+svc.unit+(note?' · '+note:''));
+    const sub='Service total';
     return `<div class="svc-row"><span class="n">${escapeHtml(TK_PRICING.lineLabel(s))}<span class="note">${escapeHtml(sub)}</span></span><span class="amt">${money(TK_PRICING.lineTotal(s))}</span></div>`;
   }).join('')||'<div class="svc-row"><span class="n">Service details</span><span class="q">as discussed</span></div>';
   const gstSplit=TK_PRICING.gstFromInclusive(q.amount);
@@ -502,8 +502,7 @@ function renderQuote(q){
       ${actionsHtml}
     </div>`;
   document.getElementById('foot').style.display='';
-  if(withGeo.length)pubMountMap(q.areaPolys);
-  else pubMountFallbackImage(cust,q.areaPolys);
+  // Keep measured geometry internal; customer quotes list services and prices only.
 }
 function toggleQuestion(){
   document.getElementById('question-box').classList.toggle('open');

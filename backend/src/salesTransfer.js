@@ -135,9 +135,7 @@ export function approvedLines(snapshot, { mode = "approved" } = {}) {
     remaining -= cents;
     allocated += cents;
     return {
-      name:
-        String(l.label || PUBLIC_SERVICES[l.svc]?.label || PUBLIC_SERVICES[l.svc]?.name || l.svc || "Service").slice(0, 200) +
-        ` (${Number(l.qty) || 0} ${l.svc === "custom" && l.pricingMode === "fixed" ? (["item","hour","day"].includes(l.unit) ? l.unit : "item") : "units"})`,
+      name: String(l.label || PUBLIC_SERVICES[l.svc]?.label || PUBLIC_SERVICES[l.svc]?.name || l.svc || "Service").slice(0, 200),
       quantity: "1",
       price: (cents / 100 / (d.gstRegistered ? 1.15 : 1)).toFixed(6),
       displayed_amount: (cents / 100).toFixed(2),
@@ -221,7 +219,7 @@ export function quotePdf({ reference, business, customer, snapshot, mode = "appr
     pages = [];
   for (let i = 0; i < wrapped.length; i += 45)
     pages.push({ text: wrapped.slice(i, i + 45) });
-  pages.push(...outlinePages(snapshot.details?.areaPolys));
+  // Property measurements remain internal; never append them to customer PDFs.
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "",

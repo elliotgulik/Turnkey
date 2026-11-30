@@ -930,7 +930,8 @@ export function installSalesPlatform(
       if (mode === "quote" && (Number(version.snapshot.amount) !== Number(q.amount) ||
           canonical(quoteDetails(version.snapshot.details)) !== canonical(quoteDetails(job.details))))
         throw fail("Saved quote version is out of date. Save the quote again.", 409);
-      SM.approvedLines(version.snapshot, { mode });
+      try { SM.approvedLines(version.snapshot, { mode }); }
+      catch (error) { throw fail(error.message, 409); }
       const contact = await unwrap(db.from("customers").select("id,name,email,phone,address,suburb")
         .eq("business_id", req.businessId).eq("id", job.customer_id).maybeSingle());
       if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
