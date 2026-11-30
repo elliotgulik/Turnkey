@@ -284,7 +284,7 @@ app.post('/api/leads', leadsRateLimit, async (req, res) => {
       sendNotification(authClient, {
         business_id: payload.business_id,
         type: 'new_lead',
-        title: 'New quote request received',
+        title: 'New quote request',
         message: parts.join(' — '),
         url: '/index.html?open=pipeline'
       }).catch((err) => console.error('new_lead notification failed', err))
