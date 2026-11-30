@@ -423,6 +423,15 @@
       global.TK_CUSTOMER_CONVERSATIONS.mount(host, {
         messages: related, name, email, limited: rows.length === 500,
         onCompose: composeCustomer,
+        onQuote: r && r.services?.length && Number(r.total)>0 ? async () => {
+          assertScope(start);const selected=recordFor(r.id);
+          const opened=await composeDocument('quote',selected);
+          if(opened){
+            if(typeof closeCustomerProfile==='function')closeCustomerProfile();
+            document.querySelector('.nlm-record-panel [data-nlm="close"]')?.click();
+          }
+          return opened;
+        } : null,
         onOpenThread: key => openHistoryThread(start,key),
         onReply: async key => { await openHistoryThread(start,key); assertScope(start); await renderer.reply(); },
         onRefresh: () => renderCustomerHistory(host,{customerId,email,name,recordId})
