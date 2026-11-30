@@ -2741,7 +2741,7 @@ async function sendTestPushNotification(btn){
     if(!window.TK_SALES_PLATFORM?.request)throw Error('Reload TurnKey and try again.');
     const result=await TK_SALES_PLATFORM.request('/api/notifications/send',{method:'POST',body:JSON.stringify({type:'new_lead',title:'TurnKey test notification',message:'Phone alerts are connected. This is a test, not a new lead.',url:'/index.html?open=leads',user_id:currentUserId})});
     if(result.skipped)throw Error(result.skipped==='onesignal_not_configured'?'Push delivery is not configured on the backend.':result.skipped==='no_subscriptions'?'Enable phone alerts on your phone first.':result.skipped==='push_disabled_for_event'?'Enable New leads push in notification settings.':'The test notification was not sent.');
-    if(!result.ok)throw Error('The push provider did not accept the test.');
+    if(!result.ok)throw Error(result.error||'The push provider did not accept the test.');
     toast('Test alert submitted. Check your phone.',6000);
   }catch(error){toast(error.message||'Could not send the test alert.',6000);}
   finally{if(btn?.isConnected){btn.disabled=false;btn.textContent=label;}}
