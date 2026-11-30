@@ -2334,3 +2334,48 @@ test('missing saved GST returns an actionable conflict and never queues or trans
  const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
  assert.equal(res.statusCode,409);assert.match(res.body.error,/GST snapshot/);assert.equal(f.calls.length,0);assert.equal(f.db.tables.integration_tasks,undefined);
 });
+
+test('fixed-price intake can queue and deliver despite newer non-quote engagement metadata',async()=>{
+ const f=quoteHandoffFixture();
+ const services=[{svc:'housewash',label:'House Wash',qty:1,fixedPrice:550,priceSnapshot:550},
+  {svc:'custom',pricingMode:'fixed',label:'Patio furniture',qty:2,unit:'hour',unitPrice:20.01,fixedPrice:40.02}];
+ f.version.snapshot.amount=590.02;f.version.snapshot.details.services=structuredClone(services);
+ f.db.tables.quotes[0].amount='590.02';
+ Object.assign(f.db.tables.jobs[0].details,{services,quoteIntake:{updatedAt:'2026-12-01T00:00:00Z',reminder:'Call tomorrow'},
+  firstOpenedAt:123,responseEvents:[{type:'contact_confirmed',at:456}],estimatedCost:10});
+ const result=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(result.statusCode,202,JSON.stringify(result.body));
+ await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
+ const materials=[...f.objects.entries()].filter(([path])=>path.startsWith('/jobmaterial/')).map(([,row])=>row);
+ assert.equal(materials.length,2);assert.deepEqual(materials.map(m=>m.name),['House Wash','Patio furniture']);
+ assert.equal(materials.reduce((sum,m)=>sum+Math.round(Number(m.displayed_amount)*100),0),59002);
+ assert.match(f.pdfs[0],/590.02/);assert.doesNotMatch(f.pdfs[0],/Call tomorrow|estimatedCost/);
+});
+
+test('draft handoff still rejects changed delivered fields before queueing',async()=>{
+ for(const change of [d=>{d.gstRegistered=false},d=>{d.services[0].fixedPrice=50},
+  d=>{d.services[0].label='Different service'},d=>{d.publicTerms='Changed terms'},
+  d=>{d.jobNotes='Different work'},d=>{d.areaPolys=[{service:'driveway',geoPts:[{lat:1,lng:2}]}]}]){
+  const f=quoteHandoffFixture();change(f.db.tables.jobs[0].details);
+  const result=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+  assert.equal(result.statusCode,409);assert.match(result.body.error,/out of date/);
+  assert.equal(f.db.tables.integration_tasks,undefined);assert.equal(f.calls.length,0);
+ }
+});
+
+test('explicit resend re-arms only its failed immutable handoff without duplicating tasks',async()=>{
+ const f=quoteHandoffFixture(),post=()=>f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal((await post()).statusCode,202);
+ const task=f.db.tables.integration_tasks[0],saved=structuredClone(task.payload);
+ Object.assign(task,{state:'failed',attempts:12,last_error:'ServiceM8 request failed (400).',lease_token:'stale',completed_at:'old'});
+ f.db.tables.integration_tasks.push({business_id:'B',kind:'handoff',dedupe_key:task.dedupe_key,state:'failed',attempts:12});
+ assert.equal((await post()).statusCode,202);
+ assert.equal(f.db.tables.integration_tasks.length,2);assert.equal(task.state,'pending');assert.equal(task.attempts,0);
+ assert.equal(task.last_error,null);assert.equal(task.lease_token,null);assert.equal(task.completed_at,null);
+ assert.deepEqual(task.payload,saved);assert.equal(f.db.tables.integration_tasks[1].state,'failed');
+ for(const state of ['running','succeeded']){
+  Object.assign(task,{state,attempts:3,lease_token:'owned'});await post();
+  assert.equal(task.state,state);assert.equal(task.attempts,3);assert.equal(task.lease_token,'owned');
+ }
+ assert.equal(f.calls.length,0);
+});

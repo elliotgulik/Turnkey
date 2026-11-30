@@ -511,11 +511,20 @@ export function installSalesPlatform(
       synced_at: snapshot.checkedAt }, { onConflict: "business_id,connection_generation,object_type,local_id" }));
     return snapshot;
   }
-  async function enqueue(businessId, kind, key, payload) {
+  async function enqueue(businessId, kind, key, payload, { retryFailed = false } = {}) {
     const { error } = await db
       .from("integration_tasks")
       .insert({ business_id: businessId, kind, dedupe_key: key, payload });
     if (error && error.code !== "23505") throw error;
+    // An explicit resend of the SAME revision used to report "queued" while
+    // leaving its exhausted task failed forever. Re-arm only that failed task;
+    // never reset a running/succeeded task or replace its immutable payload.
+    if (error?.code === "23505" && retryFailed) {
+      await unwrap(db.from("integration_tasks").update({ state: "pending", attempts: 0,
+        lease_until: null, lease_token: null, last_error: null, completed_at: null,
+        next_attempt_at: new Date().toISOString() })
+        .eq("business_id", businessId).eq("kind", kind).eq("dedupe_key", key).eq("state", "failed"));
+    }
     // Wake the worker immediately rather than waiting up to 15s for its next
     // poll — fire-and-forget so an explicit transfer/save request never
     // blocks on (or fails because of) the delivery itself; the task row
@@ -927,8 +936,11 @@ export function installSalesPlatform(
         { publicCode: "LEGACY_REVIEW_REQUIRED",
           ...(typeof job.details?.gstRegistered !== "boolean" ? { missingFields: ["gstRegistered"] } : {}) });
       if (!version) throw fail("Save the quote to create a version before transferring.", 409);
-      if (mode === "quote" && (Number(version.snapshot.amount) !== Number(q.amount) ||
-          canonical(quoteDetails(version.snapshot.details)) !== canonical(quoteDetails(job.details))))
+      // Intake reminders, first-open/response evidence and internal cost caches
+      // are not quote content. Compare the same delivered-content allowlist used
+      // by the worker, retaining price, service, GST, terms and outline checks.
+      if (mode === "quote" && contentFingerprint({ ...version.snapshot, amount: Number(version.snapshot.amount) }) !==
+          contentFingerprint({ ...version.snapshot, amount: Number(q.amount), details: job.details }))
         throw fail("Saved quote version is out of date. Save the quote again.", 409);
       try { SM.approvedLines(version.snapshot, { mode }); }
       catch (error) { throw fail(error.message, 409); }
@@ -939,7 +951,8 @@ export function installSalesPlatform(
       await enqueue(req.businessId, "handoff", [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":"),
         { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
           fingerprint: version.fingerprint, snapshot: version.snapshot,
-          ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) });
+          ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) },
+        { retryFailed: true });
       res.status(202).json({ queued: true });
     }),
   );

@@ -315,7 +315,7 @@
               .slice(0, 8)
               .map(
                 (x) =>
-                  `<div class="sale-row"><div><b>${esc(x.record.name)}</b><small>${esc(x.label || x.to || "Updated")} · ${esc(dates(x.at))}</small></div></div>`,
+                  `<div class="sale-row"><div><b>${esc(x.record.name)}</b><small>${esc(x.label || x.to || "Updated")}${(x.label==='Lead received'||x.to==='new')?' · <span class="sale-response-time">'+esc(window.TK_LEAD_RESPONSE?.responseLabel(x.record)||'Not responded to')+'</span>':''} · ${esc(dates(x.at))}</small></div></div>`,
               )
               .join("")
           : empty("Sales activity will appear as opportunities progress.")

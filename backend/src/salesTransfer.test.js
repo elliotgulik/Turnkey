@@ -1,8 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { quotePdf, approvedLines, SCOPES } from './salesTransfer.js';
+import { quotePdf, approvedLines, SCOPES, request, ServiceM8Error } from './salesTransfer.js';
 const snapshot=()=>({amount:115,details:{gstRegistered:true,services:[{svc:'driveway',qty:10,priceSnapshot:115}]}});
 const pdf=(s,mode='quote')=>quotePdf({reference:'Q-TEST',business:{name:'Test Business'},customer:{name:'Customer'},snapshot:s,mode});
+test('provider failures identify resource and method without exposing request or response data',async()=>{
+ for(const [path,method] of [['/company.json','POST'],['/jobmaterial/private-uuid.json','GET']]){
+  await assert.rejects(request(path,{method,credentials:{apiKey:'SECRET'},body:{name:'PRIVATE CUSTOMER'},
+   fetchImpl:async()=>({ok:false,status:400,text:async()=> 'SECRET PRIVATE CUSTOMER'})}),error=>{
+    assert.ok(error instanceof ServiceM8Error);assert.equal(error.status,400);
+    assert.equal(error.stage,method.toLowerCase()+'_'+path.split('/')[1].split('.')[0]);
+    assert.match(error.message,/request failed \(400\)/);assert.doesNotMatch(error.message,/SECRET|PRIVATE|private-uuid/);return true;
+   });
+ }
+});
 function validPdf(buffer) {
   const source=buffer.toString();const start=Number(/startxref\n(\d+)/.exec(source)[1]);
   assert.equal(buffer.subarray(start,start+4).toString(),'xref');

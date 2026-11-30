@@ -3,6 +3,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const M = require('../quote-intake-model.js');
+test('quote SMS uses exact requested wording, staff first name, company and selected edited totals',()=>{
+  const lines=[{name:'House wash',price:100},{name:'Driveway Cleaning',price:390},{name:'Skip',price:999,selected:false}];
+  const expected="Hey Ken!\nIt's Luca from Nova Exterior. Just getting in-touch about getting your place cleaned up!\n\nHere's what we're looking at:\nHouse wash: $100\nDriveway Cleaning: $390\nTotal: $490 INC GST\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you!\n\nCheers,\nLuca";
+  assert.equal(M.formatMessage({name:'Ken Zhen'},lines,{operator:'Luca Smith',company:'Nova Exterior'}),expected);
+  assert.equal(M.formatMessage({name:'Ken',quoteIntake:{attemptedCall:true}},lines,{operator:'Amy Jones',company:'Fresh Co'}),expected.replaceAll('Luca','Amy').replace('Nova Exterior','Fresh Co').replace('Just getting in-touch','Just tried giving you a quick call'));
+});
+test('unanswered-call marker is the exact final line after reminder or custom details, never added to answered-contact stats',()=>{
+  const r={name:'Ken',quoteIntake:{attemptedCall:true}},before=JSON.stringify(r);
+  assert.match(M.formatDetails(r,[{name:'Deck',price:100}],{reminder:'Follow up later'}),/Follow up later\nDID NOT ANSWER PHONE$/);
+  assert.equal(M.formatDetails(r,[],{template:'{{name}}'}),'Ken\nDID NOT ANSWER PHONE');
+  assert.equal(M.formatDetails(r,[],{template:'{{name}}',attemptedCall:false}),'Ken');
+  assert.equal(JSON.stringify(r),before);assert.equal(r.firstResponseAt,undefined);
+});
+test('selectable pricing catalogue matches patio independently and scoped windows without retired suggestions',()=>{
+  const context={window:{}};vm.runInNewContext(fs.readFileSync(require.resolve('../pricing-engine.js'),'utf8'),context);
+  const c=context.window.TK_PRICING.selectableServices();
+  const matches=M.matchServices({requestedServices:['Patio cleaning','Exterior windows','Solar panels']},c);
+  assert.deepEqual(matches.map(m=>m.serviceId),['patio','windows_exterior','solar']);
+  assert.ok(matches.every(m=>!m.review));
+});
 const question = 'list_cleaning_services_below_(house,_roof,_windows_[outside_or_inside?],_driveway,_patio,_deck,_fence,_solar_panels';
 const catalog = [
   {id:'housewash',name:'House wash'},
@@ -148,7 +168,7 @@ test('model is pure with frozen inputs and loads standalone in browser and Commo
   assert.deepEqual(ids(r,c),['housewash']);
   const context = {window:{}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../quote-intake-model.js'),'utf8'),context);
-  assert.deepEqual(Object.keys(context.window.TK_QUOTE_INTAKE),['originalAnswers','matchServices','formatDetails']);
+  assert.deepEqual(Object.keys(context.window.TK_QUOTE_INTAKE),['originalAnswers','matchServices','formatDetails','formatMessage']);
   assert.equal(context.window.TK_QUOTE_INTAKE.originalAnswers(r)[0].answer,'House wash');
   assert.deepEqual(M.originalAnswers(null),[]);
   assert.deepEqual(M.matchServices(null,c),[]);

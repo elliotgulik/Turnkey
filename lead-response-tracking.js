@@ -88,5 +88,12 @@
       coverage: { received: derived.filter(r => r.receivedAt !== null).length, responded, timed: timed.length },
     };
   }
-  return { derive, summarize };
+  function responseLabel(record){
+    const minutes=derive(record).responseMinutes;
+    if(minutes===null)return 'Not responded to';
+    if(minutes<1)return 'Responded in less than a minute';
+    if(minutes<60){const n=Math.round(minutes);return 'Responded in '+n+' minute'+(n===1?'':'s');}
+    const n=Math.round(minutes/6)/10;return 'Responded in '+n+' hour'+(n===1?'':'s');
+  }
+  return { derive, summarize, responseLabel };
 });

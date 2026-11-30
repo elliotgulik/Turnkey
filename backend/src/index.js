@@ -1,3 +1,4 @@
+import { installLeadEngagement } from './leadEngagement.js'
 import { createServiceM8Router } from './servicem8Routes.js'
 import { installSalesPlatform } from './salesPlatform.js'
 import { installLeadWelcome } from './leadWelcome.js'
@@ -1415,6 +1416,7 @@ installMarketingRoutes(app,{db:authClient,requireBusiness,getMetaRetrievalToken:
   if(!data?.token_enc)return null
   return decodeMetaCredentials(decryptToken(data.token_enc)).retrievalToken
 }})
+installLeadEngagement(app,{db:authClient,requireBusiness})
 installPostJobChecklist(app,{db:authClient,requireBusiness})
 installJobWork(app,{db:authClient,requireBusiness})
 installJobCalendar(app,{db:authClient,requireBusiness,getGoogleCalendarToken,googleConfigured:googleCalendar.isConfigured})

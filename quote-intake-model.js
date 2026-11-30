@@ -67,7 +67,8 @@
     ['house', ['house', 'home', 'housewash', 'house wash', 'house clean', 'exterior wash']],
     ['roof', ['roof', 'roofwash', 'rooftreatment', 'roof wash', 'roof cleaning', 'roof treatment', 'moss removal']],
     ['window', ['window', 'windows', 'windowclean', 'window cleaning']],
-    ['driveway', ['driveway', 'driveways', 'concrete', 'pavers', 'patio']],
+    ['driveway', ['driveway', 'driveways', 'concrete', 'pavers']],
+    ['patio', ['patio', 'patios', 'courtyard']],
     ['deck', ['deck', 'decks', 'decking']],
     ['fence', ['fence', 'fences', 'fencing']],
     ['gutter', ['gutter', 'gutters', 'guttering', 'spouting']],
@@ -241,10 +242,21 @@
     const template = options.template == null ?
       'Name: {{name}}\nPhone: {{phone}}\nEmail: {{email}}\nAddress: {{address}}\nProperty type: {{propertyType}}\nUrgency: {{urgency}}\nReceived: {{received}}\n\nServices & prices (incl. GST):\n{{items}}\nTotal (incl. GST): {{total}}' + (data.reminder ? '\n{{reminder}}' : '') : options.template;
     if (typeof template !== 'string') throw new TypeError('Template must be plain text');
-    return template.replace(/\{\{([^{}]+)\}\}/g, (_, name) => {
+    const output = template.replace(/\{\{([^{}]+)\}\}/g, (_, name) => {
       if (!Object.prototype.hasOwnProperty.call(data,name)) throw new TypeError('Unknown template field: '+name);
       return data[name];
     });
+    return output + ((options.attemptedCall ?? record.quoteIntake?.attemptedCall) ? '\nDID NOT ANSWER PHONE' : '');
   }
-  return {originalAnswers,matchServices,formatDetails};
+  function formatMessage(record,lines,options={}) {
+    const first=text(record?.name||record?.customer?.name).trim().split(/\s+/)[0]||'there';
+    const who=text(options.operator).trim().split(/\s+/)[0]||'the team';
+    const company=text(options.company).trim()||'our team';
+    // Reuse details' edited-price validation and cent arithmetic, not catalog rates.
+    const prices=formatDetails({},lines,{template:'{{items}}\nTotal: {{total}} INC GST',attemptedCall:false})
+      .replace(/^- /gm,'').replace(/\.00(?=\n| INC GST|$)/g,'');
+    const attempted=options.attemptedCall ?? record?.quoteIntake?.attemptedCall;
+    return `Hey ${first}!\nIt's ${who} from ${company}. ${attempted?'Just tried giving you a quick call about getting your place cleaned up!':'Just getting in-touch about getting your place cleaned up!'}\n\nHere's what we're looking at:\n${prices}\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you!\n\nCheers,\n${who}`;
+  }
+  return {originalAnswers,matchServices,formatDetails,formatMessage};
 });

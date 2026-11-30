@@ -116,3 +116,10 @@ test('standalone browser and AMD exports expose pure API', () => {
   vm.runInNewContext(source, { define });
   assert.equal(api.summarize([]).leads, 0);
 });
+
+test('recent activity response labels use confirmed minutes/hours and distinguish unanswered calls',()=>{
+ assert.equal(L.responseLabel({createdAt:at}),'Not responded to');
+ assert.equal(L.responseLabel({createdAt:at,responseEvents:[event('call_attempted',5)]}),'Not responded to');
+ assert.equal(L.responseLabel({createdAt:at,responseEvents:[event('contact_confirmed',30)]}),'Responded in 30 minutes');
+ assert.equal(L.responseLabel({createdAt:at,responseEvents:[event('email_sent',90)]}),'Responded in 1.5 hours');
+});

@@ -66,7 +66,17 @@ export async function request(
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
-  if (!res.ok) throw new ServiceM8Error(res.status, credentials.apiKey ? "api_key" : "oauth");
+  if (!res.ok) {
+    const error = new ServiceM8Error(res.status, credentials.apiKey ? "api_key" : "oauth");
+    // Record the safe resource/method, never provider response bodies, query
+    // strings, UUIDs, credentials or customer fields. Old 400s hid the failing
+    // step completely, making a company/contact/material failure indistinguishable.
+    const resource = path.match(/^\/([a-z0-9_]+)/i)[1].toLowerCase();
+    error.stage = method.toLowerCase() + "_" + resource;
+    if (![401, 403, 429].includes(res.status))
+      error.message = `ServiceM8 ${method.toUpperCase()} ${resource} request failed (${res.status}).`;
+    throw error;
+  }
   const text = await res.text();
   let data = {};
   try {
