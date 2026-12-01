@@ -270,7 +270,7 @@
     const prices=formatDetails({},lines,{template:'{{items}}\nTotal: {{total}} INC GST',attemptedCall:false})
       .replace(/^- /gm,'').replace(/\.00(?=\n| INC GST|$)/g,'');
     const attempted=options.attemptedCall ?? record?.quoteIntake?.attemptedCall;
-    return `Hey ${first}!\nIt's ${who} from ${company}. ${attempted?'Just tried giving you a quick call about getting your place cleaned up!':'Just getting in-touch about getting your place cleaned up!'}\n\nHere's what we're looking at:\n${prices}\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you!\n\nCheers,\n${who}`;
+    return `Hey ${first},\n\nIt's ${who} from ${company}. ${attempted?'Just tried giving you a quick call about getting your place cleaned up.':'Just getting in-touch about getting your place cleaned up.'}\n\nHere's what we're looking at:\n${prices}\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you.\n\nCheers,\n${who}`;
   }
   return {originalAnswers,enquiry,matchServices,formatDetails,formatMessage};
 });

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const M = require('../quote-intake-model.js');
 test('quote SMS uses exact requested wording, staff first name, company and selected edited totals',()=>{
   const lines=[{name:'House wash',price:100},{name:'Driveway Cleaning',price:390},{name:'Skip',price:999,selected:false}];
-  const expected="Hey Ken!\nIt's Luca from Nova Exterior. Just getting in-touch about getting your place cleaned up!\n\nHere's what we're looking at:\nHouse wash: $100\nDriveway Cleaning: $390\nTotal: $490 INC GST\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you!\n\nCheers,\nLuca";
+  const expected="Hey Ken,\n\nIt's Luca from Nova Exterior. Just getting in-touch about getting your place cleaned up.\n\nHere's what we're looking at:\nHouse wash: $100\nDriveway Cleaning: $390\nTotal: $490 INC GST\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you.\n\nCheers,\nLuca";
   assert.equal(M.formatMessage({name:'Ken Zhen'},lines,{operator:'Luca Smith',company:'Nova Exterior'}),expected);
   assert.equal(M.formatMessage({name:'Ken',quoteIntake:{attemptedCall:true}},lines,{operator:'Amy Jones',company:'Fresh Co'}),expected.replaceAll('Luca','Amy').replace('Nova Exterior','Fresh Co').replace('Just getting in-touch','Just tried giving you a quick call'));
 });
