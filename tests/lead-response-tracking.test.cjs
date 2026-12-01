@@ -130,3 +130,30 @@ test('response attribution uses the first confirmed responder, not assigned owne
  assert.equal(L.responder({...r,responseEvents:[{type:'contact_confirmed',at:61000,by:'elliot',byName:'Elliot'}]}),'Elliot');
  assert.equal(L.responder({...r,responseEvents:[{type:'call_attempted',at:61000,byName:'Elliot'}]}),null);
 });
+test('team analytics merge verified Elliot accounts only inside Nova and keep response vs sales credit separate',()=>{
+ const biz='041e386f-beeb-4dd8-a515-e4293629a921',second='62d693be-7de7-45e4-a17c-d04057cd96f7';
+ const rows=[
+ {id:'one',businessId:biz,createdAt:1000,assignedSalespersonId:biz,stage:'won',quoteSentAt:2000,responseEvents:[{type:'contact_confirmed',at:61000,by:second}]},
+ {id:'two',businessId:biz,createdAt:1000,assignedSalespersonId:second,stage:'quoted',quoteSentAt:2000,responseEvents:[{type:'contact_confirmed',at:181000,by:biz}]},
+ {id:'three',businessId:biz,createdAt:1000,assignedSalespersonId:'luca',stage:'new',responseEvents:[]},
+ {id:'old',businessId:biz,createdAt:10,assignedSalespersonId:biz},
+ {id:'foreign',businessId:'elsewhere',createdAt:1000,assignedSalespersonId:biz},
+ ];
+ const report=L.teamReport(rows,{businessId:biz,range:{start:100,end:2000},people:[{id:'luca',name:'Luca'}]});
+ assert.equal(report.leads,3);assert.equal(report.responded,2);assert.equal(report.unresponded,1);
+ assert.deepEqual(report.timing,{count:2,average:2,median:2,fastest:1,slowest:3,p90:2.8,within15:1});
+ const elliot=report.members.find(r=>r.key==='nova-elliot');assert.equal(elliot.leads,2);assert.equal(elliot.quotes,2);assert.equal(elliot.wins,1);assert.equal(elliot.conversion,.5);assert.equal(elliot.responses,2);
+ assert.equal(L.teamReport(rows.map(r=>({...r,businessId:'elsewhere'})),{businessId:'elsewhere'}).members.some(r=>r.key==='nova-elliot'),false);
+ const reassigned=L.teamReport([{...rows[0],assignedSalespersonId:'luca'}],{businessId:biz,people:[{id:'luca',name:'Luca'}]});
+ assert.equal(reassigned.members.find(r=>r.key==='luca').wins,1);assert.equal(reassigned.members.find(r=>r.key==='nova-elliot').responses,1);
+});
+test('team reporting includes zero response times and unknown attribution without fabricating history',()=>{
+ assert.equal(L.timingStats([]).average,null);assert.equal(L.timingStats([0,5,10]).median,5);
+ const data=L.teamReport([{id:'a',createdAt:1000,responseEvents:[{type:'contact_confirmed',at:1000}]},{id:'b',responseEvents:[]}]);
+ assert.equal(data.missingDates,1);assert.equal(data.timing.fastest,0);assert.equal(data.members[0].name,'Unassigned / not recorded');
+});
+test('a shared or historic staff alias never merges Luca into Elliot',()=>{
+ const biz='041e386f-beeb-4dd8-a515-e4293629a921',second='62d693be-7de7-45e4-a17c-d04057cd96f7';
+ const report=L.teamReport([{id:'a',createdAt:1000,assignedSalespersonId:'luca'}],{businessId:biz,people:[{id:'luca',name:'Luca Anderson',aliases:[second]}]});
+ assert.equal(report.members[0].name,'Luca Anderson');assert.notEqual(report.members[0].key,'nova-elliot');
+});

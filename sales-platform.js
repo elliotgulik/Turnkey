@@ -321,6 +321,12 @@
           : empty("Sales activity will appear as opportunities progress.")
       }</section></div><p class="sale-muted">Invoiced revenue and cash received are reported separately in Analytics when ServiceM8 supplies them.</p>`;
   };
+  function teamPerformancePanel(report){
+    if(!window.TK_LEAD_RESPONSE?.teamReport)return '';
+    const data=window.TK_LEAD_RESPONSE.teamReport(records,{people:salespeople(),businessId:currentBusinessId,range:report.range||M.range(period,Date.now(),rangeCustom())});
+    const duration=n=>n==null?'Not recorded':n<1?Math.round(n*60)+' sec':n<60?n.toFixed(1)+' min':(n/60).toFixed(1)+' hr';
+    return `<section class="sale-panel"><h3>Lead response performance</h3><p>First confirmed contact, measured from when each lead arrived. Uses the selected lead-arrival dates and loaded company records. Opening a lead or attempting an unanswered call does not count as a response.</p><div class="sale-kpis">${kpi('Average response',duration(data.timing.average))}${kpi('Median response',duration(data.timing.median))}${kpi('Fastest response',duration(data.timing.fastest))}${kpi('Slowest response',duration(data.timing.slowest))}${kpi('90th percentile',duration(data.timing.p90),'90% of recorded responses were this fast or faster')}${kpi('Within 15 minutes',pct(data.timing.within15))}</div><p class="sale-muted">${data.timing.count} timed responses across ${data.leads} leads · ${data.unresponded} have no confirmed response recorded. ${data.missingDates} records without an arrival date excluded.</p>${table(['Team member','First responses','Average','Median','Fastest','Slowest','90th percentile'],data.members.map(m=>[m.name,m.responses,duration(m.timing.average),duration(m.timing.median),duration(m.timing.fastest),duration(m.timing.slowest),duration(m.timing.p90)]))}<h3>Sales by assigned team member</h3><p class="sale-muted">Sales credit follows the current assigned salesperson; response credit follows who actually made first contact. Conversion is won leads ÷ assigned leads in the selected arrival cohort. ${currentBusinessId==='041e386f-beeb-4dd8-a515-e4293629a921'?'Elliot’s two verified Nova accounts are combined; original records and logins remain separate.':''}</p>${table(['Team member','Assigned leads','Quotes sent','Won jobs','Lead-to-sale'],data.members.filter(m=>m.leads).map(m=>[m.name,m.leads,m.quotes,m.wins,pct(m.conversion)]))}</section>`;
+  }
   renderSales = function () {
     const r = currentReport();
     document.getElementById("view-sales").innerHTML =
@@ -331,7 +337,8 @@
       ) +
       filters() +
       notice(r) +
-      `<div class="sale-kpis">${kpi("Booked sales", money(r.bookedSales))}${kpi("Quoted revenue", money(r.quotedValue))}${kpi("Invoiced revenue", moneySafe(r.invoicedRevenue), "Linked ServiceM8 jobs only; availability stated below")}${kpi("Collected revenue", moneySafe(r.collectedRevenue), "Recorded payments, not quote approvals")}${kpi("Average sale", moneySafe(r.averageSale))}${kpi("Time to first response", r.responseHours == null ? "Unavailable" : r.responseHours.toFixed(1) + " hours")}${kpi("Average days to close", r.closeDays == null ? "Unavailable" : r.closeDays.toFixed(1))}${kpi("Quotes below target", r.belowTarget)}</div><section class="sale-panel"><h3>Sales funnel · lead arrival cohort</h3>${table(
+      teamPerformancePanel(r) +
+      `<div class="sale-kpis">${kpi("Booked sales", money(r.bookedSales))}${kpi("Quoted revenue", money(r.quotedValue))}${kpi("Invoiced revenue", moneySafe(r.invoicedRevenue), "Linked ServiceM8 jobs only; availability stated below")}${kpi("Collected revenue", moneySafe(r.collectedRevenue), "Recorded payments, not quote approvals")}${kpi("Average sale", moneySafe(r.averageSale))}${kpi("Average days to close", r.closeDays == null ? "Unavailable" : r.closeDays.toFixed(1))}${kpi("Quotes below target", r.belowTarget)}</div><section class="sale-panel"><h3>Sales funnel · lead arrival cohort</h3>${table(
         ["Step", "Count", "Share of received leads"],
         [
           ["Received", r.leads, pct(r.leads ? 1 : null)],

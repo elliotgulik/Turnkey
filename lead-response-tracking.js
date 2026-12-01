@@ -95,7 +95,7 @@
     if(minutes<60){const n=Math.round(minutes);return 'Responded in '+n+' minute'+(n===1?'':'s');}
     const n=Math.round(minutes/6)/10;return 'Responded in '+n+' hour'+(n===1?'':'s');
   }
-  function responder(record, people=[]) {
+  function responderIdentity(record, people=[]) {
     const r=normalize(record),at=derive(r).firstResponseAt;
     if(at===null)return null;
     const events=[
@@ -108,14 +108,43 @@
       const id=e.by||e.user_id||e.userId||e.detail?.userId;
       const person=list(people).find(p=>id&&String(p.id)===String(id));
       const name=e.byName||e.employee_name||person?.name;
-      if(name&&!String(name).includes('@'))return String(name);
+      if(id||name)return {id:id?String(id):null,name:name&&!String(name).includes('@')?String(name):null};
     }
-    return 'Staff member not recorded';
+    return {id:null,name:null};
+  }
+  function responder(record,people=[]){const who=responderIdentity(record,people);return who?(who.name||'Staff member not recorded'):null;}
+  function timingStats(values){
+    const xs=values.filter(n=>Number.isFinite(n)&&n>=0).sort((a,b)=>a-b),n=xs.length;
+    const quantile=p=>{if(!n)return null;const i=(n-1)*p,lo=Math.floor(i);return xs[lo]+(xs[Math.ceil(i)]-xs[lo])*(i-lo);};
+    return {count:n,average:n?xs.reduce((a,b)=>a+b,0)/n:null,median:quantile(.5),fastest:n?xs[0]:null,slowest:n?xs[n-1]:null,p90:quantile(.9),within15:n?xs.filter(x=>x<=15).length/n:null};
+  }
+  function teamReport(records,{people=[],businessId,range}={}){
+    const source=list(records).map(normalize).filter(r=>!businessId||!(r.businessId||r.business_id)||String(r.businessId||r.business_id)===String(businessId));
+    const unique=identity?identity.selectRepresentatives(source):source;
+    let missingDates=0;
+    const rows=unique.filter(r=>{const at=derive(r).receivedAt;if(at===null){missingDates++;return false;}return !range||(at>=range.start&&at<range.end);});
+    const nova=businessId==='041e386f-beeb-4dd8-a515-e4293629a921';
+    const elliotIds=new Set(['041e386f-beeb-4dd8-a515-e4293629a921','62d693be-7de7-45e4-a17c-d04057cd96f7']);
+    const lookup=(id,name)=>{
+      const person=list(people).find(p=>id&&(String(p.id)===String(id)||list(p.aliases).map(String).includes(String(id))));
+      const aliases=[id,person?.id,...list(person?.aliases)].filter(Boolean).map(String);
+      if(nova&&(elliotIds.has(String(id))||(/^elliot\b/i.test(person?.name||'')&&aliases.some(x=>elliotIds.has(x)))))return {key:'nova-elliot',name:'Elliot (combined accounts)'};
+      return {key:person?.id?String(person.id):id?String(id):name?'name:'+name:'unknown',name:person?.name||name||'Unassigned / not recorded'};
+    };
+    const groups=new Map(),timings=[];let responded=0;
+    const group=who=>{if(!groups.has(who.key))groups.set(who.key,{...who,leads:0,quotes:0,wins:0,responses:0,times:[]});return groups.get(who.key);};
+    for(const r of rows){
+      const d=derive(r),assigned=group(lookup(r.assignedSalespersonId,r.salespersonName));
+      assigned.leads++;if(d.quoted)assigned.quotes++;if(d.won)assigned.wins++;
+      const who=responderIdentity(r,people);
+      if(who){responded++;const responderGroup=group(lookup(who.id,who.name));responderGroup.responses++;if(d.responseMinutes!==null){responderGroup.times.push(d.responseMinutes);timings.push(d.responseMinutes);}}
+    }
+    return {leads:rows.length,responded,unresponded:rows.length-responded,missingDates,timing:timingStats(timings),members:[...groups.values()].map(({times,...g})=>({...g,timing:timingStats(times),conversion:g.leads?g.wins/g.leads:null})).sort((a,b)=>b.leads-a.leads||a.name.localeCompare(b.name))};
   }
   function responseSummary(record,people=[]){
     const name=responder(record,people);
     return responseLabel(record)+(name?' · '+name:'');
   }
-  return { derive, summarize, responseLabel, responder, responseSummary };
+  return { derive, summarize, responseLabel, responder, responseSummary, teamReport, timingStats };
 
 });
