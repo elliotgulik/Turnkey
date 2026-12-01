@@ -14,3 +14,14 @@ test('successful events advance once and never regress confirmed or cancelled re
  P.applyEvent(r,'quote-sent',400);assert.equal(r.quoteSentAt,300);assert.equal(r.lastQuoteSentAt,400);assert.equal(r.salesHistory.length,2);
  for(const stage of ['won','scheduled','completed','paid','cancelled','lost']){const terminal={stage};assert.equal(P.applyEvent(terminal,'quote-sent'),false);assert.equal(terminal.stage,stage);}
 });
+test('pipeline sorts receipt dates newest first, missing dates last',()=>{
+ const rows=[{id:'old',createdAt:'2026-11-01'},{id:'unknown'},{id:'new',createdAt:'2026-11-30'},{id:'import',createdAt:'2026-12-01',requestSubmittedAt:'2026-10-01'}];
+ assert.deepEqual(rows.sort(P.newestFirst).map(r=>r.id),['new','old','import','unknown']);
+});
+test('seven-day cleanup is a reversible view filter, preserving undated and booked records',()=>{
+ const now=Date.parse('2026-12-01T00:00:00Z');
+ const old={stage:'scheduled',createdAt:now-8*86400000};
+ assert.equal(P.recent(old,now),false);assert.equal(old.stage,'scheduled');
+ assert.equal(P.recent({createdAt:now-7*86400000},now),true);
+ assert.equal(P.recent({createdAt:'invalid'},now),true);
+});

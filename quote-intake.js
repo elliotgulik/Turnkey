@@ -11,8 +11,16 @@ function find(id){return deps.records?.find(r=>String(r.id)===String(id))||(type
 function permitted(r){if(deps.demo)return true;return typeof businessStateReady!=='undefined'&&businessStateReady&&scope().biz&&typeof recordBusinesses!=='undefined'&&recordBusinesses.get(r)===scope().biz;}
 function catalog(){if(!deps.catalog&&root.TK_PRICING?.selectableServices)return root.TK_PRICING.selectableServices();const sv=deps.catalog||(typeof SERVICES!=='undefined'?SERVICES:root.TK_PRICING?.SERVICES)||{};return (Array.isArray(sv)?sv:Object.entries(sv).map(([id,s])=>({id,name:s.label,aliases:s.kw||[],unit:s.unit,price:s.rate}))).filter(s=>!['windows','roof'].includes(s.id));}
 function suggestions(r){return model().matchServices(r,catalog());}
-function company(){return deps.businessName||(typeof currentBusinessName!=='undefined'?currentBusinessName:'')||document.getElementById('biz-name')?.textContent||'our team';}
-function operator(){const name=deps.operator||(typeof staff!=='undefined'?staff.find(s=>s.id===scope().user)?.name:'')||'the team';return String(name).trim().split(/\s+/)[0];}
+function company(){return deps.businessName||(typeof currentBusinessProfile!=='undefined'?currentBusinessProfile?.name:'')||(typeof docBizName==='function'?docBizName():'')||'our team';}
+function operator(){
+ const member=typeof staff!=='undefined'?staff.find(s=>String(s.id)===String(scope().user)):null;
+ const session=root.TK_CURRENT_SESSION?.user;
+ const account=session?.id===scope().user?session:null;
+ const email=String(account?.email||member?.email||'').toLowerCase();
+ if(scope().biz==='041e386f-beeb-4dd8-a515-e4293629a921'&&email==='thenovaxterior@gmail.com')return 'Elliot';
+ const name=String(deps.operator||member?.name||account?.user_metadata?.full_name||account?.user_metadata?.name||'').trim();
+ return name&&!name.includes('@')?name.split(/\s+/)[0]:company()+' team';
+}
 const dollars=n=>new Intl.NumberFormat('en-NZ',{style:'currency',currency:'NZD',minimumFractionDigits:2}).format(n);
 function locked(r){return !!(r.quoteSentAt||['accepted','sent'].includes(r.quoteStatus)||r.wonAt||['won','completed','paid'].includes(r.stage));}
 function initialLines(r){if(r.services?.length)return r.services.map(s=>({serviceId:root.TK_PRICING?.selectionId?.(s)||s.svc||s.serviceId||'custom',name:root.TK_PRICING?.lineLabel?.(s)||s.label||catalog().find(c=>c.id===s.svc)?.name||'Custom service',price:s.fixedPrice!=null?String(s.fixedPrice):root.TK_PRICING?(s.qty==null||s.qty===''?'':String(root.TK_PRICING.lineTotal(s))):'',original:{...s}}));return suggestions(r).filter(m=>m.serviceId).map(m=>({...m,selected:!m.review,price:''}));}
