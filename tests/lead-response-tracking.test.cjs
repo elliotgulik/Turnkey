@@ -123,3 +123,10 @@ test('recent activity response labels use confirmed minutes/hours and distinguis
  assert.equal(L.responseLabel({createdAt:at,responseEvents:[event('contact_confirmed',30)]}),'Responded in 30 minutes');
  assert.equal(L.responseLabel({createdAt:at,responseEvents:[event('email_sent',90)]}),'Responded in 1.5 hours');
 });
+test('response attribution uses the first confirmed responder, not assigned owner or later responder',()=>{
+ const r={createdAt:1000,assignedSalespersonId:'luca',salespersonName:'Luca',responseEvents:[{type:'contact_confirmed',at:61000,by:'elliot'},{type:'contact_confirmed',at:121000,by:'luca',byName:'Luca'}]};
+ assert.equal(L.responseSummary(r,[{id:'elliot',name:'Elliot'}]),'Responded in 1 minute · Elliot');
+ assert.equal(L.responder(r), 'Staff member not recorded');
+ assert.equal(L.responder({...r,responseEvents:[{type:'contact_confirmed',at:61000,by:'elliot',byName:'Elliot'}]}),'Elliot');
+ assert.equal(L.responder({...r,responseEvents:[{type:'call_attempted',at:61000,byName:'Elliot'}]}),null);
+});

@@ -95,5 +95,27 @@
     if(minutes<60){const n=Math.round(minutes);return 'Responded in '+n+' minute'+(n===1?'':'s');}
     const n=Math.round(minutes/6)/10;return 'Responded in '+n+' hour'+(n===1?'':'s');
   }
-  return { derive, summarize, responseLabel };
+  function responder(record, people=[]) {
+    const r=normalize(record),at=derive(r).firstResponseAt;
+    if(at===null)return null;
+    const events=[
+      ...list(r.responseEvents).filter(e=>e&&successful(e)&&related(e,r)&&contactTypes.has(e.type)&&time(e.at)===at),
+      ...list(r.emails).filter(e=>e&&successful(e)&&related(e,r)&&e.direction==='sent'&&time(e.sent_at)===at),
+      ...list(r.salesHistory).filter(e=>e&&e.automatic===true&&['contacted','quoted'].includes(e.to)&&time(e.at)===at),
+      ...list(r.activityLog).filter(e=>e&&successful(e)&&related(e,r)&&contactTypes.has(e.type)&&e.detail?.confirmed===true&&firstValid([e.detail.sentAt,e.detail.contactedAt])===at)
+    ];
+    for(const e of events){
+      const id=e.by||e.user_id||e.userId||e.detail?.userId;
+      const person=list(people).find(p=>id&&String(p.id)===String(id));
+      const name=e.byName||e.employee_name||person?.name;
+      if(name&&!String(name).includes('@'))return String(name);
+    }
+    return 'Staff member not recorded';
+  }
+  function responseSummary(record,people=[]){
+    const name=responder(record,people);
+    return responseLabel(record)+(name?' · '+name:'');
+  }
+  return { derive, summarize, responseLabel, responder, responseSummary };
+
 });
