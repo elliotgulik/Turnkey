@@ -168,7 +168,7 @@ test('model is pure with frozen inputs and loads standalone in browser and Commo
   assert.deepEqual(ids(r,c),['housewash']);
   const context = {window:{}};
   vm.runInNewContext(fs.readFileSync(require.resolve('../quote-intake-model.js'),'utf8'),context);
-  assert.deepEqual(Object.keys(context.window.TK_QUOTE_INTAKE),['originalAnswers','matchServices','formatDetails','formatMessage']);
+  assert.deepEqual(Object.keys(context.window.TK_QUOTE_INTAKE),['originalAnswers','enquiry','matchServices','formatDetails','formatMessage']);
   assert.equal(context.window.TK_QUOTE_INTAKE.originalAnswers(r)[0].answer,'House wash');
   assert.deepEqual(M.originalAnswers(null),[]);
   assert.deepEqual(M.matchServices(null,c),[]);
@@ -181,4 +181,16 @@ test('real pricing catalog generic keywords never invent roof washing from house
  assert.ok(matches.some(m=>m.serviceId==='housewash'));
  assert.ok(matches.some(m=>m.serviceId==='rooftreatment'));
  assert.equal(matches.some(m=>m.serviceId==='roof'),false);
+});
+test('enquiry summary recovers Meta answers and humanizes urgency without changing raw input',()=>{
+ const r={formAnswers:[{label:'residential_or_commercial',answer:'residential'},{label:'urgency',answer:'just_exploring_prices_for_now'}]};
+ assert.deepEqual(M.enquiry(r),{propertyType:'Residential',urgency:'Just exploring prices for now'});
+ assert.equal(M.originalAnswers(r)[1].answer,'just_exploring_prices_for_now');
+ assert.match(M.formatDetails(r,[]),/Urgency: Just exploring prices for now/);
+});
+test('partial structured answers do not hide property and urgency in legacy notes',()=>{
+ const r={propertyType:'Not provided',formAnswers:[{label:'Select Services',answer:'House Clean'}],notes:'residential_or_commercial: commercial\nurgency: within_the_next_2_weeks'};
+ assert.deepEqual(M.enquiry(r),{propertyType:'Commercial',urgency:'Within the next 2 weeks'});
+ assert.equal(M.enquiry({...r,urgency:'as_soon_as_possible'}).urgency,'As soon as possible');
+ assert.deepEqual(M.enquiry({}),{propertyType:'',urgency:''});
 });

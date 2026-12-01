@@ -63,6 +63,19 @@
     if (meta.length) return meta;
     return noteRows(record.notes || record.customer?.notes || record.jobNotes);
   }
+  function enquiry(record={}) {
+    // Prefer saved fields, then submitted answers, then older labelled notes.
+    // Read each field independently: a partial form must not hide legacy answers.
+    const rows=[...fieldRows(record.formAnswers),...fieldRows(record.field_data),
+      ...noteRows(record.notes),...noteRows(record.customer?.notes),...noteRows(record.jobNotes)];
+    const provided=value=>{const v=text(value).trim();return /^(?:not provided|not specified|unknown|n\/?a)$/i.test(v)?'':v;};
+    const answer=pattern=>provided(rows.find(row=>pattern.test(key(row.label))&&provided(row.answer))?.answer);
+    const readable=value=>{const v=value.replace(/_+/g,' ').replace(/\s+/g,' ').trim();return v?v[0].toUpperCase()+v.slice(1):'';};
+    return {
+      propertyType:readable(provided(record.propertyType)||answer(/^(?:propertytype|residentialorcommercial|customertype)$/)),
+      urgency:readable(provided(record.urgency)||answer(/^(?:urgency|timing|timeframe|howurgentisyourrequest|howsoondoyouneeditdone|howsoondoyouneedthisdone|whendoyouneedthisdone|whendoyouneeditdone|whenwouldyoulikethisdone|whenwouldyouliketheworkdone)$/))
+    };
+  }
   const families = [
     ['house', ['house', 'home', 'housewash', 'house wash', 'house clean', 'exterior wash']],
     ['roof', ['roof', 'roofwash', 'rooftreatment', 'roof wash', 'roof cleaning', 'roof treatment', 'moss removal']],
@@ -217,13 +230,14 @@
     const answers = originalAnswers(record);
     const answer = pattern => text(answers.find(row => pattern.test(key(row.label)))?.answer);
     const customer = record.customer || {};
+    const context = enquiry(record);
     const data = {
       name:text(record.name || customer.name) || answer(/^(?:fullname|name|yourname|contactname)$/),
       phone:text(record.phone || customer.phone) || answer(/^(?:phone|phonenumber|mobile|mobilenumber)$/),
       email:text(record.email || customer.email) || answer(/^(?:email|emailaddress)$/),
       address:text(record.address || customer.address) || answer(/^(?:address|streetaddress|propertyaddress|selectanaddress|jobaddress)$/),
-      propertyType:text(record.propertyType) || answer(/^(?:propertytype|residentialorcommercial|customertype)$/),
-      urgency:text(record.urgency) || answer(/^(?:urgency|timing|timeframe|howurgentisyourrequest|howsoondoyouneeditdone|howsoondoyouneedthisdone|whendoyouneedthisdone|whendoyouneeditdone|whenwouldyoulikethisdone|whenwouldyouliketheworkdone)$/),
+      propertyType:context.propertyType,
+      urgency:context.urgency,
       received:received(record.requestSubmittedAt ?? record.submittedAt ?? record._submittedAt ?? record.receivedAt ?? record.createdAt ?? record.created_at),
       reminder:typeof options.reminder === 'string' ? options.reminder : ''
     };
@@ -258,5 +272,5 @@
     const attempted=options.attemptedCall ?? record?.quoteIntake?.attemptedCall;
     return `Hey ${first}!\nIt's ${who} from ${company}. ${attempted?'Just tried giving you a quick call about getting your place cleaned up!':'Just getting in-touch about getting your place cleaned up!'}\n\nHere's what we're looking at:\n${prices}\n\nWe'd love to get your place looking fresh for summer!\nHow does that sound? Happy to find a day that works for you!\n\nCheers,\n${who}`;
   }
-  return {originalAnswers,matchServices,formatDetails,formatMessage};
+  return {originalAnswers,enquiry,matchServices,formatDetails,formatMessage};
 });
