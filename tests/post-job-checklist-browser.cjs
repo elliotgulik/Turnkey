@@ -7,7 +7,7 @@ const jobId='00000000-0000-4000-8000-000000000111';
  const browser=await chromium.launch({headless:true,...(fs.existsSync(chromium.executablePath())?{}:{executablePath:cached})});
  try{for(const width of [1280,390]){
   const context=await browser.newContext({viewport:{width,height:900},timezoneId:'Pacific/Auckland',serviceWorkers:'block'}),page=await context.newPage();page.setDefaultTimeout(7000);
-  const state={drafts:{},completed:[],logs:[],calls:[],failSave:false,failComplete:false},errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const state={drafts:{},completed:[],logs:[],calls:[],photos:[],failSave:false,failComplete:false},errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.exposeFunction('postJobFixtureRequest',async(p,options={},user='employee')=>{
    state.calls.push({p,options,user});p=p.replace(/^\/api\/job-work/,'');const body=options.body?JSON.parse(options.body):{};
    const settings={enabled:true,reviewUrl:review,logoUrl:'https://fixture.test/fixture-logo.svg',businessName:'Nova Exterior'};
@@ -27,7 +27,7 @@ const jobId='00000000-0000-4000-8000-000000000111';
     if(options.method==='POST'){state.logs.push({id:'log-1',user_id:body.userId,job_id:body.jobId,minutes:90,start_at:body.startAt,end_at:body.endAt});return {logId:'log-1',ok:true};}
     return {logs:state.logs.filter(x=>x.user_id===user),usage:[]};
    }
-   if(p.includes('/photos'))return {photos:[]};
+   if(p.includes('/photos')){if(options.method==='POST'){state.photos.push({id:'photo-'+state.photos.length,kind:body.kind});return {ok:true};}return {photos:state.photos};}
    return {};
   });
   await page.route('**/*',route=>{
@@ -51,7 +51,7 @@ const jobId='00000000-0000-4000-8000-000000000111';
   },{jobId});};
   await page.goto('https://fixture.test/');await setup();await page.getByRole('button',{name:'Job checklist',exact:true}).click();const picker=page.locator('.pj-picker');await picker.getByRole('searchbox').fill('Customer Example');assert.equal(await picker.locator('[data-pj-job]').count(),1);assert.equal(await picker.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);await page.screenshot({path:`/private/tmp/job-checklist-picker-${width}.png`});await picker.locator('[data-pj-job]').click();
   const dialog=page.locator('.pj-dialog');await page.waitForFunction(()=>TK_POST_JOB.getActive()?.loaded);
-  await dialog.getByRole('button',{name:'Complete Job',exact:true}).click();assert.equal(state.completed.length,0);assert.equal(await dialog.locator('.pj-missing').count(),5);
+  await dialog.getByRole('button',{name:'Complete Job',exact:true}).click();assert.equal(state.completed.length,0);assert.equal(await dialog.locator('.pj-missing').count(),7);
   await dialog.getByRole('radio',{name:'Yes',exact:true}).check();await dialog.locator('[name="qualityCheck"]').check();
   for(const name of ['injectorFlushed','fuelSwitchOff','objectsReturned'])await dialog.locator(`[name="${name}"]`).check();
   assert.match(await dialog.locator('[data-pj-progress]').innerText(),/3\/4/);
@@ -71,6 +71,14 @@ const jobId='00000000-0000-4000-8000-000000000111';
   await dialog.waitFor({state:'visible'});await page.waitForFunction(()=>document.querySelector('[data-pj-hours-summary]').textContent.includes('1h 30m'));
   assert.equal(state.logs.length,1);assert.equal(state.logs[0].user_id,'employee');
   await dialog.locator('[name="propertyLap"]').check();
+  await dialog.getByRole('button',{name:'Complete Job',exact:true}).click();assert.equal(state.completed.length,0);assert.equal(await dialog.locator('.pj-missing').count(),2);
+  for(const kind of ['before_photo','after_photo']){
+    const choosing=page.waitForEvent('filechooser');await dialog.locator(`[data-pj-upload="${kind}"]`).click();
+    await (await choosing).setFiles({name:kind+'.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=','base64')});
+    await page.waitForFunction(kind=>TK_POST_JOB.getActive().photos.some(p=>p.kind===kind),kind);
+  }
+  assert.match(await dialog.locator('[data-pj-photo-state]').innerText(),/2\/2/);
+
   await page.screenshot({path:`/private/tmp/post-job-checklist-${width}.png`});
   const checkbox=await dialog.locator('[name="propertyLap"]').boundingBox();assert.equal(Math.round(checkbox.width),24);assert.equal(Math.round(checkbox.height),24);assert.ok((await dialog.getByRole('button',{name:'Complete Job',exact:true}).boundingBox()).height>=48);
   const overflow=await dialog.evaluate(el=>el.scrollWidth>el.clientWidth+1);assert.equal(overflow,false);

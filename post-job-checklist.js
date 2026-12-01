@@ -102,11 +102,12 @@
     form.querySelector('[data-pj-progress]').textContent=count+'/4 essential checks completed';
     form.querySelector('progress').value=count;
     form.querySelectorAll('input,textarea').forEach(el=>{el.disabled=!!s.completed||s.busy;});
-    const submit=form.querySelector('[type="submit"]');submit.hidden=!!s.completed;form.querySelector('.pj-done').hidden=!s.completed;submit.disabled=s.busy||!s.loaded;
+    const submit=form.querySelector('[type="submit"]');submit.hidden=!!s.completed;form.querySelector('.pj-done').hidden=!s.completed;submit.disabled=s.busy||s.uploading||!s.loaded;
     submit.textContent=s.busy?'Completing job…':'Complete Job';
     s.dialog.querySelector('[data-pj-close]').disabled=s.busy;
     form.querySelector('[data-pj-hours]').disabled=s.busy;
     form.querySelector('[data-pj-qr]').disabled=s.busy;
+    form.querySelectorAll('[data-pj-upload]').forEach(button=>button.disabled=!!s.completed||s.busy||s.uploading);
     if(s.completed){setSaveLabel(s,'Completed '+dateLabel(s.completed.completedAt));message(s,'Checklist completed by '+(s.completed.employeeName||'Employee')+'. Responses are saved against this job.');}
   }
   function highlight(s,fields){
@@ -128,6 +129,37 @@
       message(s,'');update(s);if(s.dirty)enqueue(s);else setSaveLabel(s,s.completed?'Completed checklist':'Progress saves automatically');
       s.dialog.querySelector('[data-pj-retry]').hidden=true;
     }catch(e){if(current(s.scope)&&s.dialog.isConnected){message(s,'Could not load the saved checklist: '+e.message,'error');s.dialog.querySelector('[data-pj-retry]').hidden=false;}}
+  }
+  function photoKinds(s){return ['before_photo','after_photo'].filter(kind=>(s.photos||[]).some(p=>p.kind===kind));}
+  function paintPhotos(s){
+    const host=s.dialog.querySelector('[data-pj-photos]');
+    host.innerHTML=['before_photo','after_photo'].map(kind=>{
+      const rows=(s.photos||[]).filter(p=>p.kind===kind),label=kind==='before_photo'?'Before':'After';
+      return `<div class="pj-photo-group" data-pj-field="${kind}"><strong>${label} photos <span class="pj-required">Required</span></strong><p>${rows.length?rows.length+' saved':'No photo saved yet'}</p><div class="pj-photo-grid">${rows.map(p=>p.url&&/^https:\/\//i.test(p.url)?`<a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="${label} job photo" loading="lazy"></a>`:'').join('')}</div><button type="button" class="btn ghost" data-pj-upload="${kind}" ${s.completed||s.busy||s.uploading?'disabled':''}>Add ${label.toLowerCase()} photo</button></div>`;
+    }).join('');
+    s.dialog.querySelector('[data-pj-photo-state]').textContent=s.uploading?'Uploading photo…':s.photosLoaded?photoKinds(s).length+'/2 required photo types saved':'Photos could not be confirmed. Retry before completing.';
+  }
+  async function loadPhotos(s){
+    const result=await request('/jobs/'+encodeURIComponent(s.record.jobId)+'/photos',{},s.scope);
+    if(!s.dialog.isConnected)return;
+    s.photos=result.photos||[];s.photosLoaded=true;paintPhotos(s);update(s);
+  }
+  async function uploadPhoto(s,kind,file){
+    if(!file||s.busy||s.uploading||s.completed||!current(s.scope))return;
+    s.uploading=true;update(s);paintPhotos(s);
+    try{
+      if(file.size>30*1024*1024)throw Error('Choose a photo smaller than 30MB.');
+      const url=URL.createObjectURL(file);let dataUrl;
+      try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('This photo format cannot be opened. Choose a JPEG, PNG or WebP photo.'));img.src=url;});
+        const scale=Math.min(1,1800/Math.max(img.naturalWidth,img.naturalHeight)),canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);dataUrl=canvas.toDataURL('image/jpeg',.85);
+      }finally{URL.revokeObjectURL(url);}
+      if(!current(s.scope)||!s.dialog.isConnected)return;
+      await request('/jobs/'+encodeURIComponent(s.record.jobId)+'/photos',{method:'POST',body:JSON.stringify({kind,dataUrl,filename:file.name.replace(/\.[^.]+$/,'')+'.jpg'})},s.scope);
+      await loadPhotos(s);message(s,'Photo saved to this job.');
+    }catch(e){if(current(s.scope)&&s.dialog.isConnected)message(s,'Could not save photo: '+e.message,'error');}
+    finally{s.uploading=false;if(current(s.scope)&&s.dialog.isConnected){update(s);paintPhotos(s);}}
   }
   async function loadHours(s){
     try{
@@ -158,9 +190,9 @@
     top.querySelector('button').addEventListener('click',back);top.addEventListener('cancel',e=>{e.preventDefault();back();});top.showModal();
   }
   async function complete(s){
-    if(s.busy||!s.loaded||s.completed)return;
-    const fields=missing(s.responses);highlight(s,fields);
-    if(fields.length){message(s,'Answer whether the customer was home, complete the four essential checks, and confirm the quality walkthrough when they were home. The Google review is optional.','error');return;}
+    if(s.busy||s.uploading||!s.loaded||s.completed)return;
+    const fields=[...missing(s.responses),...['before_photo','after_photo'].filter(kind=>!s.photosLoaded||!photoKinds(s).includes(kind))];highlight(s,fields);
+    if(fields.length){message(s,'Answer whether the customer was home, complete the four essential checks, and confirm the quality walkthrough when they were home. Add a before photo and an after photo. The Google review is optional.','error');return;}
     s.busy=true;clearTimeout(s.timer);update(s);message(s,'Saving your checklist and job completion…');
     try{
       await s.chain.catch(()=>{});
@@ -185,8 +217,8 @@
     if(active&&current(active.scope)&&active.record.jobId===record.jobId){if(!active.dialog.open)active.dialog.showModal();return;}
     if(active){if(active.busy)return;close(active);}
     const local=cached(scope,record),dialog=document.createElement('dialog');dialog.className='pj-dialog';dialog.setAttribute('aria-labelledby','pj-title');
-    const s={record,scope,dialog,responses:normalize(local?.responses||empty()),dirty:!!local?.dirty,loaded:false,busy:false,completed:null,saveVersion:0,chain:Promise.resolve(),returnFocus:document.activeElement,whenDisabled:options.whenDisabled};active=s;
-    dialog.innerHTML=`<form novalidate><header class="pj-heading"><div><h2 id="pj-title">Post-job checklist</h2><p>${esc(record.name||'Job')}<span>${esc(record.address||'')}</span></p></div><button type="button" class="pj-close" data-pj-close aria-label="Save and close checklist">${closeIcon}</button></header><div class="pj-body"><p class="pj-save-state" data-pj-saved role="status">Loading saved checklist…</p><p data-pj-message class="pj-message" role="alert"></p><button type="button" data-pj-retry class="btn ghost" hidden>Retry loading</button><section aria-labelledby="pj-handover-title"><h3 id="pj-handover-title">Customer handover</h3><fieldset class="pj-presence" data-pj-field="customerHome"><legend>Was the customer home when you finished?</legend><label><input type="radio" name="customerHome" value="yes">Yes</label><label><input type="radio" name="customerHome" value="no">No</label></fieldset><p data-pj-skipped hidden class="pj-help">Customer wasn’t home. Handover questions are skipped.</p><div data-pj-handover hidden>${checkbox('qualityCheck','Completed a final quality check with the customer','Walked through the finished work and confirmed they were satisfied.',true)}${checkbox('reviewScanned','Customer scanned the Google Review QR code','Optional. Leave unchecked if the customer declines.')}<button type="button" class="btn ghost pj-qr-button" data-pj-qr>Show Review QR Code</button>${checkbox('askedUpcomingWork','I asked the customer about any upcoming work they’re considering','Record anything useful for the next visit.')}<label class="pj-answer" data-pj-upcoming hidden>Upcoming work<textarea name="upcomingWorkNotes" maxlength="2000" rows="2" placeholder="What are they considering?"></textarea></label>${checkbox('askedFrequency','I asked how frequently they want these services done','For example, every three months, six months or yearly.')}<label class="pj-answer" data-pj-frequency hidden>Preferred frequency<input name="frequencyAnswer" maxlength="500" placeholder="Customer’s answer"></label></div></section><section aria-labelledby="pj-equipment-title"><h3 id="pj-equipment-title">Equipment &amp; site checks</h3><p class="pj-help">Complete all four checks before finishing.</p>${essential.map(([id,title,help])=>checkbox(id,title,help)).join('')}</section><section class="pj-hours" aria-labelledby="pj-hours-title"><h3 id="pj-hours-title">Your work hours</h3><p data-pj-hours-summary class="pj-help">Checking recorded hours…</p><button type="button" class="btn ghost" data-pj-hours>Log work hours</button></section></div><footer class="pj-footer"><div><strong data-pj-progress>0/4 essential checks completed</strong><progress max="4" value="0" aria-label="Essential checklist progress"></progress></div><button type="submit" class="btn primary" disabled>Complete Job</button><button type="button" class="btn ghost pj-done" hidden>Close completed checklist</button></footer></form>`;
+    const s={record,scope,dialog,responses:normalize(local?.responses||empty()),dirty:!!local?.dirty,loaded:false,busy:false,completed:null,photos:[],photosLoaded:false,uploading:false,saveVersion:0,chain:Promise.resolve(),returnFocus:document.activeElement,whenDisabled:options.whenDisabled};active=s;
+    dialog.innerHTML=`<form novalidate><header class="pj-heading"><div><h2 id="pj-title">Post-job checklist</h2><p>${esc(record.name||'Job')}<span>${esc(record.address||'')}</span></p></div><button type="button" class="pj-close" data-pj-close aria-label="Save and close checklist">${closeIcon}</button></header><div class="pj-body"><p class="pj-save-state" data-pj-saved role="status">Loading saved checklist…</p><p data-pj-message class="pj-message" role="alert"></p><button type="button" data-pj-retry class="btn ghost" hidden>Retry loading</button><section aria-labelledby="pj-handover-title"><h3 id="pj-handover-title">Customer handover</h3><fieldset class="pj-presence" data-pj-field="customerHome"><legend>Was the customer home when you finished?</legend><label><input type="radio" name="customerHome" value="yes">Yes</label><label><input type="radio" name="customerHome" value="no">No</label></fieldset><p data-pj-skipped hidden class="pj-help">Customer wasn’t home. Handover questions are skipped.</p><div data-pj-handover hidden>${checkbox('qualityCheck','Completed a final quality check with the customer','Walked through the finished work and confirmed they were satisfied.',true)}${checkbox('reviewScanned','Customer scanned the Google Review QR code','Optional. Leave unchecked if the customer declines.')}<button type="button" class="btn ghost pj-qr-button" data-pj-qr>Show Review QR Code</button>${checkbox('askedUpcomingWork','I asked the customer about any upcoming work they’re considering','Record anything useful for the next visit.')}<label class="pj-answer" data-pj-upcoming hidden>Upcoming work<textarea name="upcomingWorkNotes" maxlength="2000" rows="2" placeholder="What are they considering?"></textarea></label>${checkbox('askedFrequency','I asked how frequently they want these services done','For example, every three months, six months or yearly.')}<label class="pj-answer" data-pj-frequency hidden>Preferred frequency<input name="frequencyAnswer" maxlength="500" placeholder="Customer’s answer"></label></div></section><section aria-labelledby="pj-equipment-title"><h3 id="pj-equipment-title">Equipment &amp; site checks</h3><p class="pj-help">Complete all four checks before finishing.</p>${essential.map(([id,title,help])=>checkbox(id,title,help)).join('')}</section><section aria-labelledby="pj-photos-title"><h3 id="pj-photos-title">Before &amp; after photos</h3><p class="pj-help">Save at least one photo of the site before work and one after work. Photos stay attached to this job.</p><p class="pj-help" data-pj-photo-state role="status">Loading job photos…</p><div data-pj-photos></div><input type="file" accept="image/*" data-pj-photo-input hidden><button type="button" class="btn ghost" data-pj-photo-retry>Refresh photos</button></section><section class="pj-hours" aria-labelledby="pj-hours-title"><h3 id="pj-hours-title">Your work hours</h3><p data-pj-hours-summary class="pj-help">Checking recorded hours…</p><button type="button" class="btn ghost" data-pj-hours>Log work hours</button></section></div><footer class="pj-footer"><div><strong data-pj-progress>0/4 essential checks completed</strong><progress max="4" value="0" aria-label="Essential checklist progress"></progress></div><button type="submit" class="btn primary" disabled>Complete Job</button><button type="button" class="btn ghost pj-done" hidden>Close completed checklist</button></footer></form>`;
     document.body.appendChild(dialog);
     const form=dialog.querySelector('form');
     const changed=e=>{
@@ -201,11 +233,13 @@
     dialog.querySelector('[data-pj-retry]').addEventListener('click',()=>load(s));
     dialog.querySelector('[data-pj-qr]').addEventListener('click',()=>showReview(s));
     dialog.querySelector('[data-pj-hours]').addEventListener('click',()=>logHours(s));
+    dialog.querySelector('[data-pj-photos]').addEventListener('click',e=>{const button=e.target.closest('[data-pj-upload]');if(!button)return;const input=dialog.querySelector('[data-pj-photo-input]');input.value='';input.onchange=()=>uploadPhoto(s,button.dataset.pjUpload,input.files[0]);input.click();});
+    dialog.querySelector('[data-pj-photo-retry]').addEventListener('click',()=>loadPhotos(s).catch(e=>{s.photosLoaded=false;paintPhotos(s);message(s,e.message,'error');}));
     dialog.querySelector('.pj-done').addEventListener('click',()=>close(s));
-    dialog.addEventListener('cancel',e=>{e.preventDefault();close(s);});
+    dialog.addEventListener('cancel',e=>{if(e.target!==dialog)return;e.preventDefault();close(s);});
     s.watcher=setInterval(()=>{if(!current(scope)){s.busy=false;close(s);}},300);
     dialog.addEventListener('change',()=>{dialog.querySelector('.pj-done').hidden=!s.completed;});
-    update(s);dialog.showModal();load(s).then(()=>{if(dialog.isConnected)dialog.querySelector('.pj-done').hidden=!s.completed;});loadHours(s);
+    update(s);dialog.showModal();load(s).then(()=>{if(dialog.isConnected)dialog.querySelector('.pj-done').hidden=!s.completed;});loadHours(s);paintPhotos(s);loadPhotos(s).catch(e=>{if(current(s.scope)&&dialog.isConnected)message(s,'Could not load photos: '+e.message,'error');});
   }
   function auditRows(history){return history.map(row=>`<details class="pj-audit"><summary>${esc(row.employeeName||'Employee')}, ${esc(dateLabel(row.completedAt))}</summary><dl><dt>Customer home</dt><dd>${row.responses.customerHome?'Yes':'No'}</dd>${row.responses.customerHome?`<dt>Quality check with customer</dt><dd>${row.responses.qualityCheck?'Done':'Not done'}</dd><dt>Review QR scanned</dt><dd>${row.responses.reviewScanned?'Yes':'No, optional'}</dd><dt>Asked about upcoming work</dt><dd>${row.responses.askedUpcomingWork?'Yes':'No'}</dd>${row.responses.upcomingWorkNotes?`<dt>Upcoming work</dt><dd>${esc(row.responses.upcomingWorkNotes)}</dd>`:''}<dt>Asked about service frequency</dt><dd>${row.responses.askedFrequency?'Yes':'No'}</dd>${row.responses.frequencyAnswer?`<dt>Preferred frequency</dt><dd>${esc(row.responses.frequencyAnswer)}</dd>`:''}`:'<dt>Customer handover</dt><dd>Skipped, customer wasn’t home</dd>'}${essential.map(([id,title])=>`<dt>${title}</dt><dd>${row.responses[id]?'Done':'Not done'}</dd>`).join('')}<dt>Job ID</dt><dd>${esc(row.jobId)}</dd></dl></details>`).join('');}
   async function renderCard(id){

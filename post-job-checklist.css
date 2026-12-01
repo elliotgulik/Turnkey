@@ -105,3 +105,8 @@ dialog.pj-picker[open]{position:fixed;inset:0;display:flex;flex-direction:column
  .pj-picker-job{grid-template-columns:minmax(0,1fr)}
  .pj-picker-action{grid-column:1;grid-row:auto;margin-top:4px}
 }
+.pj-photo-group{padding:12px 0;min-width:0}
+.pj-photo-group p{font-size:14px;margin:6px 0;color:var(--ink-muted,#53626c)}
+.pj-photo-grid{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.pj-photo-grid img{width:88px;height:88px;object-fit:cover;border-radius:8px}
+.pj-photo-group .btn{min-height:48px;white-space:normal}

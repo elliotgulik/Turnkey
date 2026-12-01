@@ -2474,7 +2474,7 @@ async function sendLifecycleEmail(r,key){
    team_member_joined has no natural per-event "quiet it down" case (it's
    rare and always relevant to an owner) — both still fire, just without a
    dedicated Settings toggle. */
-const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
+const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid','job_checklist_completed']);
 const NOTIFICATION_EVENTS=[
   {key:'new_lead',label:'New leads'},
   {key:'customer_question',label:'Quote questions'},
@@ -2813,6 +2813,7 @@ async function clickNotification(id){
     if(document.getElementById('view-dashboard').classList.contains('active'))renderDashboard();
   }
   closeModal('notif-overlay');
+  if(n.type==='job_checklist_completed'){const r=records.find(r=>r.jobId===n.data?.jobId);if(r){openDetail(r.id);document.getElementById('post-job-card')?.scrollIntoView({block:'start'});return;}switchView('calendar');toast('Checklist completed. Find the job in Calendar to view its saved photos and checklist.');return;}
   if(n.type==='sales_followup_due'){window.TK_SALES_PLATFORM?.openFollowups();return;}
   switchView(notificationTypeToView(n.type));
 }
