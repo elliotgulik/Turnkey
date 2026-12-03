@@ -10510,6 +10510,9 @@ async function loadFromSupabase(){
     for(const invoice of invoices||[]){
       if(invoice?.job_id&&!invoiceByJobId.has(invoice.job_id))invoiceByJobId.set(invoice.job_id,invoice);
     }
+    // Preserve the in-progress quote and its record identities during live refreshes.
+    const editingQuote=window.TK_QUOTE_INTAKE?.getActive();
+    if(editingQuote&&editingQuote.scope.biz===biz&&editingQuote.scope.version===version&&editingQuote.scope.user===currentUserId)return true;
     records=(jobs||[]).filter(j=>!j.details?.testLeadArchivedAt).map(j=>{
       const linked=j.customer;
       if(linked?.business_id&&linked.business_id!==biz)throw Error('Customer business does not match job');
@@ -10611,7 +10614,7 @@ async function handleServiceM8JobRealtimeEvent(payload){
   if(!row.details?.serviceM8SyncedAt)return;
   const current=records.find(r=>r.jobId===row.id);
   if(current&&current.serviceM8SyncedAt===row.details.serviceM8SyncedAt)return;
-  const hadOverlay=!!document.querySelector('.overlay.open');
+  const hadOverlay=!!document.querySelector('.overlay.open,.qi-page');
   if(!hadOverlay){
     await loadFromSupabase();
     const updated=records.find(r=>r.jobId===row.id);
@@ -10650,7 +10653,7 @@ async function handleActivityRealtimeEvent(payload){
   // A silent reload mid-edit would be worse than a one-cycle delay — if
   // anything is open right now, the next natural reload/sync picks this up
   // instead of yanking the operator's in-progress work out from under them.
-  if(!document.querySelector('.overlay.open'))await loadFromSupabase();
+  if(!document.querySelector('.overlay.open,.qi-page'))await loadFromSupabase();
 }
 async function syncAllToSupabase(){
   const biz=currentBusinessId,version=businessSessionVersion;

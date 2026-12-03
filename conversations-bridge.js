@@ -30,7 +30,7 @@
     const key = value && typeof value === 'object' ? value.id : value;
     const r = currentRecords().find(r => String(r.id) === String(key));
     const c = scope();
-    if (!r || (typeof recordBusinesses !== 'undefined' && recordBusinesses.get(r) !== c.businessId) || (r.business_id && r.business_id !== c.businessId) || (r.businessId && r.businessId !== c.businessId)) throw Error('This opportunity is not available in your current business.');
+    if (!r || (typeof recordBusinesses !== 'undefined' && recordBusinesses.get(r) !== c.businessId) || (r.business_id && r.business_id !== c.businessId) || (r.businessId && r.businessId !== c.businessId)) throw Error('This quote is not in the currently loaded workspace. Reopen the customer and retry; your saved prices are kept.');
     return r;
   }
   function listQuotes() {
@@ -459,7 +459,7 @@
     const pdf = document.createElement('object'); pdf.type = 'application/pdf'; pdf.data = previewUrl; pdf.className = 'cv-document-pdf'; pdf.setAttribute('aria-label', 'Exact PDF preview'); pdf.textContent = 'Use Download PDF to review this document in your PDF viewer.';
     const download = document.createElement('a'); download.href = previewUrl; download.download = attachment.filename; download.textContent = 'Download PDF'; host.append(pdf, download);
     const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = 'Compose ' + mode + ' email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
-    composeButton.onclick = () => { closeDocPreview(); void global.generateAndSendDoc(mode, r); }; foot.append(composeButton);
+    composeButton.onclick = async () => { composeButton.disabled=true;try{const opened=await global.generateAndSendDoc(mode,r);if(opened!==false)closeDocPreview();}finally{composeButton.disabled=false;} }; foot.append(composeButton);
   });
   if (typeof global.closeDocPreview === 'function') {
     const close = global.closeDocPreview; global.closeDocPreview = function (...args) { previewRequest++; if (previewUrl) global.URL.revokeObjectURL(previewUrl); previewUrl = null; return close.apply(this, args); };
