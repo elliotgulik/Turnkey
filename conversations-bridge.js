@@ -226,6 +226,14 @@
     await renderer.compose(payload); assertScope(start); return true;
   }
   async function composeDocument(mode, value, overrides = {}) {
+    if(mode==='quote'){
+      scope();
+      const r=recordFor(value);
+      if(typeof global.TK_SALES_PLATFORM?.transferQuote!=='function')throw Error('ServiceM8 is still loading. Please try again shortly.');
+      const tab=global.open('about:blank','turnkey-servicem8-quote');
+      if(tab){tab.opener=null;tab.document.body.textContent='Saving and transferring your quote…';}
+      try{return await global.TK_SALES_PLATFORM.transferQuote(r.id,{tab});}catch(error){tab?.close();throw error;}
+    }
     if (!['quote', 'invoice'].includes(mode)) throw Error('Choose a quote or invoice.');
     const start = scope(), r = recordFor(value);
     if (!Array.isArray(r.services) || !r.services.length || !Number.isFinite(Number(r.total)) || Number(r.total) <= 0) throw Error('Build and save the quote lines before attaching a PDF.');
@@ -446,7 +454,7 @@
     docPreview = { mode, recordId: r.id };
     if (previewUrl) global.URL.revokeObjectURL(previewUrl); previewUrl = null;
     document.getElementById('doc-preview-title').textContent = (mode === 'quote' ? 'Quote' : 'Invoice') + ' PDF preview · ' + docNumber(mode, r);
-    document.getElementById('doc-preview-help').textContent = 'Review the exact PDF. The same bytes will be attached when you compose your email.';
+    document.getElementById('doc-preview-help').textContent = mode==='quote'?'Review your quote. Transfer it to ServiceM8 to send it to the customer.':'Review the exact PDF. The same bytes will be attached when you compose your email.';
     host.textContent = 'Preparing PDF preview…';
     const foot = document.getElementById('doc-preview-foot'); foot.replaceChildren();
     const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn ghost'; edit.textContent = 'Edit document & email templates'; edit.onclick = () => openTemplateEditor(); foot.append(edit);
@@ -458,7 +466,7 @@
     host.replaceChildren();
     const pdf = document.createElement('object'); pdf.type = 'application/pdf'; pdf.data = previewUrl; pdf.className = 'cv-document-pdf'; pdf.setAttribute('aria-label', 'Exact PDF preview'); pdf.textContent = 'Use Download PDF to review this document in your PDF viewer.';
     const download = document.createElement('a'); download.href = previewUrl; download.download = attachment.filename; download.textContent = 'Download PDF'; host.append(pdf, download);
-    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = 'Compose ' + mode + ' email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
+    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = mode==='quote'?'Send to ServiceM8':'Compose invoice email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
     composeButton.onclick = async () => { composeButton.disabled=true;try{const opened=await global.generateAndSendDoc(mode,r);if(opened!==false)closeDocPreview();}finally{composeButton.disabled=false;} }; foot.append(composeButton);
   });
   if (typeof global.closeDocPreview === 'function') {
@@ -489,7 +497,7 @@
       const note = document.createElement('p'); note.textContent = help;
       const path = document.createElement('ol'); path.className = 'qf-steps'; path.setAttribute('aria-label','Document progress');
       const current = invoiced ? 3 : won ? 2 : r.quoteSentAt ? 1 : 0;
-      ['Review quote','Send quote','Acceptance','Invoice'].forEach((label,i) => { const step = document.createElement('li'); step.textContent = label; if(i === current)step.setAttribute('aria-current','step'); if(i < current)step.className = 'qf-done'; path.append(step); });
+      ['Review quote','Send via ServiceM8','Acceptance','Invoice'].forEach((label,i) => { const step = document.createElement('li'); step.textContent = label; if(i === current)step.setAttribute('aria-current','step'); if(i < current)step.className = 'qf-done'; path.append(step); });
       const actions = document.createElement('div'); actions.className = 'qf-actions';
       const add = (label, action, primary = false) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'btn ' + (primary ? 'primary' : 'ghost'); button.textContent = label; button.dataset.qfAction = action; button.dataset.recordId = String(r.id); actions.append(button); };
       add(won || cancelled ? 'View quote' : 'Preview quote & compose email', 'quote', !won && !cancelled);

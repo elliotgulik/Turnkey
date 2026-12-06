@@ -1262,7 +1262,7 @@ test('quote mode accepts draft quote and quoting opportunity without inventing s
   const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
-  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoting');
+  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoted');
   assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
   const remote=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
   assert.equal(remote.status,'Quote');assert.equal(remote.quote_sent,undefined);
@@ -2378,4 +2378,18 @@ test('explicit resend re-arms only its failed immutable handoff without duplicat
   assert.equal(task.state,state);assert.equal(task.attempts,3);assert.equal(task.lease_token,'owned');
  }
  assert.equal(f.calls.length,0);
+});
+
+test('handoff status is company scoped and exposes job link only after delivery',async()=>{
+ const f=quoteHandoffFixture();
+ const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(res.statusCode,202);assert.ok(res.body.handoffKey);
+ const task=f.db.tables.integration_tasks[0];task.state='pending';
+ let status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(status.statusCode,200);assert.equal(status.body.url,null);
+ const other=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'B',query:{key:res.body.handoffKey}});
+ assert.ok([403,404].includes(other.statusCode));
+ await f.worker.transfer(structuredClone(task));task.state='succeeded';
+ status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(status.body.state,'succeeded');assert.match(status.body.url,/^https:\/\/go.servicem8.com\/OpenJob\//);
 });

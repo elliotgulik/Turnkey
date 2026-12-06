@@ -948,14 +948,29 @@ export function installSalesPlatform(
         .eq("business_id", req.businessId).eq("id", job.customer_id).maybeSingle());
       if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
       const contactFingerprint = SM.hash(canonical(contact));
-      await enqueue(req.businessId, "handoff", [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":"),
+      const handoffKey = [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":");
+      await enqueue(req.businessId, "handoff", handoffKey,
         { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
           fingerprint: version.fingerprint, snapshot: version.snapshot,
           ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) },
         { retryFailed: true });
-      res.status(202).json({ queued: true });
+      res.status(202).json({ queued: true, handoffKey });
     }),
   );
+  app.get('/api/sales/servicem8/handoff-status', requireBusiness, admin, wrap(async (req,res)=>{
+    const key=String(req.query.key||'');
+    if(!key||key.length>600)throw fail('Choose a saved transfer.',400);
+    const task=await unwrap(db.from('integration_tasks').select('state,payload').eq('business_id',req.businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle());
+    if(!task)throw fail('Transfer not found.',404);
+    const c=await conn(req.businessId);
+    if(!c||c.generation!==task.payload.generation)throw fail('ServiceM8 connection changed. Reopen this customer.',409);
+    let url=null;
+    if(task.state==='succeeded'){
+      const map=await unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle());
+      if(map&&SM.uuid(map.external_uuid))url='https://go.servicem8.com/OpenJob/'+map.external_uuid;
+    }
+    res.json({state:task.state,url});
+  }));
   app.get(
     "/api/public/quotes/:token/services",
     wrap(async (req,res) => {
@@ -1536,6 +1551,11 @@ export function installSalesPlatform(
       );
     }
     await refreshRemote(task.business_id, remote.external_uuid);
+    if(mode==='quote'){
+      // The transfer is complete; do not fabricate a customer email or start
+      // email follow-ups. Existing won/cancelled/completed statuses win races.
+      await unwrap(db.from('jobs').update({status:'quoted'}).eq('business_id',task.business_id).eq('id',job.id).in('status',['new','contacted','qualified','quoting']));
+    }
   }
   // Resource lists are fetched once per seed (plus pagination), never once per event.
   async function seedDispatch(task) {

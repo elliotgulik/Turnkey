@@ -1777,14 +1777,47 @@
     openFollowupSettings, openFollowupHistory,
     request: api,
     moveStage: async (id, key) => move(record(id), key),
-    transferQuote: async (id) => {
+    transferQuote: async (id, options = {}) => {
       const r=record(id);
-      if(!r||M.won(r))throw Error('Select an editable quote to transfer.');
-      if(r.stage==='new')r.stage='quoting';
-      await syncRecordToSupabase(r);
-      if(!r.jobId||!r.quoteId||!r.services?.length||!(r.total>0))throw Error('Save a complete quote before transferring.');
-      await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:'quote'})});
-      toast('Quote queued for ServiceM8. Send and schedule it there.');
+      if(!r)throw Error('Reopen this customer to load the saved quote.');
+      if(r.stage==='cancelled')throw Error('This job is cancelled. Restore it before transferring.');
+      const approved=M.won(r);
+      // Sent and approved snapshots must not be rewritten just to hand them off.
+      if(!approved&&!r.quoteSentAt&&!['sent','accepted'].includes(r.quoteStatus)){
+        const previousStage=r.stage;
+        if(r.stage==='new')r.stage='quoting';
+        try{await syncRecordToSupabase(r);}catch(error){r.stage=previousStage;throw error;}
+      }
+      if(!r.jobId||!r.quoteId||!r.services?.length||!(r.total>0))throw Error('Save service prices before sending this quote to ServiceM8.');
+      const handoffScope=peopleScope();
+      const tab=options.tab||window.open('about:blank','turnkey-servicem8-quote');
+      if(tab){tab.opener=null;tab.document.title='Sending quote to ServiceM8';tab.document.body.textContent='Transferring your saved quote to ServiceM8… You can return to TurnKey while this finishes.';}
+      try{
+        let result=await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:approved?'approved':'quote'})});
+        if(result.handoffKey){
+          const handoffKey=result.handoffKey;
+          toast('Transferring to ServiceM8…');
+          for(let attempt=0;attempt<30;attempt++){
+            if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
+            result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey));
+            if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
+            if(result.state==='succeeded'){
+              if(!approved&&!['cancelled','won','scheduled','completed','paid'].includes(r.stage))r.stage='quoted';
+              if(result.url&&/^https:\/\/go\.servicem8\.com\/OpenJob\/[a-f0-9-]+$/i.test(result.url)){
+                if(tab&&!tab.closed)tab.location.replace(result.url);
+                else toast('Transfer complete. Open this job in ServiceM8 from its customer profile.');
+              }
+              if(typeof render==='function')render();
+              toast('Sent to ServiceM8. Send the customer quote there.');return result;
+            }
+            if(result.state==='failed')throw Error('ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
+            await new Promise(resolve=>setTimeout(resolve,2000));
+          }
+        }
+        if(tab&&!tab.closed)tab.document.body.textContent='Your quote is safely queued. It is taking longer than usual. Return to TurnKey and press Send to ServiceM8 again to check it; this will not duplicate the job.';
+        toast('Still queued for ServiceM8. Your quote is saved.');return result;
+      }catch(error){if(tab&&!tab.closed)tab.close();throw error;}
+
     },
     refresh: loadSales,
     syncServiceM8Dispatch,
