@@ -872,7 +872,7 @@ export function installSalesPlatform(
       if (mode === "approved" && !["won", "scheduled", "completed", "paid"].includes(job.status))
         throw fail("Only won sales can be transferred.");
       if (mode === "quote" && ["cancelled", "completed", "paid"].includes(job.status))
-        throw fail("This opportunity cannot be sent as a draft quote.");
+        throw fail("This job cannot be transferred as a quote.");
       const c = await conn(req.businessId);
       if (!c) throw fail("Connect ServiceM8 first.", 409);
       const health = connectionHealth(c);
@@ -1305,7 +1305,7 @@ export function installSalesPlatform(
         canonical(version.snapshot) !== canonical(task.payload.snapshot)))
       throw fail("Queued quote snapshot does not match its saved version.", 409);
     if (mode === "quote" && (!version.snapshot.customer?.id || !version.snapshot.customer?.name || !version.snapshot.business?.name))
-      throw fail("Saved draft is missing customer or business information. Save the quote again.", 409);
+      throw fail("This quote needs saved customer and business details before transfer.", 409);
     const snapshot = version.snapshot,
       customer = snapshot.customer || await unwrap(
         db
@@ -1370,7 +1370,7 @@ export function installSalesPlatform(
       );
     const reference = "Q-" + q.id.slice(-6).toUpperCase();
     const description = [
-      "TurnKey " + (mode === "quote" ? "draft" : "approved") + " quote " + reference,
+      "Quote " + reference,
       ...(snapshot.details.services || []).map((x) => `${x.label || x.svc}: ${x.qty}${x.svc === "custom" && x.pricingMode === "fixed" ? " " + (["item","hour","day"].includes(x.unit) ? x.unit : "item") : ""}`),
       snapshot.details.jobNotes || "",
       snapshot.details.salesNotes || "",
@@ -1496,11 +1496,11 @@ export function installSalesPlatform(
       form.set("file_type", ".pdf");
       form.set("attachment_source", "QUOTE");
       form.set("related_object_uuid", remote.external_uuid);
-      form.set("attachment_name", reference + (mode === "quote" ? "-draft.pdf" : "-approved.pdf"));
+      form.set("attachment_name", reference + ".pdf");
       form.set(
         "file",
         new Blob([pdf], { type: "application/pdf" }),
-        reference + (mode === "quote" ? "-draft.pdf" : "-approved.pdf"),
+        reference + ".pdf",
       );
       try {
         let exists = false;

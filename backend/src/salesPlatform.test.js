@@ -1091,7 +1091,7 @@ test('explicit quote mode queues an immutable saved version, delivers Quote line
   res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);assert.equal(f.db.tables.integration_tasks.length,1);
   const remoteJob=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
-  assert.equal(remoteJob.status,'Quote');assert.match(remoteJob.job_description,/draft quote/);
+  assert.equal(remoteJob.status,'Quote');assert.match(remoteJob.job_description,/^Quote Q-/);
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
   assert.equal(f.calls.filter(c=>c.path==='/jobmaterial.json'&&c.method==='POST').length,1);
   assert.equal(f.pdfs.length,1);assert.match(f.pdfs[0],/DRAFT QUOTE/);assert.doesNotMatch(f.pdfs[0],/APPROVED|Approved/);
