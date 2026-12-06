@@ -212,8 +212,10 @@ export function quotePdf({ reference, business, customer, snapshot, mode = "appr
   if (!["quote", "approved"].includes(mode)) throw Error("Invalid quote PDF mode");
   const lines = [
     business?.name || "Service provider",
-    (mode === "quote" ? "DRAFT QUOTE " : "APPROVED QUOTE ") + reference,
+    (mode === "quote" ? "QUOTE " : "APPROVED QUOTE ") + reference,
     "Customer: " + (customer.name || ""),
+    ...(customer.email ? ["Email: " + customer.email] : []),
+    ...(customer.phone || customer.mobile ? ["Phone: " + (customer.phone || customer.mobile)] : []),
     "Property: " + (customer.address || ""),
     "",
     ...approvedLines(snapshot, { mode }).map(

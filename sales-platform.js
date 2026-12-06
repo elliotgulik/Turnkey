@@ -1802,13 +1802,12 @@
             result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey));
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             if(result.state==='succeeded'){
-              if(!approved&&!['cancelled','won','scheduled','completed','paid'].includes(r.stage))r.stage='quoted';
               if(result.url&&/^https:\/\/go\.servicem8\.com\/OpenJob\/[a-f0-9-]+$/i.test(result.url)){
                 if(tab&&!tab.closed)tab.location.replace(result.url);
                 else toast('Transfer complete. Open this job in ServiceM8 from its customer profile.');
               }
               if(typeof render==='function')render();
-              toast('Sent to ServiceM8. Send the customer quote there.');return result;
+              toast('Saved to ServiceM8. Use Send Quote there to email the customer and start its quote workflow.');return result;
             }
             if(result.state==='failed')throw Error('ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
             await new Promise(resolve=>setTimeout(resolve,2000));

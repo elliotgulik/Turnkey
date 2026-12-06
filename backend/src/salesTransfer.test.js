@@ -26,7 +26,7 @@ test('PDF modes and fallback material labels distinguish draft from approved wit
   for(const mode of ['quote','approved']){
     const s=snapshot();delete s.details.services[0].priceSnapshot;
     const out=pdf(s,mode);validPdf(out);
-    assert.match(out.toString(),mode==='quote'?/DRAFT QUOTE/:/APPROVED QUOTE/);
+    assert.match(out.toString(),mode==='quote'?/QUOTE/:/APPROVED QUOTE/);
     assert.match(approvedLines(s,{mode})[0].name,mode==='quote'?/^Draft/:/^Approved/);
     if(mode==='quote')assert.doesNotMatch(out.toString(),/APPROVED|Approved/);
     assert.match(out.toString(),/115.00/);

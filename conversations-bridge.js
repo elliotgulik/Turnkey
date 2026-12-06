@@ -466,7 +466,7 @@
     host.replaceChildren();
     const pdf = document.createElement('object'); pdf.type = 'application/pdf'; pdf.data = previewUrl; pdf.className = 'cv-document-pdf'; pdf.setAttribute('aria-label', 'Exact PDF preview'); pdf.textContent = 'Use Download PDF to review this document in your PDF viewer.';
     const download = document.createElement('a'); download.href = previewUrl; download.download = attachment.filename; download.textContent = 'Download PDF'; host.append(pdf, download);
-    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = mode==='quote'?'Send to ServiceM8':'Compose invoice email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
+    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = mode==='quote'?'Send quote through ServiceM8':'Compose invoice email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
     composeButton.onclick = async () => { composeButton.disabled=true;try{const opened=await global.generateAndSendDoc(mode,r);if(opened!==false)closeDocPreview();}finally{composeButton.disabled=false;} }; foot.append(composeButton);
   });
   if (typeof global.closeDocPreview === 'function') {

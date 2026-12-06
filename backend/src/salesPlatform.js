@@ -1551,11 +1551,7 @@ export function installSalesPlatform(
       );
     }
     await refreshRemote(task.business_id, remote.external_uuid);
-    if(mode==='quote'){
-      // The transfer is complete; do not fabricate a customer email or start
-      // email follow-ups. Existing won/cancelled/completed statuses win races.
-      await unwrap(db.from('jobs').update({status:'quoted'}).eq('business_id',task.business_id).eq('id',job.id).in('status',['new','contacted','qualified','quoting']));
-    }
+
   }
   // Resource lists are fetched once per seed (plus pagination), never once per event.
   async function seedDispatch(task) {

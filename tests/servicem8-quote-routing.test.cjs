@@ -11,11 +11,11 @@ for(const stage of ['won','scheduled','completed','paid'])test(stage+' uses appr
 test('already emailed quotes can transfer without rewriting their snapshot',async()=>{const s=setup('quoted',{quoteSentAt:123});await s.transfer(1);assert.equal(s.calls.length,1);assert.equal(s.calls[0].mode,'quote')});
 test('failed save restores stage and never queues',async()=>{const s=setup('new');s.ctx.syncRecordToSupabase=async()=>{throw Error('offline')};await assert.rejects(s.transfer(1),/offline/);assert.equal(s.r.stage,'new');assert.equal(s.calls.length,0)});
 test('cancelled quote does not transfer',async()=>{const s=setup('cancelled');await assert.rejects(s.transfer(1),/cancelled/);assert.equal(s.calls.length,0)});
-test('successful transfer marks quote sent and opens mapped job',async()=>{
+test('successful save opens mapped job without inventing customer delivery',async()=>{
  const s=setup('quoting');let opened;const tab={document:{body:{}},location:{replace:url=>opened=url}};
  s.ctx.window.open=()=>tab;
  s.ctx.api=async(path)=>path.includes('handoff-status')?{state:'succeeded',url:'https://go.servicem8.com/OpenJob/00000000-0000-4000-8000-000000000001'}:{handoffKey:'saved-revision'};
- await s.transfer(1);assert.equal(s.r.stage,'quoted');assert.match(opened,/OpenJob/);assert.equal(s.r.quoteSentAt,undefined);
+ await s.transfer(1);assert.equal(s.r.stage,'quoting');assert.match(opened,/OpenJob/);assert.equal(s.r.quoteSentAt,undefined);
 });
 test('failed remote transfer never marks quote sent',async()=>{
  const s=setup('quoting');s.ctx.api=async(path)=>path.includes('handoff-status')?{state:'failed'}:{handoffKey:'saved-revision'};
