@@ -2384,12 +2384,15 @@ test('handoff status is company scoped and exposes job link only after delivery'
  const f=quoteHandoffFixture();
  const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
  assert.equal(res.statusCode,202);assert.ok(res.body.handoffKey);
- const task=f.db.tables.integration_tasks[0];task.state='pending';
+ const task=f.db.tables.integration_tasks[0];task.state='pending';task.created_at='2020-01-01T00:00:00Z';
  let status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
  assert.equal(status.statusCode,200);assert.equal(status.body.url,null);
  const other=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'B',query:{key:res.body.handoffKey}});
  assert.ok([403,404].includes(other.statusCode));
- await f.worker.transfer(structuredClone(task));task.state='succeeded';
+ await f.worker.transfer(structuredClone(task));task.state='running';
+ const ready=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(ready.body.ready,true,'Open delivered quote without waiting for ancillary sync');assert.match(ready.body.url,/OpenJob/);
+ task.state='succeeded';
  status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
  assert.equal(status.body.state,'succeeded');assert.match(status.body.url,/^https:\/\/go.servicem8.com\/OpenJob\//);
 });

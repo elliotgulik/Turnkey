@@ -230,9 +230,7 @@
       scope();
       const r=recordFor(value);
       if(typeof global.TK_SALES_PLATFORM?.transferQuote!=='function')throw Error('ServiceM8 is still loading. Please try again shortly.');
-      const tab=global.open('about:blank','turnkey-servicem8-quote');
-      if(tab){tab.opener=null;tab.document.body.textContent='Saving and transferring your quote…';}
-      try{return await global.TK_SALES_PLATFORM.transferQuote(r.id,{tab});}catch(error){tab?.close();throw error;}
+      return global.TK_SALES_PLATFORM.transferQuote(r.id);
     }
     if (!['quote', 'invoice'].includes(mode)) throw Error('Choose a quote or invoice.');
     const start = scope(), r = recordFor(value);

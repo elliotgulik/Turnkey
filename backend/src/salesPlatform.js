@@ -960,16 +960,21 @@ export function installSalesPlatform(
   app.get('/api/sales/servicem8/handoff-status', requireBusiness, admin, wrap(async (req,res)=>{
     const key=String(req.query.key||'');
     if(!key||key.length>600)throw fail('Choose a saved transfer.',400);
-    const task=await unwrap(db.from('integration_tasks').select('state,payload').eq('business_id',req.businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle());
+    const task=await unwrap(db.from('integration_tasks').select('state,payload,last_error,created_at').eq('business_id',req.businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle());
     if(!task)throw fail('Transfer not found.',404);
     const c=await conn(req.businessId);
     if(!c||c.generation!==task.payload.generation)throw fail('ServiceM8 connection changed. Reopen this customer.',409);
-    let url=null;
-    if(task.state==='succeeded'){
+    let url=null,ready=task.state==='succeeded';
+    if(!ready){
+      const attachmentId=task.payload.mode==='quote'?task.payload.quoteId+':quote:'+contentFingerprint(task.payload.snapshot):task.payload.quoteId;
+      const attachment=await unwrap(db.from('external_object_mappings').select('synced_at').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','attachment').eq('local_id',attachmentId).maybeSingle());
+      ready=!!attachment?.synced_at&&Number.isFinite(Date.parse(task.created_at))&&Date.parse(attachment.synced_at)>=Date.parse(task.created_at);
+    }
+    if(ready){
       const map=await unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle());
       if(map&&SM.uuid(map.external_uuid))url='https://go.servicem8.com/OpenJob/'+map.external_uuid;
     }
-    res.json({state:task.state,url});
+    res.json({state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.'):null});
   }));
   app.get(
     "/api/public/quotes/:token/services",

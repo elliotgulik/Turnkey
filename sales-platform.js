@@ -1772,6 +1772,14 @@
     if (document.getElementById("conn-overlay")?.classList.contains("open"))
       loadConnection();
   });
+  function showServiceM8Ready(url){
+    let notice=document.getElementById('servicem8-quote-ready');
+    if(!notice){notice=document.createElement('div');notice.id='servicem8-quote-ready';notice.className='sale-panel';notice.setAttribute('role','status');document.body.append(notice);}
+    notice.replaceChildren();
+    const link=document.createElement('a');link.href=url;link.className='btn accent';link.textContent='Quote ready — open in ServiceM8';notice.append(link);
+    const close=document.createElement('button');close.className='btn ghost';close.textContent='Dismiss';close.onclick=()=>notice.remove();notice.append(close);
+    toast('Your quote is ready in ServiceM8.');
+  }
   window.TK_SALES_PLATFORM = {
     loadPeople, salespeople, salespersonControl, assignSalesperson, openFollowups, followupRows, followupControl, followupsOff, setFollowupsDisabled,
     openFollowupSettings, openFollowupHistory,
@@ -1783,39 +1791,39 @@
       if(r.stage==='cancelled')throw Error('This job is cancelled. Restore it before transferring.');
       const approved=M.won(r);
       // Sent and approved snapshots must not be rewritten just to hand them off.
-      if(!approved&&!r.quoteSentAt&&!['sent','accepted'].includes(r.quoteStatus)){
+      if(!options.saved&&!approved&&!r.quoteSentAt&&!['sent','accepted'].includes(r.quoteStatus)){
         const previousStage=r.stage;
         if(r.stage==='new')r.stage='quoting';
         try{await syncRecordToSupabase(r);}catch(error){r.stage=previousStage;throw error;}
       }
       if(!r.jobId||!r.quoteId||!r.services?.length||!(r.total>0))throw Error('Save service prices before sending this quote to ServiceM8.');
       const handoffScope=peopleScope();
-      const tab=options.tab||window.open('about:blank','turnkey-servicem8-quote');
-      if(tab){tab.opener=null;tab.document.title='Sending quote to ServiceM8';tab.document.body.textContent='Transferring your saved quote to ServiceM8… You can return to TurnKey while this finishes.';}
       try{
         let result=await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:approved?'approved':'quote'})});
         if(result.handoffKey){
           const handoffKey=result.handoffKey;
-          toast('Transferring to ServiceM8…');
+          toast('Sending to ServiceM8. You can keep using TurnKey.');
           for(let attempt=0;attempt<30;attempt++){
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey));
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
-            if(result.state==='succeeded'){
+            if(result.ready||result.state==='succeeded'){
               if(result.url&&/^https:\/\/go\.servicem8\.com\/OpenJob\/[a-f0-9-]+$/i.test(result.url)){
-                if(tab&&!tab.closed)tab.location.replace(result.url);
-                else toast('Transfer complete. Open this job in ServiceM8 from its customer profile.');
+                if(options.onReady){
+                  if(options.onReady(result.url)===false)showServiceM8Ready(result.url);
+                }else window.location.assign(result.url);
               }
               if(typeof render==='function')render();
               toast('Saved to ServiceM8. Use Send Quote there to email the customer and start its quote workflow.');return result;
             }
-            if(result.state==='failed')throw Error('ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
+            if(result.state==='failed')throw Error(result.message||'ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
+            options.onProgress?.('Sending to ServiceM8… You can keep using this screen.');
             await new Promise(resolve=>setTimeout(resolve,2000));
           }
         }
-        if(tab&&!tab.closed)tab.document.body.textContent='Your quote is safely queued. It is taking longer than usual. Return to TurnKey and press Send to ServiceM8 again to check it; this will not duplicate the job.';
+        options.onProgress?.('ServiceM8 is still processing this quote. Your prices are saved. Retry to check its progress.');
         toast('Still queued for ServiceM8. Your quote is saved.');return result;
-      }catch(error){if(tab&&!tab.closed)tab.close();throw error;}
+      }catch(error){throw error;}
 
     },
     refresh: loadSales,
@@ -1823,6 +1831,7 @@
     listServiceM8Jobs,
     report: currentReport,
     reset: () => {
+      document.getElementById('servicem8-quote-ready')?.remove();
       pipelineScope="all"; pipelineSearch=""; pipelineDueOnly=false; pipelineShowOlder=false; pipelineFiltersOpen=false;
       search=""; sourceFilter=""; stageFilter=""; leadSort="newest"; leadLayout="cards"; leadsDueOnly=false; activeId=null;
       cloudGoals = [];
