@@ -2997,9 +2997,12 @@ function openDoorKnockQuote(){
   closeModal('lead-overlay');
   TK_DOOR_QUOTE.open({
     scope:()=>[currentBusinessId,currentUserId,businessSessionVersion].join(':'),
+    draftScope:()=>[currentBusinessId,currentUserId].join(':'),
+    gstRegistered:COST_INPUTS.gstRegistered===true,
+    clearCustomer:()=>{pendingNewJobCustomerId=null;document.getElementById('l-picked-customer').style.display='none';document.getElementById('l-customer-search-field').style.display='';document.getElementById('l-customer-results').replaceChildren();document.getElementById('l-customer-search').value='';},
     customerId:()=>pendingNewJobCustomerId,
     selectCustomer:selectLeadCustomer,
-    create:data=>newRecord(data),
+    create:data=>newRecord({assignedStaffId:currentUserId,...data}),
     save:async r=>{if([currentBusinessId,currentUserId,businessSessionVersion].join(':')!==session)throw Error('Your company session changed.');recordBusinesses.set(r,currentBusinessId);await syncRecordToSupabase(r);},
     complete:(r,continueQuote)=>{
       const existing=records.find(x=>x.jobId&&x.jobId===r.jobId);
@@ -3008,7 +3011,7 @@ function openDoorKnockQuote(){
       render();renderAll();toast('Door-knocking lead and quote saved. Nothing has been sent.');
       if(continueQuote)TK_QUOTE_INTAKE.open((existing||r).id);
     },
-    closed:()=>{}
+    closed:()=>openModal('lead-overlay')
   });
 }
 function openLeadModal(){
