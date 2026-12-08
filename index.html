@@ -1484,6 +1484,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 <div class="overlay" id="lead-overlay"><div class="modal">
   <div class="modal-head"><div><h3 id="lead-modal-title">New lead</h3><p id="lead-modal-sub">Capture the enquiry — quote comes next.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-overlay')">×</button></div>
   <div class="modal-body">
+    <button type="button" class="btn accent" id="l-door-knocking" onclick="openDoorKnockQuote()">Door knocking — quote first</button>
     <div class="field" id="l-customer-search-field">
       <label>Existing customer?</label>
       <input id="l-customer-search" placeholder="Search by name, phone, email or address" autocomplete="off" oninput="renderLeadCustomerResults(this.value)">
@@ -1494,7 +1495,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <div class="field-row"><div class="field"><label>Phone</label><input id="l-phone" placeholder="021 555 0123" autocomplete="off"></div><div class="field"><label>Email</label><input id="l-email" placeholder="sarah@email.com" autocomplete="off"></div></div>
     <div class="field-row"><div class="field"><label>Suburb</label><input id="l-suburb" placeholder="Takapuna" autocomplete="off"></div><div class="field"><label>Property address</label><input id="l-address" placeholder="12 Hurstmere Road" autocomplete="off"></div></div>
     <div class="field-row">
-      <div class="field"><label>How did they find you?</label><select id="l-source"><option>Google search</option><option>Facebook</option><option>Referral</option><option>Repeat customer</option><option>Flyer / local</option><option>Other</option></select></div>
+      <div class="field"><label>How did they find you?</label><select id="l-source"><option>Google search</option><option>Facebook</option><option>Referral</option><option>Repeat customer</option><option>Flyer / local</option><option>Door knocking</option><option>Other</option></select></div>
       <div class="field"><label>Returning customer?</label><select id="l-repeat"><option value="no">No — new</option><option value="yes">Yes — repeat</option></select></div>
     </div>
     <div class="field"><label>Job notes</label><textarea id="l-notes" aria-describedby="job-notes-visibility" rows="2" placeholder="e.g. Big mossy driveway about 120sqm, plus gutters look blocked"></textarea><small id="job-notes-visibility">Shown to the customer on their quote.</small></div>
@@ -2989,6 +2990,27 @@ function setAccent(v){
 
 /* ---------- A. SALES: lead capture ---------- */
 let pendingNewJobCustomerId=null; // set by openNewJobModal() — reuses the same form to add a job to an EXISTING customer instead of creating a new one
+function openDoorKnockQuote(){
+  if(!businessStateReady||!currentBusinessId){toast('Wait for your company to load.');return;}
+  const session=[currentBusinessId,currentUserId,businessSessionVersion].join(':');
+  leadModalSchedulingMode=false;document.getElementById('l-schedule-fields').style.display='none';
+  closeModal('lead-overlay');
+  TK_DOOR_QUOTE.open({
+    scope:()=>[currentBusinessId,currentUserId,businessSessionVersion].join(':'),
+    customerId:()=>pendingNewJobCustomerId,
+    selectCustomer:selectLeadCustomer,
+    create:data=>newRecord(data),
+    save:async r=>{if([currentBusinessId,currentUserId,businessSessionVersion].join(':')!==session)throw Error('Your company session changed.');recordBusinesses.set(r,currentBusinessId);await syncRecordToSupabase(r);},
+    complete:(r,continueQuote)=>{
+      const existing=records.find(x=>x.jobId&&x.jobId===r.jobId);
+      if(existing)Object.assign(existing,r);else records.push(r);
+      recordBusinesses.set(existing||r,currentBusinessId);pendingNewJobCustomerId=null;
+      render();renderAll();toast('Door-knocking lead and quote saved. Nothing has been sent.');
+      if(continueQuote)TK_QUOTE_INTAKE.open((existing||r).id);
+    },
+    closed:()=>{}
+  });
+}
 function openLeadModal(){
   pendingNewJobCustomerId=null;
   leadModalSchedulingMode=false;
@@ -11223,6 +11245,7 @@ async function retryPendingPhotos(){
 <script src="quote-intake-model.js?v=20261130a"></script>
 <script src="lead-response-tracking.js?v=20261130a"></script>
 <script src="quote-intake.js?v=20261130a"></script>
+<script src="door-knock-quote.js?v=20261209a"></script>
 <script src="claude-connection.js?v=20261130a"></script>
 <script src="lead-engagement.js?v=20261201a"></script>
 </body>

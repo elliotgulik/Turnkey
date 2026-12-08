@@ -91,6 +91,7 @@ const assets = [
   "lead-response-tracking.js",
   "lead-engagement.js",
   "quote-intake.js",
+  "door-knock-quote.js",
   "quote-intake.css",
   "claude-connection.js",
   "claude-connection.css",
