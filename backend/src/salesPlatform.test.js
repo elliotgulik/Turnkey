@@ -430,7 +430,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
     if (opts.method === "POST") {
       const body =
         opts.body instanceof FormData
-          ? { uuid: opts.body.get("uuid"), active: 1 }
+          ? { uuid: opts.body.get("uuid"), active: 1, related_object: 'job', related_object_uuid: opts.body.get('related_object_uuid') }
           : JSON.parse(opts.body);
       if (/^\/(company|companycontact|jobcontact|job)\/.+\.json$/.test(path)) {
         assert.ok(objects.has(path), "update must reference an existing remote record");
@@ -1048,7 +1048,7 @@ function quoteHandoffFixture() {
       if(opts.body instanceof FormData){
         pdfs.push(await opts.body.get('file').text());
         const key='/attachment/'+opts.body.get('uuid')+'.json';
-        assert.ok(!objects.has(key)); objects.set(key,{active:1}); return response({});
+        assert.ok(!objects.has(key)); objects.set(key,{active:1,related_object:'job',related_object_uuid:opts.body.get('related_object_uuid')}); return response({});
       }
       const body=JSON.parse(opts.body);
       if(/^\/(company|companycontact|jobcontact|job)\/.+\.json$/.test(path)){

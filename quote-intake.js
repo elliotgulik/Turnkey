@@ -67,7 +67,7 @@ try{
     const result=await root.TK_SALES_PLATFORM.transferQuote(s.record.id,{saved:true,onProgress:message=>{if(active===s&&current(s.scope))status(message);},onReady:url=>{if(active!==s||!current(s.scope))return false;remember(s);root.location.assign(url);return true;}});
     if(active===s&&current(s.scope))status(result?.state==='succeeded'?'Quote saved to ServiceM8. Finish with Send Quote in the ServiceM8 tab.':'Quote queued for ServiceM8. It will update when the transfer finishes.');
   }
-}catch(e){if(active===s&&current(s.scope))status('Could not '+(kind==='email'?'open quote':'send to ServiceM8')+': '+e.message+'. Your saved pricing is kept.',true);}
+}catch(e){if(active===s&&current(s.scope))status('Could not '+(kind==='email'?'open quote':'send to ServiceM8')+': '+String(e.message||'Please retry').replace(/[.\s]+$/,'')+'. Your saved pricing is kept.',true);}
 finally{s.delivering=false;if(active===s)paintTotals();}
 }
 function open(id){const r=find(id);if(!r||!permitted(r)){if(typeof toast==='function')toast('Wait for your business records to load, then retry.');return false;}if(!model())return false;if(active){if(active.dirty||active.busy){status('Save or close this quote before opening another customer.',true);return false;}close(true);}const key=draftKey(r),saved=locked(r)?null:(restore(key)||r.quoteIntake?.draft);const s={record:r,key,scope:scope(),lines:initialLines(r),reminder:r.quoteIntake?.reminder||'',message:r.quoteIntake?.message||'',attempted:!!r.quoteIntake?.attemptedCall,dirty:false,busy:false,focus:document.activeElement,previousOverflow:document.body.style.overflow,scrollY:root.scrollY,...saved};active=s;void root.TK_LEAD_ENGAGEMENT?.opened(r);

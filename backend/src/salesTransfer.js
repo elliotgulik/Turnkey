@@ -54,15 +54,16 @@ export async function request(
       : { Authorization: "Bearer " + credentials.access_token }),
   };
   const multipart = body instanceof FormData,
-    form = body instanceof URLSearchParams;
+    form = body instanceof URLSearchParams,
+    binary = body instanceof Uint8Array;
   if (body && !multipart)
-    headers["Content-Type"] = form
+    headers["Content-Type"] = binary ? "application/octet-stream" : form
       ? "application/x-www-form-urlencoded"
       : "application/json";
   const res = await fetchImpl(base + path, {
     method,
     headers,
-    body: body ? (multipart || form ? body : JSON.stringify(body)) : undefined,
+    body: body ? (multipart || form || binary ? body : JSON.stringify(body)) : undefined,
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });

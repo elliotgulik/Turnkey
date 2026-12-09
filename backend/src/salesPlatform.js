@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { uploadQuoteAttachment } from "./handoffAttachment.js";
 import * as gmailProvider from "./providers/gmail.js";
 import { createMailboxSync } from "./emailSync.js";
 import { syncHandoffContacts } from "./handoffContacts.js";
@@ -974,7 +975,7 @@ export function installSalesPlatform(
       const map=await unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle());
       if(map&&SM.uuid(map.external_uuid))url='https://go.servicem8.com/OpenJob/'+map.external_uuid;
     }
-    res.json({state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.'):null});
+    res.json({state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':(/attachment/.test(task.last_error||'')?'ServiceM8 could not upload the quote PDF. Your quote is saved; retry the transfer.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.')):null});
   }));
   app.get(
     "/api/public/quotes/:token/services",
@@ -1495,56 +1496,11 @@ export function installSalesPlatform(
           .single(),
       );
       const pdf = SM.quotePdf({ reference, business, customer, snapshot, mode });
-      const form = new FormData();
-      form.set("uuid", attachment.external_uuid);
-      form.set("related_object", "job");
-      form.set("file_type", ".pdf");
-      form.set("attachment_source", "QUOTE");
-      form.set("related_object_uuid", remote.external_uuid);
-      form.set("attachment_name", reference + ".pdf");
-      form.set(
-        "file",
-        new Blob([pdf], { type: "application/pdf" }),
-        reference + ".pdf",
-      );
-      try {
-        let exists = false;
-        try {
-          const saved = (
-            await call(
-              task.business_id,
-              "/attachment/" + attachment.external_uuid + ".json",
-              { generation: c.generation },
-            )
-          ).data;
-          if (!Number(saved.active))
-            throw fail(
-              "ServiceM8 PDF upload is pending. Review the attachment before retrying.",
-            );
-          exists = true;
-        } catch (e) {
-          if (e.status !== 404) throw e;
-        }
-        if (!exists)
-          await call(task.business_id, "/attachment.json", {
-            method: "POST",
-            generation: c.generation,
-            body: form,
-          });
-      } catch (e) {
-        if (e.status !== 409) throw e;
-        const saved = (
-          await call(
-            task.business_id,
-            "/attachment/" + attachment.external_uuid + ".json",
-            { generation: c.generation },
-          )
-        ).data;
-        if (!Number(saved.active))
-          throw fail(
-            "ServiceM8 PDF upload is pending. Review the attachment in ServiceM8 before retrying.",
-          );
-      }
+      await uploadQuoteAttachment({
+        request: (path, opts = {}) => call(task.business_id, path, { ...opts, generation: c.generation }),
+        uuid: attachment.external_uuid, jobUuid: remote.external_uuid,
+        filename: reference + ".pdf", pdf,
+      });
       await unwrap(
         db
           .from("external_object_mappings")
