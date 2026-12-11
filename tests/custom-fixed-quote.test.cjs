@@ -68,15 +68,15 @@ test('CRM custom confirmation preserves exact cents, metadata, nullable costs an
  c.draftLines=[{...line,customCost:0}];c.confirmQuoteSend();assert.equal(record.estimatedCost,0);assert.equal(record.costSnapshot.costComplete,true);
  c.draftLines=[{...line,label:'   '}];const before=record.services;c.confirmQuoteSend();assert.equal(record.services,before);assert.match(c.toastMessage,/custom service name/);
 });
-test('public HTML, CRM document/PDF/email show custom names and units, exact prices, and no internal costs',()=>{
+test('public HTML, CRM document/PDF/email show custom names, exact prices, and no internal costs',()=>{
  const c=rootContext(),line=fixed({label:'Patio <furniture>',qty:2,unit:'day',unitPrice:20.01,fixedPrice:40.02,customCost:98765});
  const record={id:1,name:'Customer',total:40.02,services:[line],costSnapshot:{private:'SECRET'},estimatedCost:98765,gstRegistered:true,stage:'quoting'};
- const html=c.renderDocHTML('quote',record);assert.match(html,/Patio &lt;furniture&gt;/);assert.match(html,/2 day/);assert.match(html,/40\.02/);assert.doesNotMatch(html,/98765|SECRET|m²/);
+ const html=c.renderDocHTML('quote',record);assert.match(html,/Patio &lt;furniture&gt;/);assert.doesNotMatch(html,/2 day/);assert.match(html,/40\.02/);assert.doesNotMatch(html,/98765|SECRET|m²/);
  Object.assign(c,{quoteLinkFor:()=> 'https://example.test/quote',docPreview:{},COST_INPUTS:c.TK_COST.COST_INPUTS});
  // Exercise actual PDF content writes with a minimal jsPDF drawing surface.
  const text=[];c.window.jspdf={jsPDF:function(){return new Proxy({splitTextToSize:s=>[s],text:s=>text.push(String(s)),output:()=>text.join('\n')},{get:(obj,key)=>obj[key]||(()=>{})});}};
- c.buildDocPDF('quote',record);assert.match(text.join('\n'),/Patio <furniture>/);assert.match(text.join('\n'),/2 day/);assert.match(text.join('\n'),/40\.02/);assert.doesNotMatch(text.join('\n'),/98765|SECRET|m²/);
- const email=c.buildDocEmailBody('quote',record);assert.match(email,/Patio <furniture>/);assert.match(email,/2 day/);assert.match(email,/40\.02/);assert.doesNotMatch(email,/98765|SECRET|m²/);
+ c.buildDocPDF('quote',record);assert.match(text.join('\n'),/Patio <furniture>/);assert.doesNotMatch(text.join('\n'),/2 day/);assert.match(text.join('\n'),/40\.02/);assert.doesNotMatch(text.join('\n'),/98765|SECRET|m²/);
+ const email=c.buildDocEmailBody('quote',record);assert.match(email,/Patio <furniture>/);assert.doesNotMatch(email,/2 day/);assert.match(email,/40\.02/);assert.doesNotMatch(email,/98765|SECRET|m²/);
  const publicHtml=fs.readFileSync('quote.html','utf8');for(const name of ['pubPropertySummary','pubPriceBreakdown']){const a=publicHtml.indexOf('function '+name+'(');vm.runInContext(publicHtml.slice(a,publicHtml.indexOf('\n}',a)+2),c);}
- const summary=c.pubPropertySummary([line]),publicDoc=c.pubPriceBreakdown({services:[line],amount:40.02});assert.match(summary,/2 day/);assert.match(publicDoc,/Patio &lt;furniture&gt;/);assert.match(publicDoc,/40\.02/);assert.doesNotMatch(publicDoc,/98765|m²|Site adjustment/);
+ const summary=c.pubPropertySummary([line]),publicDoc=c.pubPriceBreakdown({services:[line],amount:40.02});assert.doesNotMatch(summary,/2 day/);assert.match(publicDoc,/Patio &lt;furniture&gt;/);assert.match(publicDoc,/40\.02/);assert.doesNotMatch(publicDoc,/98765|m²|Site adjustment/);
 });
