@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import {completeHandoffLanes} from "./handoffParallel.js";
 import {quoteJobDescription, applyLeadBadges} from "./handoffPresentation.js";
 import { uploadQuoteAttachment } from "./handoffAttachment.js";
 import * as gmailProvider from "./providers/gmail.js";
@@ -1473,7 +1474,10 @@ export function installSalesPlatform(
     if(remoteJob.company_uuid!==core.companyUuid) throw fail('ServiceM8 job belongs to a different customer. Review its mapping before retrying.',409);
     if(remoteJob.job_description===legacyDescription)
       await call(task.business_id,remotePath,{generation:c.generation,method:'POST',body:{job_description:description}});
-    await syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
+    // Refresh OAuth once before overlapping lanes; each request still verifies generation.
+    await credentials(task.business_id);
+    await completeHandoffLanes([
+    () => syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
       request: (path, options = {}) => call(task.business_id, path, { ...options, generation: c.generation }),
       mapping: (type, localId) => mapping(c, type, localId),
       adopt: (type, localId, externalUuid) => unwrap(db.from("external_object_mappings")
@@ -1482,19 +1486,21 @@ export function installSalesPlatform(
       markSynced: (type, localId) => unwrap(db.from("external_object_mappings")
         .update({ synced_at: new Date().toISOString() }).eq("business_id", task.business_id)
         .eq("connection_generation", c.generation).eq("object_type", type).eq("local_id", String(localId)))
-    });
-    for (let i = 0; i < lines.length; i++)
+    }),
+    async () => { for (let i = 0; i < lines.length; i++)
       await ensure(c, "jobmaterial", q.id + ":" + i, {
         ...lines[i],
         job_uuid: remote.external_uuid,
         tax_rate_uuid: tax.uuid,
       });
-    await applyLeadBadges({
+    },
+    () => applyLeadBadges({
       request:(path,opts={})=>call(task.business_id,path,{...opts,generation:c.generation}),
       listBadges:()=>listRemote(task.business_id,'/badge.json',c.generation),
       jobUuid:core.jobUuid,generation:c.generation,
       source:job.details?.source||contactCustomer.source,
-    });
+    }),
+    ]);
     const attachmentId = mode === "quote" ? q.id + ":quote:" + fingerprint : q.id;
     const attachment = await mapping(c, "attachment", attachmentId);
     if (!attachment.synced_at) {
