@@ -2398,3 +2398,15 @@ test('handoff status is company scoped and exposes job link only after delivery'
  status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
  assert.equal(status.body.state,'succeeded');assert.match(status.body.url,/^https:\/\/go.servicem8.com\/OpenJob\//);
 });
+
+test('reused PDF renews ready confirmation without another upload or waiting for refresh',async()=>{
+ const f=quoteHandoffFixture();
+ const queued=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ const task=f.db.tables.integration_tasks[0];await f.worker.transfer(structuredClone(task));
+ const attachment=f.db.tables.external_object_mappings.find(row=>row.object_type==='attachment');
+ attachment.synced_at='2020-01-01T00:00:00Z';task.created_at=new Date().toISOString();task.state='running';
+ await f.worker.transfer(structuredClone(task));
+ assert.equal(f.pdfs.length,1);
+ const ready=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:queued.body.handoffKey}});
+ assert.equal(ready.body.ready,true);assert.equal(ready.body.state,'running');
+});

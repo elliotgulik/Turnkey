@@ -1797,7 +1797,7 @@
           toast('Sending to ServiceM8. You can keep using TurnKey.');
           for(let attempt=0;attempt<60;attempt++){
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
-            result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey));
+            result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey),{cache:'no-store'});
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             if(result.ready||result.state==='succeeded'){
               if(typeof render==='function')render();
