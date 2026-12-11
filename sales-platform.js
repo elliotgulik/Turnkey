@@ -1772,14 +1772,6 @@
     if (document.getElementById("conn-overlay")?.classList.contains("open"))
       loadConnection();
   });
-  function showServiceM8Ready(url){
-    let notice=document.getElementById('servicem8-quote-ready');
-    if(!notice){notice=document.createElement('div');notice.id='servicem8-quote-ready';notice.className='sale-panel';notice.setAttribute('role','status');document.body.append(notice);}
-    notice.replaceChildren();
-    const link=document.createElement('a');link.href=url;link.className='btn accent';link.textContent='Quote ready — open in ServiceM8';notice.append(link);
-    const close=document.createElement('button');close.className='btn ghost';close.textContent='Dismiss';close.onclick=()=>notice.remove();notice.append(close);
-    toast('Your quote is ready in ServiceM8.');
-  }
   window.TK_SALES_PLATFORM = {
     loadPeople, salespeople, salespersonControl, assignSalesperson, openFollowups, followupRows, followupControl, followupsOff, setFollowupsDisabled,
     openFollowupSettings, openFollowupHistory,
@@ -1803,22 +1795,17 @@
         if(result.handoffKey){
           const handoffKey=result.handoffKey;
           toast('Sending to ServiceM8. You can keep using TurnKey.');
-          for(let attempt=0;attempt<30;attempt++){
+          for(let attempt=0;attempt<60;attempt++){
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey));
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             if(result.ready||result.state==='succeeded'){
-              if(result.url&&/^https:\/\/go\.servicem8\.com\/OpenJob\/[a-f0-9-]+$/i.test(result.url)){
-                if(options.onReady){
-                  if(options.onReady(result.url)===false)showServiceM8Ready(result.url);
-                }else window.location.assign(result.url);
-              }
               if(typeof render==='function')render();
               toast('Saved to ServiceM8. Use Send Quote there to email the customer and start its quote workflow.');return result;
             }
             if(result.state==='failed')throw Error(result.message||'ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
             options.onProgress?.('Sending to ServiceM8… You can keep using this screen.');
-            await new Promise(resolve=>setTimeout(resolve,2000));
+            await new Promise(resolve=>setTimeout(resolve,1000));
           }
         }
         options.onProgress?.('ServiceM8 is still processing this quote. Your prices are saved. Retry to check its progress.');
