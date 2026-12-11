@@ -2,6 +2,7 @@
 // Deploy only browser assets. Server code, credentials, archives and test dependencies stay out of Netlify's publish directory.
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 execFileSync(process.execPath, [path.join(__dirname, "generate-config.js")], {
@@ -135,3 +136,13 @@ if (fs.existsSync(path.join(root, "assets")))
     recursive: true,
   });
 console.log("Prepared " + assets.length + " public assets in .netlify-dist");
+
+// Offline caching is URL-based. A changed quote script must have a new URL
+// in the freshly served HTML, not reuse yesterday's cached behaviour.
+const indexPath = path.join(target, 'index.html');
+let indexHtml = fs.readFileSync(indexPath, 'utf8');
+for (const name of ['sales-platform.js', 'quote-intake.js', 'door-knock-quote.js']) {
+  const version = createHash('sha256').update(fs.readFileSync(path.join(target, name))).digest('hex').slice(0, 16);
+  indexHtml = indexHtml.replace(new RegExp('(src=")' + name.replace(/\./g, '\\.') + '(?:\\?[^"]*)?(")', 'g'), (_, prefix, suffix) => prefix + name + '?v=' + version + suffix);
+}
+fs.writeFileSync(indexPath, indexHtml);
