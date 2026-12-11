@@ -295,3 +295,14 @@ test('business selection belongs exclusively to bound callbacks', async () => {
   assert.equal(a.adoptions.length, 0)
   assert.equal(b.adoptions.length, 0)
 })
+
+test('stale inactive contact mapping adopts the unique active replacement without reviving it',async()=>{
+ const f=fixture();await f.run();
+ const key='companycontact/customer-1',old=f.maps.get(key).external_uuid;
+ f.records.get('companycontact/'+old).active=0;
+ seed(f,'companycontact','JOB','replacement');
+ await f.run();
+ assert.equal(f.maps.get(key).external_uuid,'replacement');
+ assert.equal(f.records.get('companycontact/'+old).active,0);
+ assert.equal(f.records.get('companycontact/replacement').phone,f.customer?.phone||f.args.customer.phone);
+});

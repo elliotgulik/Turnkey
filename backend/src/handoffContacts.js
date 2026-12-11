@@ -3,10 +3,10 @@
 const text = value => typeof value === 'string' ? value.trim() : ''
 const active = row => row.active == null || ![0, '0', false].includes(row.active)
 const conflict = message => Object.assign(new Error(message), { status: 409, publicMessage: message })
-const contactType = value => ({ 'Job Contact': 'JOB', 'Billing Contact': 'BILLING' })[value] || value
+const contactType = value => ({ 'JOB CONTACT': 'JOB', 'BILLING CONTACT': 'BILLING' })[text(value).toUpperCase()] || text(value).toUpperCase()
 const phoneKey = value => text(value).replace(/\D/g, '')
 
-function fullAddress(customer) {
+export function fullAddress(customer) {
   const address = text(customer.address)
   const suburb = text(customer.suburb)
   const words = value => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
@@ -114,6 +114,19 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
           await adopt(resource, localId, uuid)
           // Re-read adopted records to validate current parent/type before writes.
           existing = (await request(recordPath(), { method: 'GET' })).data
+        }
+      }
+      // Repair a stale role/inactive mapping only through an unambiguous active
+      // contact on the SAME parent. Never mutate or revive the stale contact.
+      if(existing && existing[parentField]===parentUuid && (!active(existing)||contactType(existing.type)!==type)) {
+        const filter = `${parentField} eq '${String(parentUuid).replace(/'/g, "''")}'`;
+        const rows=(await request(`/${resource}.json?$filter=${encodeURIComponent(filter)}`,{method:'GET'})).data;
+        const replacement=selectContact(rows,parentField,parentUuid,type,customer,resource);
+        if(replacement){
+          uuid=replacement.uuid;
+          existing=(await request(recordPath(),{method:'GET'})).data;
+          validate(existing,parentField,parentUuid,type,resource);
+          await adopt(resource,localId,uuid);
         }
       }
       const desired = { [parentField]: parentUuid, type, ...contactFields(customer) }

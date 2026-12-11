@@ -26,7 +26,7 @@ function open(options){
  const input=name=>document.getElementById('l-'+name);
  if(saved){options.clearCustomer?.();if(saved.customerId)options.selectCustomer?.(saved.customerId);}
  if(saved?.fields)for(const name of fields)if(input(name))input(name).value=saved.fields[name]||'';
- if(!saved?.fields)input('source').value='Door knocking';
+ input('source').value='Door knocking';
  const persist=()=>{if(!valid())return;try{sessionStorage.setItem(key,JSON.stringify({lines:s.lines,fields:Object.fromEntries(fields.map(f=>[f,input(f)?.value||''])),customerId:options.customerId()||saved?.customerId||null,record:s.record}))}catch{}};
  const cents=value=>Math.round(((Number(value)||0)+Number.EPSILON)*100);
  const total=()=>s.lines.reduce((n,l)=>n+cents(l.price),0)/100;
@@ -43,7 +43,7 @@ function open(options){
   if(!input('name').value.trim()){status('Add the customer’s name below to save this quote.',true);input('name').setAttribute('aria-invalid','true');input('name').focus();return;}
   if(input('email').value&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input('email').value.trim())){status('Check the email address.',true);input('email').setAttribute('aria-invalid','true');input('email').focus();return;}
   if(s.record?.customerId&&options.customerId()&&s.record.customerId!==options.customerId()){status('This quote was already partly saved for another customer. Choose Start new for a different customer; the original quote is kept.',true);return;}
-  const data=Object.fromEntries(fields.map(f=>[f,input(f).value.trim()]));data.jobNotes=data.notes;data.customerId=options.customerId()||s.record?.customerId||null;data.source=data.source||'Door knocking';
+  const data=Object.fromEntries(fields.map(f=>[f,input(f).value.trim()]));data.jobNotes=data.notes;data.customerId=options.customerId()||s.record?.customerId||null;data.source='Door knocking';data.repeat=options.customerId()?'yes':'no';
   data.services=s.lines.map(l=>{const line={svc:l.serviceId,label:l.name.trim(),qty:1,unit:'item',pricingMode:'fixed',fixedPrice:cents(l.price)/100,unitPrice:cents(l.price)/100,priceSnapshot:cents(l.price)/100};return l.serviceId==='custom'?{...line,customCost:null}:root.TK_PRICING.lineFromSelection(l.serviceId,line)});
   if(data.services.some(line=>!line)){status('A saved service is no longer available. Remove it and choose a current service or add it as custom.',true);return;}
   data.total=total();data.requestedServices=s.lines.map(l=>l.name.trim());data.stage='quoting';

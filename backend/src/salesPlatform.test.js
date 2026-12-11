@@ -423,6 +423,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   };
   const { worker } = setup(db, async (url, opts) => {
     const path = url.slice(SM.API.length);
+    if(path.startsWith("/badge.json")&&opts.method==="GET")return response([]);
     if (path === "/taxrate.json")
       return response([{ uuid: id(14), active: 1, amount: 15 }]);
     if (/^\/(companycontact|jobcontact)\.json\?/.test(path)) return response([]);
@@ -454,6 +455,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   await worker.transfer(task);
   assert.deepEqual(created.sort(), [
     "/attachment.json",
+    "/badge.json",
     "/company.json",
     "/companycontact.json",
     "/companycontact.json",
@@ -1040,7 +1042,7 @@ function quoteHandoffFixture() {
     customers:[structuredClone(snapshot.customer)],businesses:[structuredClone(snapshot.business)]});
   const objects=new Map(), calls=[], pdfs=[];
   const fetchImpl=async(url,opts)=>{
-    const path=url.slice(SM.API.length); calls.push({path,method:opts.method});
+    const path=url.slice(SM.API.length); if(path.startsWith('/badge.json')&&opts.method==='GET')return response([]); calls.push({path,method:opts.method});
     if(path==='/taxrate.json')return response([{uuid:id(104),active:1,amount:15}]);
     if(/^\/(companycontact|jobcontact)\.json\?/.test(path))return response([]);
     if(path.startsWith('/jobpayment.json?') || path.startsWith('/jobactivity.json?'))return response([]);
@@ -1091,7 +1093,7 @@ test('explicit quote mode queues an immutable saved version, delivers Quote line
   res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);assert.equal(f.db.tables.integration_tasks.length,1);
   const remoteJob=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
-  assert.equal(remoteJob.status,'Quote');assert.match(remoteJob.job_description,/^Quote Q-/);
+  assert.equal(remoteJob.status,'Quote');assert.equal(remoteJob.job_description,'Wash');
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
   assert.equal(f.calls.filter(c=>c.path==='/jobmaterial.json'&&c.method==='POST').length,1);
   assert.equal(f.pdfs.length,1);assert.match(f.pdfs[0],/QUOTE/);assert.doesNotMatch(f.pdfs[0],/APPROVED|Approved/);
@@ -1112,7 +1114,7 @@ test('approved handoff promotes SAME draft job and preserves Completed on repeat
   assert.equal(job.status,'Work Order');assert.equal(f.pdfs.length,2);assert.match(f.pdfs[1],/APPROVED QUOTE/);
   job.status='Completed';await f.worker.transfer(task);assert.equal(f.objects.get(path).status,'Completed');
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
-  assert.equal(f.calls.filter(c=>c.path===path&&c.method==='POST').length,1);
+  assert.equal(f.calls.filter(c=>c.path===path&&c.method==='POST').length,2); // badge plus status promotion
   assert.equal(f.db.tables.jobs[0].status,'scheduled');
 });
 

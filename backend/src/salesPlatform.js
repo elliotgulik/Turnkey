@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
+import {quoteJobDescription, applyLeadBadges} from "./handoffPresentation.js";
 import { uploadQuoteAttachment } from "./handoffAttachment.js";
 import * as gmailProvider from "./providers/gmail.js";
 import { createMailboxSync } from "./emailSync.js";
-import { syncHandoffContacts } from "./handoffContacts.js";
+import { syncHandoffContacts, fullAddress } from "./handoffContacts.js";
 import { createRequire } from "node:module";
 import { encryptToken, decryptToken } from "./crypto.js";
 import * as SM from "./salesTransfer.js";
@@ -1375,7 +1376,7 @@ export function installSalesPlatform(
           " tax rate in ServiceM8, then retry.",
       );
     const reference = "Q-" + q.id.slice(-6).toUpperCase();
-    const description = [
+    const legacyDescription = [
       "Quote " + reference,
       ...(snapshot.details.services || []).map((x) => `${x.label || x.svc}: ${x.qty}${x.svc === "custom" && x.pricingMode === "fixed" ? " " + (["item","hour","day"].includes(x.unit) ? x.unit : "item") : ""}`),
       snapshot.details.jobNotes || "",
@@ -1383,6 +1384,7 @@ export function installSalesPlatform(
     ]
       .filter(Boolean)
       .join("\n");
+    const description = quoteJobDescription(snapshot, lines);
     const companyCreator = async (args) => {
       const m = await ensure(c, "company", customer.id, {
         name: args.name.slice(0, 100),
@@ -1398,7 +1400,6 @@ export function installSalesPlatform(
         company_uuid: company.external_uuid,
         job_address: args.jobAddress || "",
         job_description: args.description,
-        purchase_order_number: reference,
       });
       return { recordUuid: m.external_uuid };
     };
@@ -1412,8 +1413,8 @@ export function installSalesPlatform(
     const core = await performServiceM8Handoff({
       businessId: task.business_id,
       jobId: job.id,
-      customer,
-      job: { address: customer.address, description },
+      customer: contactCustomer,
+      job: { address: fullAddress(contactCustomer), description },
       materials: [],
       deps: {
         // Generation-scoped mappings establish identity; legacy handoffs may refer to another account.
@@ -1469,6 +1470,9 @@ export function installSalesPlatform(
       await call(task.business_id, remotePath, { generation: c.generation, method: "POST", body: { status: "Work Order" } });
     else if (mode === "quote" && remoteJob.status !== "Quote")
       throw fail("ServiceM8 job has progressed beyond Quote. Review it in ServiceM8.", 409);
+    if(remoteJob.company_uuid!==core.companyUuid) throw fail('ServiceM8 job belongs to a different customer. Review its mapping before retrying.',409);
+    if(remoteJob.job_description===legacyDescription)
+      await call(task.business_id,remotePath,{generation:c.generation,method:'POST',body:{job_description:description}});
     await syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
       request: (path, options = {}) => call(task.business_id, path, { ...options, generation: c.generation }),
       mapping: (type, localId) => mapping(c, type, localId),
@@ -1485,6 +1489,12 @@ export function installSalesPlatform(
         job_uuid: remote.external_uuid,
         tax_rate_uuid: tax.uuid,
       });
+    await applyLeadBadges({
+      request:(path,opts={})=>call(task.business_id,path,{...opts,generation:c.generation}),
+      listBadges:()=>listRemote(task.business_id,'/badge.json',c.generation),
+      jobUuid:core.jobUuid,generation:c.generation,
+      source:job.details?.source||contactCustomer.source,
+    });
     const attachmentId = mode === "quote" ? q.id + ":quote:" + fingerprint : q.id;
     const attachment = await mapping(c, "attachment", attachmentId);
     if (!attachment.synced_at) {
