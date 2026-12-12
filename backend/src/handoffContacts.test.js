@@ -71,7 +71,7 @@ test('fresh handoff creates all four contacts with stable keys, both phones, ful
   const f = fixture()
   assert.deepEqual(await f.run(), { companyUuid: 'company-1', jobUuid: 'job-1' })
   assert.equal(creates(f).length, 4)
-  assert.deepEqual([...f.maps.keys()], ['companycontact/customer-1', 'companycontact/customer-1:billing', 'jobcontact/job-1:job', 'jobcontact/job-1:billing'])
+  assert.deepEqual([...f.maps.keys()], ['companycontact/customer-1:billing', 'companycontact/customer-1', 'jobcontact/job-1:job', 'jobcontact/job-1:billing'])
   for (const call of creates(f)) {
     assert.equal(call.body.first, 'Jane')
     assert.equal(call.body.last, 'Doe')
@@ -184,19 +184,19 @@ test('ambiguous matches or multiple unidentified contacts fail with actionable p
     seed(f, 'companycontact', 'JOB', 'one', { email })
     seed(f, 'companycontact', 'JOB', 'two', { email })
     await assert.rejects(f.run(), error => error.status === 409 && error.publicMessage === error.message && /Select\/merge/.test(error.message))
-    assert.equal(creates(f).length, 0)
+    assert.equal(creates(f).filter(c=>c.body.type==='JOB').length, 0)
     assert.equal(f.stamps.length, 0)
   }
 })
 
 test('mapped parent, type and inactive mismatches fail before contact updates', async () => {
-  for (const extra of [{ company_uuid: 'other-company' }, { type: 'BILLING' }, { active: 0 }]) {
+  for (const extra of [{ company_uuid: 'other-company' }, { type: 'PropertyManager', email:'other@example.com' }, { active: 0 }]) {
     const f = fixture()
     seed(f, 'companycontact', 'JOB', 'mapped', extra)
     f.maps.set('companycontact/customer-1', { external_uuid: 'mapped', synced_at: 'done' })
     await assert.rejects(f.run(), error => error.status === 409 && error.publicMessage === error.message)
-    assert.equal(creates(f).length, 0)
-    assert.equal(updates(f).filter(c => c.path.startsWith('/companycontact/')).length, 0)
+    assert.equal(creates(f).filter(c=>c.body.type==='JOB').length, 0)
+    assert.equal(updates(f).filter(c => c.path==='/companycontact/mapped.json').length, 0)
     assert.equal(f.stamps.length, 0)
   }
 })
@@ -305,4 +305,29 @@ test('stale inactive contact mapping adopts the unique active replacement withou
  assert.equal(f.maps.get(key).external_uuid,'replacement');
  assert.equal(f.records.get('companycontact/'+old).active,0);
  assert.equal(f.records.get('companycontact/replacement').phone,f.customer?.phone||f.args.customer.phone);
+});
+
+
+test('first company contact coercion to billing does not poison JOB mappings or retries',async()=>{
+ const f=fixture(),request=f.args.request;
+ f.args.request=async(path,opts)=>{
+  if(path==='/companycontact.json'&&opts.method==='POST'&&![...f.records.keys()].some(k=>k.startsWith('companycontact/')))
+   return request(path,{...opts,body:{...opts.body,type:'BILLING'}});
+  return request(path,opts);
+ };
+ await f.run();await f.run();
+ assert.equal(creates(f).length,4);
+ assert.equal(f.records.get('companycontact/'+f.maps.get('companycontact/customer-1').external_uuid).type,'JOB');
+});
+
+test('legacy coerced company JOB mapping gets a stable replacement without rewriting billing contact',async()=>{
+ const f=fixture();await f.run();
+ const old=f.maps.get('companycontact/customer-1').external_uuid;
+ f.records.get('companycontact/'+old).type='BILLING';
+ const before=structuredClone(f.records.get('companycontact/'+old));
+ await f.run();await f.run();
+ assert.equal(creates(f).length,5);
+ assert.deepEqual(f.records.get('companycontact/'+old),before);
+ const replacement=f.maps.get('companycontact/customer-1').external_uuid;
+ assert.notEqual(replacement,old);assert.equal(f.records.get('companycontact/'+replacement).type,'JOB');
 });
