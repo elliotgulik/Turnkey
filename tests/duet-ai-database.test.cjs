@@ -13,6 +13,7 @@ async function setup(){
  grant execute on function public.current_business_id(), public.current_business_role() to authenticated;
  grant usage on schema public to authenticated, service_role;`);
  await db.exec(fs.readFileSync('supabase/migrations/20261213090000_duet_ai_automation.sql','utf8'));
+ await db.exec(fs.readFileSync('supabase/migrations/20261214090000_duet_ai_journeys.sql','utf8'));
  return db;
 }
 const OWNER='00000000-0000-0000-0000-000000000001',TECH='00000000-0000-0000-0000-000000000002',OTHER='00000000-0000-0000-0000-000000000003';
@@ -77,5 +78,32 @@ test('RLS: owners read their own business only; technicians and other businesses
   await assert.rejects(as(OWNER,'select * from ml_training_records'),/permission denied/);
   await assert.rejects(as(OWNER,'select * from ai_email_triage'),/permission denied/);
   await assert.rejects(as(OWNER,"insert into ai_activity_log(business_id,automation,stage,summary) values('nova','x','x','forged')"),/permission denied/);
+ }finally{await db.close();}
+});
+
+test('bookings: the same crew member cannot be reserved twice for one start; cancelled rows free the slot',async()=>{
+ const db=await setup();try{
+  const ins=(k)=>db.query("insert into ai_bookings(business_id,staff_key,start_utc,end_utc,idempotency_key) values('nova','servicem8:a','2026-12-17 09:00+13','2026-12-17 12:00+13',$1) returning id",[k]);
+  const a=(await ins('j1:a')).rows[0].id;
+  await assert.rejects(ins('j2:a'),/duplicate|unique/i);
+  await db.query("update ai_bookings set status='cancelled' where id=$1",[a]);
+  await ins('j2:a');
+  assert.equal((await db.query("select count(*)::int as n from ai_bookings where status='reserved'")).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('live actions can only be activated by an owner and record who, when and the settings snapshot',async()=>{
+ const db=await setup();try{
+  await assert.rejects(db.query("select activate_ai_live_actions('nova',$1,true,'{\"x\":1}'::jsonb)",[TECH]),/owner/i);
+  await assert.rejects(db.query("select activate_ai_live_actions('nova',$1,true,'{}'::jsonb)",[OTHER]),/owner/i);
+  const r=(await db.query("select * from activate_ai_live_actions('nova',$1,true,'{\"eligible\":[\"house_wash\"]}'::jsonb)",[OWNER])).rows[0];
+  assert.equal(r.live_actions_enabled,true);assert.equal(r.activated_by,OWNER);assert.ok(r.activated_at);assert.deepEqual(r.activation_snapshot,{eligible:['house_wash']});
+  const off=(await db.query("select * from activate_ai_live_actions('nova',$1,false,null)",[OWNER])).rows[0];
+  assert.equal(off.live_actions_enabled,false);assert.deepEqual(off.activation_snapshot,{eligible:['house_wash']},'snapshot of the last activation is kept');
+  assert.equal((await db.query("select count(*)::int as n from ai_activity_log where stage='live_actions_changed'")).rows[0].n,2);
+  // journeys and attributes enforce their enums
+  await assert.rejects(db.query("insert into ai_journeys(business_id,state) values('nova','flying')"),/check/i);
+  await assert.rejects(db.query("insert into ai_property_attributes(business_id,attribute,status) values('nova','perimeter_m','guessed')"),/check/i);
+  await assert.rejects(db.query("insert into ai_validation_properties(business_id,address,split,truth) values('nova','1 A St','test','{}')"),/check/i);
  }finally{await db.close();}
 });

@@ -1,0 +1,552 @@
+// The customer journey: one resumable state machine per enquiry.
+//
+//   new → identified → (awaiting_info ⇄) assessing → quoting → quote_sent
+//       → accepted → slots_offered → booking → confirmed → closed
+//   any state → escalated (a person takes over) | failed (recoverable error)
+//
+// Design rules
+//  - Every outward action (an email, a quote, a booking) passes through
+//    deps.gate(). "execute" performs it; "approve" parks it as a pending action
+//    on the journey and raises an approval item; "blocked" stops.
+//  - Every side effect is recorded under data.steps[key] before anything else
+//    happens, so re-running advance() after a crash or a duplicate webhook does
+//    not repeat it.
+//  - Facts come only from the customer's messages (as data), Duet's own
+//    assessment and engines, and business settings. Nothing is invented.
+//  - All external systems are injected (deps), so the whole workflow is
+//    testable with fakes and the same code runs against Gmail, ServiceM8,
+//    LINZ and Supabase in production.
+
+export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'assessing', 'quoting', 'quote_sent', 'accepted', 'slots_offered', 'booking', 'confirmed', 'closed', 'escalated', 'failed', 'declined'])
+export const MAX_QUESTION_ROUNDS = 2
+export const SLOT_OFFER_COUNT = 3
+export const CUSTOMER_NUDGE_DAYS = 3
+export const CUSTOMER_GIVE_UP_DAYS = 14
+
+const REQUIRED_FOR_QUOTE = ['property_address', 'services']
+
+/**
+ * @typedef {object} Journey
+ * @property {string} id
+ * @property {string} business_id
+ * @property {string} state
+ * @property {string|null} customer_id
+ * @property {string|null} job_id
+ * @property {string|null} quote_id
+ * @property {string|null} thread_id
+ * @property {string|null} email_address
+ * @property {object} data  requested, facts, questions, assessment, quote, slots, booking, steps, pendingAction
+ * @property {string|null} waiting_on  'customer' | 'approval' | 'system' | null
+ * @property {string|null} next_action_at
+ */
+
+export function createJourneyEngine(deps) {
+  const { store, log, gate, now = () => Date.now() } = deps
+  const iso = (ms = now()) => new Date(ms).toISOString()
+
+  // ---------- helpers ----------
+  function data(j) { j.data ||= {}; j.data.steps ||= {}; j.data.facts ||= {}; j.data.questions ||= { rounds: 0, asked: [] }; return j.data }
+  function stepDone(j, key) { return !!data(j).steps[key] }
+  function markStep(j, key, result) { data(j).steps[key] = { at: iso(), ...(result || {}) } }
+  async function save(j, patch = {}) {
+    Object.assign(j, patch, { updated_at: iso() })
+    await store.saveJourney(j)
+    return j
+  }
+  async function activity(j, stage, outcome, summary, detail) {
+    await log(j.business_id, { automation: j.data?.automation || 'email_assistant', stage, outcome, summary: String(summary).slice(0, 300), journey_id: j.id, customer_id: j.customer_id, job_id: j.job_id, detail: detail || {} })
+  }
+  async function setState(j, state, patch = {}) {
+    const from = j.state
+    await save(j, { state, ...patch })
+    if (from !== state) await activity(j, 'journey_state', 'info', `${from} → ${state}`)
+    return j
+  }
+  async function escalate(j, reason, payload = {}) {
+    await setState(j, 'escalated', { waiting_on: 'approval', blocked_reason: reason, next_action_at: null })
+    await deps.approvals.request({
+      journeyId: j.id, businessId: j.business_id, step: 'escalation', kind: payload.kind || 'failed_automation', priority: payload.priority || 'high',
+      title: payload.title || `Enquiry needs a person: ${reason}`.slice(0, 200), reason, payload: { ...payload, journeyId: j.id, state: j.state },
+      idempotencyKey: `journey:${j.id}:escalation:${payload.key || reason}`.slice(0, 200), customerId: j.customer_id, jobId: j.job_id,
+    })
+    await activity(j, 'escalated', 'escalated', reason)
+    return j
+  }
+
+  /**
+   * Run an outward action through the gate. Returns true if performed now.
+   * When approval is needed the action is parked on the journey.
+   */
+  async function guarded(j, step, { confidence = 1, escalations = [], category, valueInclGst, uncertaintyPct, title, payload, perform }) {
+    const key = `${step}:${payload?.idempotencyKey || ''}`
+    if (stepDone(j, key)) return true
+    const decision = await gate({ businessId: j.business_id, step, confidence, escalations, category, valueInclGst, uncertaintyPct, journey: j })
+    if (decision.action === 'blocked') {
+      await save(j, { waiting_on: 'system', blocked_reason: decision.reasons.join('; '), next_action_at: iso(now() + 15 * 60000) })
+      await activity(j, step, 'blocked', decision.reasons.join('; '))
+      return false
+    }
+    if (decision.action === 'execute') {
+      const result = await perform(payload)
+      markStep(j, key, { result, decision: 'execute' })
+      await save(j, { blocked_reason: null })
+      return true
+    }
+    // approve (or shadow): park it.
+    data(j).pendingAction = { step, key, payload, title, reasons: decision.reasons, requestedAt: iso() }
+    await save(j, { waiting_on: 'approval', blocked_reason: null, next_action_at: null })
+    await deps.approvals.request({
+      journeyId: j.id, businessId: j.business_id, step, kind: payload?.approvalKind || 'email_draft', priority: decision.priority || 'normal',
+      title: title || step, reason: decision.reasons.join('; '), confidence, payload: { ...payload, journeyId: j.id, step },
+      idempotencyKey: `journey:${j.id}:${key}`.slice(0, 200), customerId: j.customer_id, jobId: j.job_id,
+    })
+    await activity(j, step, 'escalated', `Waiting for approval: ${decision.reasons.join('; ')}`)
+    return false
+  }
+
+  // ---------- entry points ----------
+
+  /** A new inbound customer email. Finds or opens the journey and handles it. */
+  async function onInboundEmail(businessId, email) {
+    const dedupeKey = `inbound:${email.id}`
+    let j = (email.thread_id && await store.findJourneyByThread(businessId, email.thread_id))
+      || (email.from_address && await store.findOpenJourneyByEmail(businessId, normaliseEmail(email.from_address)))
+    if (j && stepDone(j, dedupeKey)) return { journey: j, duplicate: true }
+    if (!j) {
+      j = await store.createJourney({ business_id: businessId, state: 'new', channel: 'email', thread_id: email.thread_id || null, email_address: normaliseEmail(email.from_address), customer_id: email.customer_id || null, data: { automation: 'email_assistant', steps: {}, facts: {}, questions: { rounds: 0, asked: [] }, emails: [] }, waiting_on: null, next_action_at: iso() })
+      await activity(j, 'journey_opened', 'success', `Enquiry from ${email.from_address || 'unknown sender'}`)
+    }
+    if (!j.thread_id && email.thread_id) j.thread_id = email.thread_id
+    data(j).emails ||= []
+    data(j).emails.push({ id: email.id, at: email.sent_at, direction: 'received' })
+    markStep(j, dedupeKey, {})
+    await save(j, { last_email_id: email.id })
+    await handleInbound(j, email)
+    return { journey: j }
+  }
+
+  async function handleInbound(j, email) {
+    const t = await deps.triage(j, email)
+    data(j).lastTriage = { category: t.category, confidence: t.confidence, summary: t.summary, escalations: t.escalations, at: iso() }
+    await activity(j, 'email_classified', 'success', `${t.category} (${Math.round(t.confidence * 100)}%): ${t.summary}`)
+    if (t.category === 'spam') { await save(j, { waiting_on: null }); if (j.state === 'new') await setState(j, 'closed', { blocked_reason: 'spam' }); return }
+    if (t.injectionSuspected || t.escalations.some((e) => ['complaint', 'damage', 'refund', 'prompt_injection'].includes(e))) {
+      return escalate(j, t.escalations.includes('prompt_injection') ? 'Email contains instructions aimed at the assistant' : `Customer message needs a person (${t.escalations.join(', ')})`, { kind: t.escalations.includes('complaint') ? 'complaint' : 'failed_automation', key: email.id, emailId: email.id, triage: t })
+    }
+    mergeFacts(j, t)
+    const st = j.state
+    if (t.category === 'cancellation' && ['confirmed', 'booking', 'slots_offered', 'accepted'].includes(st)) return handleCancellation(j, email, t)
+    if (t.category === 'reschedule_request' && ['confirmed', 'booking'].includes(st)) return handleReschedule(j, email, t)
+    if (st === 'awaiting_info') {
+      data(j).questions.pendingAnswers = t.answers || {}
+      await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() })
+    } else if (st === 'quote_sent') {
+      if (t.category === 'quote_acceptance' || t.acceptance === 'accepted') { data(j).acceptance = { via: 'email', emailId: email.id, at: iso() }; await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() }) }
+      else if (t.acceptance === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); await activity(j, 'quote_declined', 'info', 'Customer declined by email') }
+      else if (t.scopeChange?.length) { data(j).requested = uniq([...(data(j).requested || []), ...t.scopeChange]); data(j).scopeChangedAt = iso(); await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() }) }
+      else { data(j).openQuestion = { emailId: email.id, text: t.summary }; await save(j, { waiting_on: null, next_action_at: iso() }) }
+    } else if (st === 'slots_offered') {
+      if (t.selectedSlot != null) { data(j).slots.selected = t.selectedSlot; await setState(j, 'booking', { waiting_on: null, next_action_at: iso() }) }
+      else if (t.preferredTimes?.length) { data(j).facts.preferred_times = t.preferredTimes; data(j).slots = null; await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() }) }
+      else { data(j).openQuestion = { emailId: email.id, text: t.summary }; await save(j, { waiting_on: null, next_action_at: iso() }) }
+    } else if (['new', 'identified'].includes(st)) {
+      await setState(j, 'identified', { waiting_on: null, next_action_at: iso() })
+    } else if (['confirmed', 'closed', 'declined'].includes(st)) {
+      data(j).openQuestion = { emailId: email.id, text: t.summary }; await save(j, { waiting_on: null, next_action_at: iso() })
+    } else {
+      await save(j, { waiting_on: null, next_action_at: iso() })
+    }
+    await advance(j)
+  }
+
+  function mergeFacts(j, t) {
+    const f = data(j).facts
+    const x = t.extracted || {}
+    if (x.property_address && !f.property_address) f.property_address = x.property_address
+    if (x.customer?.name && !f.name) f.name = x.customer.name
+    if (x.customer?.phone && !f.phone) f.phone = x.customer.phone
+    if (x.preferred_times?.length) f.preferred_times = x.preferred_times
+    if (x.access_requirements) f.access_requirements = x.access_requirements
+    if (x.special_instructions) f.special_instructions = x.special_instructions
+    if (x.services?.length) data(j).requested = uniq([...(data(j).requested || []), ...x.services.filter((s) => s !== 'other')])
+    for (const [k, v] of Object.entries(t.answers || {})) if (v != null && v !== '') f[k] = v
+    if (t.photos?.length) { f.photos = [...(f.photos || []), ...t.photos] }
+  }
+
+  /** Approval decided in the inbox. */
+  async function onApprovalDecision(journeyId, { status, editedPayload, actor }) {
+    const j = await store.getJourney(journeyId)
+    if (!j) return null
+    const pending = data(j).pendingAction
+    if (status === 'rejected') {
+      data(j).pendingAction = null
+      await setState(j, 'escalated', { waiting_on: 'approval', blocked_reason: 'Rejected in the approval inbox' })
+      await activity(j, 'approval_rejected', 'info', `Rejected by ${actor || 'staff'}`)
+      return j
+    }
+    if (!pending) { await save(j, { waiting_on: null, next_action_at: iso() }); await advance(j); return j }
+    const payload = { ...pending.payload, ...(editedPayload || {}) }
+    const result = await performStep(j, pending.step, payload)
+    markStep(j, pending.key, { result, decision: 'approved', actor })
+    data(j).pendingAction = null
+    await save(j, { waiting_on: null, next_action_at: iso() })
+    await activity(j, pending.step, 'success', `Approved by ${actor || 'staff'}`)
+    await advance(j)
+    return j
+  }
+
+  /** The public quote page recorded an acceptance (polled by the worker). */
+  async function onQuoteAccepted(journeyId) {
+    const j = await store.getJourney(journeyId)
+    if (!j || !['quote_sent', 'quoting'].includes(j.state)) return j
+    data(j).acceptance = { via: 'public_quote_page', at: iso() }
+    await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
+    await activity(j, 'quote_accepted', 'success', 'Customer approved the quote online')
+    await advance(j)
+    return j
+  }
+
+  // ---------- the state machine ----------
+  async function advance(j) {
+    if (j.waiting_on === 'approval' || ['closed', 'escalated', 'declined'].includes(j.state)) return j
+    let guardLoops = 0
+    let prev = null
+    while (guardLoops++ < 12 && prev !== `${j.state}:${j.waiting_on}`) {
+      prev = `${j.state}:${j.waiting_on}`
+      try {
+        switch (j.state) {
+          case 'new':
+          case 'identified': await stepIdentify(j); break
+          case 'awaiting_info': await stepAwaiting(j); break
+          case 'assessing': await stepAssess(j); break
+          case 'quoting': await stepQuote(j); break
+          case 'quote_sent': await stepQuoteSent(j); break
+          case 'accepted': await stepOfferSlots(j); break
+          case 'slots_offered': await stepSlotsOffered(j); break
+          case 'booking': await stepBook(j); break
+          case 'confirmed': await stepConfirmed(j); break
+          case 'failed': await stepRetry(j); break
+          default: return j
+        }
+      } catch (e) {
+        const attempts = (data(j).failures = (data(j).failures || 0) + 1)
+        await activity(j, 'journey_error', 'failed', `${e.code || e.message}`, { state: j.state })
+        if (attempts >= 3 || e.permanent) return escalate(j, `Automation failed ${attempts} times at ${j.state}: ${e.message}`, { key: 'failure' })
+        await save(j, { state: 'failed', waiting_on: 'system', blocked_reason: e.message, next_action_at: iso(now() + Math.min(60, 5 * 2 ** attempts) * 60000), data: { ...data(j), resumeState: j.state === 'failed' ? data(j).resumeState : j.state } })
+        return j
+      }
+      if (j.waiting_on) return j
+    }
+    return j
+  }
+
+  async function stepRetry(j) {
+    const back = data(j).resumeState || 'identified'
+    data(j).resumeState = null
+    await setState(j, back, { waiting_on: null })
+  }
+
+  async function stepIdentify(j) {
+    const f = data(j).facts
+    if (!j.customer_id) {
+      const r = await deps.identity.resolveCustomer({ businessId: j.business_id, email: j.email_address, name: f.name || null, phone: f.phone || null, address: f.property_address || null })
+      j.customer_id = r.customerId
+      if (r.created) await activity(j, 'customer_created', 'success', 'New customer record created from the enquiry')
+      else if (r.customer) { f.name ||= r.customer.name; f.phone ||= r.customer.phone; if (!f.property_address && r.customer.address) { f.property_address = r.customer.address; f.addressFromRecord = true } }
+    }
+    if (!data(j).requested?.length && !data(j).lastTriage) { await save(j, { waiting_on: 'system' }); return }
+    const missing = REQUIRED_FOR_QUOTE.filter((k) => (k === 'services' ? !data(j).requested?.length : !f[k]))
+    if (missing.length) return askCustomer(j, missing.map((m) => ({ key: m, why: 'needed to prepare a quote' })))
+    await setState(j, 'assessing', { waiting_on: null })
+  }
+
+  async function askCustomer(j, items) {
+    const q = data(j).questions
+    const fresh = items.filter((it) => !q.asked.some((a) => a.key === it.key && a.round === q.rounds + 1))
+    if (!fresh.length && q.rounds > 0) return escalate(j, 'Customer did not provide the information needed', { key: 'noinfo' })
+    if (q.rounds >= MAX_QUESTION_ROUNDS) return escalate(j, `Still missing ${items.map((i) => i.key).join(', ')} after ${q.rounds} rounds of questions`, { key: 'rounds' })
+    const round = q.rounds + 1
+    const message = await deps.compose(j, 'questions', { items, round })
+    const performed = await guarded(j, 'ask_customer', {
+      confidence: data(j).lastTriage?.confidence ?? 0.9, category: data(j).lastTriage?.category || 'new_enquiry', escalations: message.needsHuman ? ['low_confidence'] : [],
+      title: `Ask ${data(j).facts.name || j.email_address || 'customer'} for ${items.map((i) => i.key.replace(/_/g, ' ')).join(', ')}`,
+      payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `q${round}`, items },
+      perform: (p) => sendEmail(j, 'questions', p),
+    })
+    if (performed) {
+      q.rounds = round
+      q.asked.push(...items.map((it) => ({ ...it, round, at: iso() })))
+      await setState(j, 'awaiting_info', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) })
+    }
+  }
+
+  async function stepAwaiting(j) {
+    // Reached by the worker when the customer hasn't replied.
+    const q = data(j).questions
+    const lastAsk = q.asked.at(-1)?.at
+    if (!lastAsk) return setState(j, 'identified', { waiting_on: null })
+    const days = (now() - Date.parse(lastAsk)) / 86400000
+    if (days >= CUSTOMER_GIVE_UP_DAYS) { await setState(j, 'closed', { waiting_on: null, blocked_reason: 'No reply from customer' }); return }
+    if (days >= CUSTOMER_NUDGE_DAYS && !stepDone(j, `nudge:${q.rounds}`)) {
+      const message = await deps.compose(j, 'nudge', { items: q.asked.filter((a) => a.round === q.rounds) })
+      await guarded(j, 'nudge_customer', { confidence: 0.95, category: 'general', title: 'Follow up unanswered questions', payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `nudge${q.rounds}` }, perform: (p) => sendEmail(j, 'nudge', p) })
+      markStep(j, `nudge:${q.rounds}`, {})
+      await save(j, { waiting_on: 'customer', next_action_at: iso(now() + (CUSTOMER_GIVE_UP_DAYS - CUSTOMER_NUDGE_DAYS) * 86400000) })
+      return
+    }
+    await save(j, { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+  }
+
+  async function stepAssess(j) {
+    const f = data(j).facts
+    const requested = data(j).requested || []
+    const answers = data(j).questions.pendingAnswers || {}
+    data(j).questions.pendingAnswers = null
+    const a = await deps.assess.run({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, address: f.property_address, requested, customerAnswers: { ...f, ...answers }, photos: f.photos || [] })
+    data(j).assessment = { id: a.assessmentId || null, at: iso(), attributes: a.attributes, quantities: a.quantities, lat: a.lat, lng: a.lng, unknowns: a.unknowns, sources: a.sources, propertyMatch: a.propertyMatch }
+    if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
+    if (a.unknowns?.length) {
+      const askable = a.unknowns.filter((u) => u.ask)
+      if (askable.length && data(j).questions.rounds < MAX_QUESTION_ROUNDS) return askCustomer(j, askable.map((u) => ({ key: u.attribute, why: u.why, ask: u.ask, question: u.question })))
+      return escalate(j, `Property cannot be assessed reliably: ${a.unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
+    }
+    await setState(j, 'quoting', { waiting_on: null })
+  }
+
+  async function stepQuote(j) {
+    const a = data(j).assessment
+    const f = data(j).facts
+    const lines = (data(j).requested || []).map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
+    const q = await deps.quote.build({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, lines, storeys: a.attributes?.storeys?.value ?? f.storeys ?? 1, access: a.attributes?.access?.value || f.access || 'standard', roofComplexity: a.attributes?.roof_complexity?.value, lat: a.lat, lng: a.lng })
+    data(j).quote = { ...q, at: iso() }
+    if (!q.ok) return escalate(j, q.reason || 'Quote could not be produced automatically', { key: 'quote', kind: 'pricing_anomaly', quote: q })
+    const esc = []
+    if (q.belowMinimum) esc.push('below_minimum_margin')
+    if ((data(j).requested || []).includes('commercial')) esc.push('commercial')
+    const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
+    const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
+    const created = prior && !stale ? prior.result : null
+    const message = await deps.compose(j, 'quote', { quote: q, publicUrl: created?.publicUrl || null })
+    const performed = await guarded(j, 'send_quote', {
+      confidence: Math.min(data(j).lastTriage?.confidence ?? 0.9, q.confidenceScore ?? 1), escalations: esc, category: 'quote_request', valueInclGst: q.customerTotalInclGst, uncertaintyPct: q.uncertaintyPct,
+      title: `Send quote $${q.customerTotalInclGst} to ${f.name || j.email_address}`,
+      payload: { approvalKind: 'quote', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `quote:${q.fingerprint}`, quote: publicQuote(q) },
+      perform: async (p) => {
+        // 1. the TurnKey records (job + quote) the public page and ServiceM8 handoff key off
+        let rec = created
+        if (!rec) {
+          rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: q, facts: f, assessment: a, replaces: stale ? prior.result : null })
+          markStep(j, 'create_quote', { result: rec })
+          j.job_id = rec.jobId; j.quote_id = rec.quoteId
+          await save(j)
+        }
+        // 2. the email, with the public link substituted now that it exists
+        const body = p.bodyText.includes('{{quote_link}}') ? p.bodyText.replace('{{quote_link}}', rec.publicUrl) : p.bodyText
+        const sent = await sendEmail(j, 'quote', { ...p, bodyText: body })
+        await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
+        return { ...sent, ...rec }
+      },
+    })
+    if (performed) await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+  }
+
+  async function stepQuoteSent(j) {
+    const oq = data(j).openQuestion
+    if (oq && !stepDone(j, `answer:${oq.emailId}`)) {
+      const message = await deps.compose(j, 'answer', { question: oq.text, quote: data(j).quote })
+      await guarded(j, 'answer_question', {
+        confidence: data(j).lastTriage?.confidence ?? 0.8, category: data(j).lastTriage?.category || 'service_question', escalations: message.needsHuman ? ['low_confidence'] : [],
+        title: `Answer ${data(j).facts.name || j.email_address}'s question`,
+        payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `answer:${oq.emailId}` },
+        perform: (p) => sendEmail(j, 'answer', p),
+      })
+      markStep(j, `answer:${oq.emailId}`, {})
+      data(j).openQuestion = null
+      if (j.waiting_on === 'approval') return
+    }
+    // Acceptance arrives by email (handleInbound) or the public page (onQuoteAccepted). Otherwise wait; ServiceM8 runs the follow-up sequence.
+    await save(j, { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+  }
+
+  async function stepOfferSlots(j) {
+    const q = data(j).quote, a = data(j).assessment, f = data(j).facts
+    const found = await deps.slots.find({ businessId: j.business_id, journeyId: j.id, job: { lat: a.lat, lng: a.lng, elapsedMin: q.duration?.recommendedBookingMin || q.duration?.elapsedMin || 180, crew: q.duration?.crew || 2, services: data(j).requested || [], valueExGst: q.recommendedExGst, commercial: (data(j).requested || []).includes('commercial') }, preferences: parsePreferences(f.preferred_times), fromDate: deps.todayNz ? deps.todayNz() : iso().slice(0, 10) })
+    if (!found.slots?.length) return escalate(j, `No bookable slot in the next ${found.horizonDays || 14} days (${Object.entries(found.rejected || {}).map(([k, v]) => `${k}: ${v}`).join(', ')})`, { key: 'noslots', kind: 'schedule_conflict' })
+    const offered = found.slots.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score }))
+    const round = (data(j).slotRounds = (data(j).slotRounds || 0) + 1)
+    data(j).slots = { offered, offeredAt: iso(), selected: null, round }
+    const message = await deps.compose(j, 'slots', { slots: offered, quote: q })
+    const performed = await guarded(j, 'offer_slots', {
+      confidence: 0.95, category: 'booking_request', valueInclGst: q.customerTotalInclGst, title: `Offer ${offered.length} appointment times to ${f.name || j.email_address}`,
+      payload: { approvalKind: 'booking_proposal', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `slots:r${round}`, slots: offered },
+      perform: (p) => sendEmail(j, 'slots', p),
+    })
+    if (performed) await setState(j, 'slots_offered', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) })
+  }
+
+  async function stepSlotsOffered(j) {
+    const oq = data(j).openQuestion
+    if (oq && !stepDone(j, `answer:${oq.emailId}`)) {
+      const message = await deps.compose(j, 'answer', { question: oq.text, quote: data(j).quote, slots: data(j).slots?.offered })
+      await guarded(j, 'answer_question', { confidence: data(j).lastTriage?.confidence ?? 0.8, category: 'booking_request', escalations: message.needsHuman ? ['low_confidence'] : [], title: 'Answer a booking question', payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `answer:${oq.emailId}` }, perform: (p) => sendEmail(j, 'answer', p) })
+      markStep(j, `answer:${oq.emailId}`, {}); data(j).openQuestion = null
+      if (j.waiting_on === 'approval') return
+    }
+    const age = (now() - Date.parse(data(j).slots?.offeredAt || iso())) / 86400000
+    if (age >= CUSTOMER_GIVE_UP_DAYS) return escalate(j, 'Customer never chose an appointment', { key: 'noslotchoice', priority: 'normal' })
+    if (age >= CUSTOMER_NUDGE_DAYS && !stepDone(j, 'nudge:slots')) {
+      // Offered slots may be stale by now: refresh and re-offer instead of nudging the old ones.
+      data(j).slots = null
+      markStep(j, 'nudge:slots', {})
+      return setState(j, 'accepted', { waiting_on: null })
+    }
+    await save(j, { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+  }
+
+  async function stepBook(j) {
+    const s = data(j).slots, q = data(j).quote, f = data(j).facts
+    const chosen = s?.offered?.find((o) => o.option === Number(s.selected)) || s?.offered?.find((o) => o.startUtc === s.selected)
+    if (!chosen) { data(j).slots = null; return setState(j, 'accepted', { waiting_on: null }) }
+    const performed = await guarded(j, 'create_booking', {
+      confidence: 0.95, category: 'booking_request', valueInclGst: q.customerTotalInclGst, kind: 'booking',
+      title: `Book ${f.name || j.email_address} for ${chosen.label}`,
+      payload: { approvalKind: 'booking_proposal', slot: chosen, idempotencyKey: `book:r${s.round || 1}:${chosen.startUtc}` },
+      perform: async (p) => {
+        const r = await deps.booking.create({ businessId: j.business_id, journeyId: j.id, jobId: j.job_id, quoteId: j.quote_id, customerId: j.customer_id, slot: p.slot, job: { address: f.property_address, services: data(j).requested, elapsedMin: q.duration?.recommendedBookingMin, lat: data(j).assessment?.lat, lng: data(j).assessment?.lng } })
+        if (!r.ok) {
+          if (r.reason === 'slot_taken') { data(j).slots = null; data(j).slotTaken = (data(j).slotTaken || 0) + 1; throw Object.assign(new Error('Slot was taken while the customer decided'), { code: 'SLOT_TAKEN', reoffer: true }) }
+          throw Object.assign(new Error(r.reason || 'Booking failed'), { code: 'BOOKING_FAILED' })
+        }
+        return r
+      },
+    }).catch(async (e) => {
+      if (e.reoffer) {
+        await activity(j, 'create_booking', 'failed', e.message)
+        if ((data(j).slotTaken || 0) > 2) { await escalate(j, 'Slots keep being taken before the customer confirms', { key: 'slottaken' }); return 'escalated' }
+        await setState(j, 'accepted', { waiting_on: null })
+        return 'reoffer'
+      }
+      throw e
+    })
+    if (performed === 'reoffer' || performed === 'escalated') return
+    if (performed) {
+      const result = data(j).steps[`create_booking:book:r${s.round || 1}:${chosen.startUtc}`]?.result
+      data(j).booking = { ...result, slot: chosen, at: iso() }
+      await setState(j, 'confirmed', { waiting_on: null })
+    }
+  }
+
+  async function stepConfirmed(j) {
+    const b = data(j).booking, f = data(j).facts
+    if (!stepDone(j, 'confirmation_email')) {
+      const message = await deps.compose(j, 'confirmation', { booking: b, quote: data(j).quote, services: data(j).requested })
+      const performed = await guarded(j, 'send_confirmation', { confidence: 0.98, category: 'booking_request', title: `Confirm booking with ${f.name || j.email_address}`, payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: 'confirmation' }, perform: (p) => sendEmail(j, 'confirmation', p) })
+      if (!performed) return
+      markStep(j, 'confirmation_email', {})
+    }
+    const oq = data(j).openQuestion
+    if (oq && !stepDone(j, `answer:${oq.emailId}`)) {
+      const message = await deps.compose(j, 'answer', { question: oq.text, booking: b, quote: data(j).quote })
+      await guarded(j, 'answer_question', { confidence: data(j).lastTriage?.confidence ?? 0.8, category: 'general', escalations: message.needsHuman ? ['low_confidence'] : [], title: 'Answer a question about the booking', payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `answer:${oq.emailId}` }, perform: (p) => sendEmail(j, 'answer', p) })
+      markStep(j, `answer:${oq.emailId}`, {}); data(j).openQuestion = null
+    }
+    await save(j, { waiting_on: null, next_action_at: null })
+    await activity(j, 'journey_complete', 'success', `Booked for ${b?.slot?.label || 'the chosen time'}`)
+  }
+
+  async function handleCancellation(j, email, t) {
+    const b = data(j).booking
+    if (b?.activityUuid && !stepDone(j, `cancel:${email.id}`)) {
+      const performed = await guarded(j, 'cancel_booking', { confidence: t.confidence, category: 'cancellation', escalations: ['cancellation'], title: `Cancel ${data(j).facts.name || j.email_address}'s booking`, payload: { approvalKind: 'booking_proposal', booking: b, idempotencyKey: `cancel:${email.id}` }, perform: async () => deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: b, reason: 'Customer cancelled by email' }) })
+      if (performed) { markStep(j, `cancel:${email.id}`, {}); await setState(j, 'closed', { waiting_on: null, blocked_reason: 'Customer cancelled' }) }
+      return
+    }
+    await setState(j, 'closed', { waiting_on: null, blocked_reason: 'Customer cancelled' })
+  }
+
+  async function handleReschedule(j, email, t) {
+    const b = data(j).booking
+    if (!b) return setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
+    const performed = await guarded(j, 'release_booking', { confidence: t.confidence, category: 'reschedule_request', title: `Reschedule ${data(j).facts.name || j.email_address}`, payload: { approvalKind: 'booking_proposal', booking: b, idempotencyKey: `release:${email.id}` }, perform: async () => deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: b, reason: 'Customer asked to reschedule' }) })
+    if (!performed) return
+    data(j).previousBooking = b; data(j).booking = null; data(j).slots = null
+    if (t.preferredTimes?.length) data(j).facts.preferred_times = t.preferredTimes
+    data(j).steps = Object.fromEntries(Object.entries(data(j).steps).filter(([k]) => !k.startsWith('offer_slots') && !k.startsWith('create_booking') && k !== 'confirmation_email' && !k.startsWith('send_confirmation')))
+    await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
+    await advance(j)
+  }
+
+  // ---------- performing parked actions ----------
+  async function performStep(j, step, payload) {
+    switch (step) {
+      case 'ask_customer': { const r = await sendEmail(j, 'questions', payload); const q = data(j).questions; q.rounds += 1; q.asked.push(...(payload.items || []).map((it) => ({ ...it, round: q.rounds, at: iso() }))); await setState(j, 'awaiting_info', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) }); return r }
+      case 'nudge_customer': return sendEmail(j, 'nudge', payload)
+      case 'send_quote': {
+        const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
+        const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
+        let rec = prior && !stale ? prior.result : null
+        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId }
+        const sent = await sendEmail(j, 'quote', { ...payload, bodyText: payload.bodyText.replace('{{quote_link}}', rec.publicUrl) })
+        await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
+        await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+        return { ...sent, ...rec }
+      }
+      case 'answer_question': return sendEmail(j, 'answer', payload)
+      case 'offer_slots': { const r = await sendEmail(j, 'slots', payload); await setState(j, 'slots_offered', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) }); return r }
+      case 'create_booking': {
+        const r = await deps.booking.create({ businessId: j.business_id, journeyId: j.id, jobId: j.job_id, quoteId: j.quote_id, customerId: j.customer_id, slot: payload.slot, job: { address: data(j).facts.property_address, services: data(j).requested, elapsedMin: data(j).quote?.duration?.recommendedBookingMin, lat: data(j).assessment?.lat, lng: data(j).assessment?.lng } })
+        if (!r.ok) { data(j).slots = null; await setState(j, 'accepted', { waiting_on: null }); throw Object.assign(new Error(r.reason === 'slot_taken' ? 'That time was taken; new times will be offered' : r.reason || 'Booking failed'), { code: 'BOOKING_FAILED' }) }
+        data(j).booking = { ...r, slot: payload.slot, at: iso() }
+        await setState(j, 'confirmed', { waiting_on: null })
+        return r
+      }
+      case 'send_confirmation': { const r = await sendEmail(j, 'confirmation', payload); markStep(j, 'confirmation_email', {}); return r }
+      case 'cancel_booking': { const r = await deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: payload.booking, reason: 'Customer cancelled (approved)' }); await setState(j, 'closed', { waiting_on: null, blocked_reason: 'Customer cancelled' }); return r }
+      case 'release_booking': { const r = await deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: payload.booking, reason: 'Reschedule (approved)' }); data(j).previousBooking = payload.booking; data(j).booking = null; data(j).slots = null; await setState(j, 'accepted', { waiting_on: null }); return r }
+      default: throw Object.assign(new Error(`Unknown step ${step}`), { permanent: true })
+    }
+  }
+
+  async function sendEmail(j, kind, p) {
+    const r = await deps.email.send({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, kind, to: p.to || j.email_address, subject: p.subject, bodyText: p.bodyText, threadId: p.threadId || j.thread_id, idempotencyKey: `journey:${j.id}:${kind}:${p.idempotencyKey || ''}` })
+    if (r?.threadId && !j.thread_id) j.thread_id = r.threadId
+    data(j).emails ||= []
+    data(j).emails.push({ id: r?.id || null, at: iso(), direction: 'sent', kind })
+    await activity(j, `email_sent`, 'success', `${kind} email sent to ${p.to || j.email_address}`)
+    return r
+  }
+
+  /** Worker entry: journeys whose next_action_at has passed. */
+  async function tick(businessId, limit = 20) {
+    const due = await store.dueJourneys(businessId, iso(), limit)
+    const out = []
+    for (const j of due) {
+      if (j.waiting_on === 'customer' && !['awaiting_info', 'slots_offered', 'quote_sent'].includes(j.state)) { await save(j, { next_action_at: null }); continue }
+      if (j.state === 'quote_sent' && j.quote_id) {
+        const status = await deps.records.quoteStatus({ businessId, quoteId: j.quote_id })
+        if (status === 'accepted') { await onQuoteAccepted(j.id); out.push(j.id); continue }
+        if (status === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); continue }
+      }
+      await advance(j)
+      out.push(j.id)
+    }
+    return out
+  }
+
+  return { onInboundEmail, onApprovalDecision, onQuoteAccepted, advance, tick, STATES }
+}
+
+// ---------- small pure helpers ----------
+export function normaliseEmail(s) { const m = String(s || '').match(/[^\s<>"']+@[^\s<>"']+/); return (m ? m[0] : String(s || '')).trim().toLowerCase() || null }
+const uniq = (a) => [...new Set(a)]
+export function publicQuote(q) {
+  // What a customer may see: never cost or margin.
+  return { lines: (q.lines || []).map((l) => ({ service: l.service, label: l.label, quantity: l.quantity, unit: l.unit, priceInclGst: l.priceInclGst })), subtotalExGst: q.recommendedExGst, gst: q.gst, totalInclGst: q.customerTotalInclGst, validDays: 30 }
+}
+export function parsePreferences(preferred) {
+  const text = (preferred || []).join(' ').toLowerCase()
+  const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'].filter((d) => new RegExp(`\\b${d}`).test(text)).map((d) => d[0].toUpperCase() + d.slice(1))
+  const timeOfDay = /morning|\bam\b|before (noon|12|midday)/.test(text) ? 'morning' : /afternoon|\bpm\b|after (noon|12|midday|lunch)/.test(text) ? 'afternoon' : null
+  const weekend = /weekend|saturday/.test(text)
+  return { days: days.length ? days : weekend ? ['Sat'] : undefined, timeOfDay, raw: preferred || [] }
+}

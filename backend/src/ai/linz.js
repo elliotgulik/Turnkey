@@ -1,0 +1,199 @@
+// LINZ Data Service client: the only aerial/geographic source Duet uses.
+// Everything here is CC BY 4.0 data from Toitū Te Whenua (attribution kept in
+// each result). Google Maps / Earth imagery is never fetched or measured.
+//
+// Layers (LINZ layer ids, overridable by env because ids change with re-releases):
+//   NZ Addresses              LINZ_LAYER_ADDRESSES         default 105689
+//   NZ Primary Parcels        LINZ_LAYER_PARCELS           default 50772
+//   NZ Building Outlines      LINZ_LAYER_BUILDINGS         default 101290
+//   Auckland LiDAR 1m DEM     LINZ_LAYER_DEM               default 106410  (verify in the LINZ catalogue before go-live)
+//   Auckland LiDAR 1m DSM     LINZ_LAYER_DSM               default 106411  (verify)
+//   Aerial basemap tiles      basemaps.linz.govt.nz, key LINZ_BASEMAPS_KEY
+//
+// Every call is a plain GET with a per-call timeout; the fetch is injected so
+// the assessment pipeline is testable offline with recorded fixtures.
+
+const R = 6371008.8
+
+export const DEFAULT_LAYERS = Object.freeze({
+  addresses: process.env.LINZ_LAYER_ADDRESSES || '105689',
+  parcels: process.env.LINZ_LAYER_PARCELS || '50772',
+  buildings: process.env.LINZ_LAYER_BUILDINGS || '101290',
+  dem: process.env.LINZ_LAYER_DEM || '106410',
+  dsm: process.env.LINZ_LAYER_DSM || '106411',
+})
+export const ATTRIBUTION = 'Sourced from the LINZ Data Service and licensed for reuse under CC BY 4.0'
+
+export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = process.env.LINZ_BASEMAPS_KEY, fetchImpl = globalThis.fetch, layers = DEFAULT_LAYERS, timeoutMs = 12000 } = {}) {
+  const configured = () => !!apiKey
+  async function get(url, { accept = 'application/json', asBuffer = false } = {}) {
+    const ctl = new AbortController()
+    const t = setTimeout(() => ctl.abort(), timeoutMs)
+    try {
+      const r = await fetchImpl(url, { headers: { accept }, signal: ctl.signal })
+      if (!r.ok) throw Object.assign(new Error(`LINZ request failed (${r.status})`), { code: 'LINZ_HTTP', status: r.status })
+      return asBuffer ? Buffer.from(await r.arrayBuffer()) : r.json()
+    } finally { clearTimeout(t) }
+  }
+  function wfs(layer, params) {
+    if (!apiKey) throw Object.assign(new Error('LINZ_API_KEY is not set'), { code: 'LINZ_NOT_CONFIGURED', permanent: true })
+    const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'GetFeature', typeNames: `layer-${layer}`, outputFormat: 'json', srsName: 'EPSG:4326', ...params })
+    return get(`https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?${q}`)
+  }
+
+  /** Address search: returns candidate addresses with coordinates. */
+  async function findAddress(text) {
+    const parsed = parseNzAddress(text)
+    if (!parsed) return { candidates: [], parsed: null }
+    const esc = (s) => String(s).replace(/'/g, "''")
+    let filter = `address_number=${Number(parsed.number)} AND road_name ILIKE '${esc(parsed.road)}%'`
+    if (parsed.unit) filter = `unit_value='${esc(parsed.unit)}' AND ${filter}`
+    if (parsed.suburb) filter += ` AND (suburb_locality ILIKE '${esc(parsed.suburb)}%' OR town_city ILIKE '${esc(parsed.suburb)}%')`
+    let fc = await wfs(layers.addresses, { cql_filter: filter, count: '10' })
+    if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: `address_number=${Number(parsed.number)} AND road_name ILIKE '${esc(parsed.road)}%'`, count: '10' })
+    const candidates = (fc.features || []).map((f) => ({
+      addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: f.properties.unit_value || null,
+      suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
+      lng: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], parcelId: f.properties.parcel_id ? String(f.properties.parcel_id) : null,
+    }))
+    return { candidates, parsed }
+  }
+
+  /** Primary parcel containing the point. */
+  async function parcelAt(lat, lng) {
+    const fc = await wfs(layers.parcels, { cql_filter: `INTERSECTS(shape, POINT(${lng} ${lat}))`, count: '3' })
+    const f = (fc.features || [])[0]
+    if (!f) return null
+    return { parcelId: String(f.properties.id ?? f.id), appellation: f.properties.appellation || null, areaM2: f.properties.calc_area != null ? Number(f.properties.calc_area) : null, geometry: f.geometry }
+  }
+
+  /** Building outlines intersecting a polygon (the parcel) or a small radius around a point. */
+  async function buildingsIn(parcelGeometry, fallbackPoint) {
+    let filter
+    if (parcelGeometry) filter = `INTERSECTS(shape, ${toWkt(parcelGeometry)})`
+    else filter = `DWITHIN(shape, POINT(${fallbackPoint.lng} ${fallbackPoint.lat}), 40, meters)`
+    const fc = await wfs(layers.buildings, { cql_filter: filter, count: '50' })
+    return (fc.features || []).map((f) => {
+      const ring = outerRing(f.geometry)
+      const m = ring ? measureRing(ring) : null
+      return { buildingId: String(f.properties.building_id ?? f.id), name: f.properties.name || null, use: f.properties.use || null, suburb: f.properties.suburb_locality || null,
+        captureDate: f.properties.capture_source_from || f.properties.last_modified || null, captureSource: f.properties.capture_source_name || null,
+        footprintM2: m?.areaM2 ?? null, perimeterM: m?.perimeterM ?? null, centroid: m?.centroid || null, ring }
+    }).filter((b) => b.footprintM2 != null)
+  }
+
+  /** Elevation at a point from a raster layer (m). Null when the layer has no data there. */
+  async function elevation(layer, lat, lng) {
+    if (!apiKey) return null
+    const q = new URLSearchParams({ key: apiKey, layer, x: String(lng), y: String(lat) })
+    try {
+      const j = await get(`https://data.linz.govt.nz/services/query/v1/raster.json?${q}`)
+      const v = j?.rasterQuery?.layers?.[layer]?.bands?.[0]?.value
+      return Number.isFinite(Number(v)) ? Number(v) : null
+    } catch (e) { if (e.status === 404 || e.status === 400) return null; throw e }
+  }
+
+  /** Building height profile: DSM minus DEM at several points inside the footprint. */
+  async function heightProfile(ring) {
+    const pts = samplePoints(ring, 7)
+    const out = []
+    for (const p of pts) {
+      const [dsm, dem] = await Promise.all([elevation(layers.dsm, p.lat, p.lng), elevation(layers.dem, p.lat, p.lng)])
+      if (dsm != null && dem != null) out.push({ ...p, dsm, dem, height: dsm - dem })
+    }
+    if (!out.length) return null
+    const hs = out.map((o) => o.height).sort((a, b) => a - b)
+    return { samples: out, maxHeight: hs.at(-1), medianHeight: hs[Math.floor(hs.length / 2)], minHeight: hs[0], coverage: out.length / pts.length }
+  }
+
+  /** Aerial tile covering a point at zoom z (webp). Returns {buffer, mediaType, z, x, y} or null without a key. */
+  async function aerialTile(lat, lng, z = 20) {
+    if (!basemapsKey) return null
+    const { x, y } = tileXY(lat, lng, z)
+    const buffer = await get(`https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/${z}/${x}/${y}.webp?api=${encodeURIComponent(basemapsKey)}`, { accept: 'image/webp', asBuffer: true })
+    return { buffer, mediaType: 'image/webp', z, x, y, metresPerPixel: metresPerPixel(lat, z) }
+  }
+
+  return { configured, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
+}
+
+// ---------------- pure helpers ----------------
+export function parseNzAddress(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim()
+  const m = /^(?:(?:unit|flat|apt|apartment)\s*([0-9A-Za-z]+)\s+|([0-9A-Za-z]+)\s*[\/-]\s*)?(\d+)\s*([A-Za-z]?)\s+([A-Za-z' .-]+?)\s*(?:,|$)\s*(.*)$/i.exec(s)
+  if (!m) return null
+  const unit = m[1] || m[2] || null
+  const rest = (m[6] || '').replace(/\b(auckland|new zealand|nz)\b/gi, '').replace(/\b\d{4}\b/g, '').replace(/[, ]+$/, '').trim()
+  const suburb = rest.split(',')[0].trim() || null
+  const road = m[5].trim().replace(/\s+(st|rd|ave|dr|pl|cres|tce|hwy|ln|cl|way|gr)\.?$/i, (x, suf) => ' ' + ({ st: 'Street', rd: 'Road', ave: 'Avenue', dr: 'Drive', pl: 'Place', cres: 'Crescent', tce: 'Terrace', hwy: 'Highway', ln: 'Lane', cl: 'Close', way: 'Way', gr: 'Grove' }[suf.toLowerCase()] || suf))
+  return { unit, number: m[3], suffix: m[4] || null, road, suburb }
+}
+
+export function outerRing(geometry) {
+  if (!geometry) return null
+  if (geometry.type === 'Polygon') return geometry.coordinates[0]
+  if (geometry.type === 'MultiPolygon') return geometry.coordinates.map((p) => p[0]).sort((a, b) => Math.abs(ringArea(b)) - Math.abs(ringArea(a)))[0]
+  return null
+}
+function ringArea(ring) {
+  // Spherical polygon area (Chamberlain & Duquette), ring of [lng,lat].
+  const n = ring.length
+  if (n < 3) return 0
+  const rad = Math.PI / 180
+  let sum = 0
+  for (let i = 0; i < n; i++) {
+    const [l1, p1] = ring[i], [l2, p2] = ring[(i + 1) % n]
+    if (l1 === l2 && p1 === p2) continue
+    sum += (l2 - l1) * rad * (2 + Math.sin(p1 * rad) + Math.sin(p2 * rad))
+  }
+  return sum * R * R / 2
+}
+export function haversineM(a, b) {
+  const rad = Math.PI / 180
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.sqrt(h))
+}
+/** Geodesic area and perimeter of a [lng,lat] ring (same method as the TurnKey Google Earth extension). */
+export function measureRing(ringIn) {
+  const ring = ringIn.slice()
+  if (ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1]) ring.pop()
+  if (ring.length < 3) return null
+  let perimeter = 0
+  for (let i = 0; i < ring.length; i++) { const a = ring[i], b = ring[(i + 1) % ring.length]; perimeter += haversineM({ lng: a[0], lat: a[1] }, { lng: b[0], lat: b[1] }) }
+  const cx = ring.reduce((t, p) => t + p[0], 0) / ring.length, cy = ring.reduce((t, p) => t + p[1], 0) / ring.length
+  return { areaM2: Math.round(Math.abs(ringArea(ring)) * 10) / 10, perimeterM: Math.round(perimeter * 10) / 10, centroid: { lng: cx, lat: cy }, vertices: ring.length }
+}
+export function pointInRing(lat, lng, ring) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j]
+    if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside
+  }
+  return inside
+}
+export function samplePoints(ring, n = 7) {
+  const lngs = ring.map((p) => p[0]), lats = ring.map((p) => p[1])
+  const minX = Math.min(...lngs), maxX = Math.max(...lngs), minY = Math.min(...lats), maxY = Math.max(...lats)
+  const out = []
+  const grid = Math.ceil(Math.sqrt(n * 4))
+  for (let i = 0; i < grid && out.length < n * 3; i++) for (let j = 0; j < grid; j++) {
+    const lng = minX + (maxX - minX) * (i + 0.5) / grid, lat = minY + (maxY - minY) * (j + 0.5) / grid
+    if (pointInRing(lat, lng, ring)) out.push({ lat, lng })
+  }
+  // Spread: take every k-th to get ~n well-distributed interior points.
+  const k = Math.max(1, Math.floor(out.length / n))
+  return out.filter((_, i) => i % k === 0).slice(0, n)
+}
+export function toWkt(geometry) {
+  const ring = outerRing(geometry)
+  return `POLYGON((${ring.map((p) => `${p[0]} ${p[1]}`).join(', ')}))`
+}
+export function tileXY(lat, lng, z) {
+  const n = 2 ** z
+  const x = Math.floor((lng + 180) / 360 * n)
+  const latRad = lat * Math.PI / 180
+  const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n)
+  return { x, y }
+}
+export function metresPerPixel(lat, z) { return 156543.03 * Math.cos(lat * Math.PI / 180) / 2 ** z }

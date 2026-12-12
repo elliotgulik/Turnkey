@@ -24,11 +24,11 @@
   function el() { return document.getElementById('view-ai') }
 
   function shell() {
-    const tabs = [['overview', 'Overview'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['quote', 'Quote check']]
+    const tabs = [['overview', 'Overview'], ['journeys', 'Enquiries'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['activation', 'Go live'], ['quote', 'Quote check']]
     el().innerHTML = `
       <div class="ai-page">
         <header class="ai-head">
-          <div><h1>Duet AI</h1><p class="ai-sub">Email, quoting, duration and booking automations. Everything starts in Draft only and waits for your approval.</p></div>
+          <div><h1>Duet AI</h1><p class="ai-sub">Enquiry to booking: identify the property, measure, quote, answer questions, offer times and book in ServiceM8. Everything starts in Draft only; the Go live tab lists what stands between you and autonomous operation.</p></div>
           <div class="ai-head-actions" id="ai-stop-slot"></div>
         </header>
         <div class="ai-banner" id="ai-banner" hidden></div>
@@ -47,6 +47,8 @@
     try {
       await renderStop()
       if (state.tab === 'overview') await renderOverview(body)
+      else if (state.tab === 'journeys') await renderJourneys(body)
+      else if (state.tab === 'activation') await renderActivation(body)
       else if (state.tab === 'approvals') await renderApprovals(body)
       else if (state.tab === 'activity') await renderActivity(body)
       else if (state.tab === 'ml') await renderMl(body)
@@ -210,9 +212,10 @@
         const fields = Object.fromEntries([...row.querySelectorAll('[data-f]')].map((f) => [f.dataset.f, f.value]))
         const edited = Object.keys(fields).some((k) => fields[k] !== (p[k] ?? ''))
         const editedPayload = edited ? { ...p, ...fields } : null
-        await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
+        const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
         const final = editedPayload || p
-        if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
+        if (res?.item?.journeyHandled) notify('Approved: Duet has carried it out and the enquiry moves on')
+        else if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           try {
             await post('/api/email/send', { to: final.to, subject: final.subject, bodyText: final.bodyText, customerId: item.customer_id || undefined, threadId: final.threadId || undefined, inReplyTo: final.inReplyTo || undefined })
@@ -237,6 +240,136 @@
       try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'regenerating' }); notify('Regenerating; the new draft will appear here shortly') } catch (e) { notify(e.message) }
       render()
     })
+  }
+
+  // ---------- enquiries (journeys) ----------
+  const STATE_LABEL = { new: 'New', identified: 'Identified', awaiting_info: 'Waiting on customer', assessing: 'Assessing property', quoting: 'Quoting', quote_sent: 'Quote sent', accepted: 'Accepted', slots_offered: 'Times offered', booking: 'Booking', confirmed: 'Booked', closed: 'Closed', escalated: 'Needs a person', failed: 'Retrying', declined: 'Declined' }
+  async function renderJourneys(body) {
+    const filter = state.journeyFilter || 'open'
+    const { items } = await api(`/api/ai/journeys?state=${encodeURIComponent(filter)}`)
+    body.innerHTML = `
+      <div class="ai-toolbar"><label>Show <select id="ai-j-filter">${[['open', 'Open enquiries'], ['escalated', 'Needs a person'], ['confirmed', 'Booked'], ['closed', 'Closed'], ['declined', 'Declined']].map(([k, l]) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <span class="ai-muted">${items.length} enquir${items.length === 1 ? 'y' : 'ies'}</span></div>
+      ${items.length ? `<div class="ai-list">${items.map(journeyRow).join('')}</div>` : '<div class="ai-empty"><p>No enquiries here.</p><p class="ai-muted">New customer emails start a journey automatically when the email assistant is switched on. You can also start one from a received email in Conversations.</p></div>'}
+      <div id="ai-j-detail"></div>`
+    body.querySelector('#ai-j-filter').addEventListener('change', (e) => { state.journeyFilter = e.target.value; render() })
+    body.querySelectorAll('[data-j-open]').forEach((b) => b.addEventListener('click', () => openJourney(b.dataset.jOpen, body.querySelector('#ai-j-detail'))))
+    body.querySelectorAll('[data-j-act]').forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true
+      try { await post(`/api/ai/journeys/${b.dataset.jId}/${b.dataset.jAct}`, {}); notify(b.dataset.jAct === 'takeover' ? 'Taken over: Duet will not act on this enquiry until you resume it' : 'Done') } catch (e) { notify(e.message) }
+      render()
+    }))
+  }
+  function journeyRow(j) {
+    const who = j.name || j.email || 'Unknown sender'
+    const unc = j.uncertaintyPct != null ? ` (±${j.uncertaintyPct}%)` : ''
+    const waiting = j.waitingOn === 'customer' ? 'waiting on the customer' : j.waitingOn === 'approval' ? (j.pendingAction ? `waiting for approval: ${j.pendingAction.title}` : 'waiting for a person') : j.waitingOn === 'system' ? `paused: ${j.blockedReason || 'retrying'}` : j.nextActionAt ? `next step ${when(j.nextActionAt)}` : ''
+    return `<article class="ai-row">
+      <div class="ai-row-main">
+        <div class="ai-row-title">${esc(who)} <span class="ai-muted">${esc(j.address || '')}</span></div>
+        <div class="ai-muted">${esc(STATE_LABEL[j.state] || j.state)}${j.requested.length ? `, ${esc(j.requested.map((s) => SERVICES.find((x) => x[0] === s)?.[1] || s).join(', '))}` : ''}${j.quoteTotalInclGst != null ? `, quoted ${nzd(j.quoteTotalInclGst)}${unc}` : ''}${j.booking ? `, booked ${esc(j.booking)}` : ''}</div>
+        ${waiting ? `<div class="ai-muted">${esc(waiting)}</div>` : ''}
+        ${j.state === 'escalated' && j.blockedReason ? `<div class="ai-reason">Why it needs you: ${esc(j.blockedReason)}</div>` : ''}
+        <div class="ai-muted">Started ${when(j.createdAt)}, updated ${when(j.updatedAt)}</div>
+      </div>
+      <div class="ai-row-controls">
+        <button class="btn" data-j-open="${esc(j.id)}">Details</button>
+        ${['escalated', 'failed'].includes(j.state) ? `<button class="btn btn-primary" data-j-act="resume" data-j-id="${esc(j.id)}">Let Duet continue</button>` : ['closed', 'declined', 'confirmed'].includes(j.state) ? '' : `<button class="btn" data-j-act="takeover" data-j-id="${esc(j.id)}">Take over</button>`}
+        ${['closed', 'declined'].includes(j.state) ? '' : `<button class="btn" data-j-act="close" data-j-id="${esc(j.id)}">Close</button>`}
+      </div>
+    </article>`
+  }
+  async function openJourney(id, host) {
+    host.innerHTML = '<p class="ai-muted">Loading…</p>'
+    const { journey: j, activity, approvals, bookings } = await api(`/api/ai/journeys/${id}`)
+    const d = j.data || {}
+    const attrs = Object.entries(d.assessment?.attributes || {}).filter(([, a]) => a && a.status !== 'unknown')
+    host.innerHTML = `<div class="ai-callout">
+      <h2 class="ai-h2" style="margin-top:0">${esc(d.facts?.name || j.email_address || 'Enquiry')}: ${esc(STATE_LABEL[j.state] || j.state)}</h2>
+      <dl class="ai-dl">
+        <dt>Property</dt><dd>${esc(d.facts?.property_address || 'Not given yet')}${d.assessment?.propertyMatch?.full ? ` <span class="ai-muted">(LINZ: ${esc(d.assessment.propertyMatch.full)})</span>` : ''}</dd>
+        <dt>Services</dt><dd>${esc((d.requested || []).map((s) => SERVICES.find((x) => x[0] === s)?.[1] || s).join(', ') || '–')}</dd>
+        ${d.quote ? `<dt>Quote</dt><dd>${nzd(d.quote.customerTotalInclGst)} incl. GST, ±${esc(d.quote.uncertaintyPct)}% from measurement uncertainty${d.quote.operatingMargin != null ? `, margin ${Math.round(d.quote.operatingMargin * 100)}% (internal)` : ''}${d.quote.belowMinimum ? ', <span class="ai-alert">below minimum margin</span>' : ''}</dd>` : ''}
+        ${d.slots?.offered ? `<dt>Times offered</dt><dd>${esc(d.slots.offered.map((s) => `${s.option}. ${s.label}`).join('; '))}</dd>` : ''}
+        ${d.booking ? `<dt>Booked</dt><dd>${esc(d.booking.slot?.label || '')}, ServiceM8 job ${esc(d.booking.jobUuid || '')}</dd>` : ''}
+        ${d.questions?.asked?.length ? `<dt>Asked the customer</dt><dd>${esc(d.questions.asked.map((q) => q.question || q.key.replace(/_/g, ' ')).join('; '))}</dd>` : ''}
+        ${j.blocked_reason ? `<dt>Blocked</dt><dd>${esc(j.blocked_reason)}</dd>` : ''}
+      </dl>
+      ${attrs.length ? `<h3 class="ai-h2">Property assessment</h3>${table(['Attribute', 'Value', 'Status', 'Source', 'Uncertainty', 'Reliable for'], attrs.map(([k, a]) => [k.replace(/_/g, ' '), `${esc(typeof a.value === 'object' ? JSON.stringify(a.value) : a.value)} ${esc(a.unit && a.unit !== 'class' && a.unit !== 'flag' && a.unit !== 'note' ? a.unit : '')}`, a.status, a.source || '', a.uncertainty?.pct != null ? `±${a.uncertainty.pct}%` : a.uncertainty?.low != null ? `${a.uncertainty.low}–${a.uncertainty.high}` : (a.uncertainty?.reason || a.notReliableReason || ''), (a.reliableFor || []).join(', ')]))}` : ''}
+      ${d.assessment?.unknowns?.length ? `<p class="ai-muted">Unknown: ${esc(d.assessment.unknowns.map((u) => u.attribute.replace(/_/g, ' ')).join(', '))}. Hidden sides of the house stay unknown unless a photo or answer establishes them.</p>` : ''}
+      ${bookings.length ? `<h3 class="ai-h2">ServiceM8 bookings</h3>${table(['Crew', 'Start', 'Status', 'Activity'], bookings.map((b) => [b.staff_key, when(b.start_utc), b.status, b.servicem8_activity_uuid || b.last_error || '']))}` : ''}
+      ${approvals.length ? `<h3 class="ai-h2">Approvals</h3>${table(['When', 'What', 'Status', 'Why'], approvals.map((a) => [when(a.created_at), a.title, a.status, a.reason || '']))}` : ''}
+      <h3 class="ai-h2">Timeline</h3>
+      <div class="ai-list">${activity.map((a) => `<div class="ai-row"><div class="ai-row-main"><div>${esc(a.summary)}</div><div class="ai-muted">${esc(a.stage.replace(/_/g, ' '))}, ${esc(a.outcome)}, ${when(a.created_at)}</div></div></div>`).join('') || '<div class="ai-row ai-muted">Nothing recorded yet</div>'}</div>
+    </div>`
+    host.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  // ---------- go live: readiness, crew, validation, activation ----------
+  async function renderActivation(body) {
+    const [r, staff, val, spend] = await Promise.all([api('/api/ai/readiness'), api('/api/ai/staff'), api('/api/ai/validation/latest'), api('/api/ai/spend')])
+    const s = r.snapshot
+    const run = val.runs.find((x) => x.split === 'evaluation') || null
+    const services = run?.report?.services || {}
+    body.innerHTML = `
+      <div class="ai-callout">
+        <h2 class="ai-h2" style="margin-top:0">${r.live ? 'Live autonomous actions are ON' : 'Live autonomous actions are OFF'}</h2>
+        <p class="ai-muted">${r.live ? `Activated ${when(r.activatedAt)}. Duet sends quotes, answers, appointment offers and confirmations, and writes bookings to ServiceM8, for eligible jobs without waiting for approval. Everything else still comes to the inbox.` : 'Until an owner activates live actions, every outward step is parked in the approval inbox, whatever mode the automations are in.'}</p>
+        <h3 class="ai-h2">Checklist</h3>
+        <div class="ai-list">${r.items.map((i) => `<div class="ai-row"><div class="ai-row-main"><div>${i.ok ? '✓' : i.blocking ? '<span class="ai-alert">✗</span>' : '○'} ${esc(i.label)}</div>${i.ok ? '' : `<div class="ai-muted">${esc(i.fix)}${i.blocking ? '' : ' (recommended, not required)'}</div>`}</div></div>`).join('')}</div>
+        <h3 class="ai-h2">What would be eligible</h3>
+        <dl class="ai-dl">
+          <dt>Services with demonstrated measurement accuracy</dt><dd>${esc(s.eligible.services.map((x) => SERVICES.find((y) => y[0] === x)?.[1] || x).join(', ') || 'none yet')}</dd>
+          <dt>Job types</dt><dd>${esc(s.eligible.jobTypes)}</dd>
+          <dt>Price caps</dt><dd>Quotes up to ${nzd(s.eligible.maxAutoQuoteInclGst)}, bookings up to ${nzd(s.eligible.maxAutoBookingValueInclGst)} incl. GST</dd>
+          <dt>Confidence and uncertainty</dt><dd>Classification confidence at least ${Math.round(s.eligible.minConfidence * 100)}%; price uncertainty at most ±${esc(s.eligible.maxUncertaintyPct)}%</dd>
+          <dt>Always escalated</dt><dd>${esc(s.alwaysEscalated.map((x) => x.replace(/_/g, ' ')).join(', '))}</dd>
+          <dt>Target margin</dt><dd>${Math.round((s.global.target_margin || 0) * 100)}%</dd>
+          <dt>AI spend this month</dt><dd>${nzd(spend.monthNzd, 2)} of a ${nzd(spend.limitNzd)} limit</dd>
+        </dl>
+        <div class="ai-row-controls" style="justify-content:flex-start">
+          ${r.live ? '<button class="btn ai-danger" id="ai-deactivate">Switch live actions off</button>' : `<button class="btn btn-primary" id="ai-activate" ${r.ready ? '' : 'disabled'}>Activate live actions</button>${r.ready ? '' : `<span class="ai-muted">${r.blockers.length} item${r.blockers.length === 1 ? '' : 's'} to fix first</span>`}`}
+        </div>
+      </div>
+      <h2 class="ai-h2">Crew</h2>
+      <p class="ai-muted">Who Duet may book, what they can do and whether they can lead a job alone. Roof work always needs two people.</p>
+      <div class="ai-toolbar"><button class="btn" id="ai-staff-import">Import staff from ServiceM8</button></div>
+      ${staff.items.length ? `<div class="ai-list">${staff.items.map((p) => `<div class="ai-row" data-staff="${esc(p.staff_key)}"><div class="ai-row-main"><div class="ai-row-title">${esc(p.display_name || p.staff_key)}</div>
+          <div class="ai-muted">${esc((p.skills || []).map((x) => SERVICES.find((y) => y[0] === x)?.[1] || x).join(', '))}</div></div>
+          <div class="ai-row-controls"><label class="ai-switch"><input type="checkbox" data-sf="independent" ${p.independent ? 'checked' : ''}> Can lead alone</label><label class="ai-switch"><input type="checkbox" data-sf="roof_certified" ${p.roof_certified ? 'checked' : ''}> Roof</label><label class="ai-switch"><input type="checkbox" data-sf="active" ${p.active ? 'checked' : ''}> Bookable</label></div></div>`).join('')}</div>` : '<div class="ai-empty"><p>No crew profiles yet.</p><p class="ai-muted">Import staff from ServiceM8, then mark who can lead a job alone.</p></div>'}
+      <h2 class="ai-h2">Measurement accuracy</h2>
+      <p class="ai-muted">Add Nova properties whose measurements were checked on site. Properties are split 60/40 into development and evaluation by address; only the evaluation set counts as evidence. Tolerances: ${esc(Object.entries(val.tolerances).map(([k, v]) => `${SERVICES.find((y) => y[0] === k)?.[1] || k} ±${v}%`).join(', '))}.</p>
+      ${run ? `<div class="ai-callout"><div><strong>Latest evaluation run</strong> ${when(run.finished_at)}, ${run.sample_size} properties, pipeline ${esc(run.pipeline_version)}</div>
+        ${table(['Service', 'Verdict', 'Attributes'], Object.entries(services).map(([k, v]) => [SERVICES.find((y) => y[0] === k)?.[1] || k, v.verdict.replace(/_/g, ' '), v.attributes.join(', ')]))}
+        ${table(['Attribute', 'n', 'Median error', 'p90 error', 'Bias', 'Within stated band', 'Verdict'], Object.entries(run.report.attributes || {}).map(([k, a]) => [k.replace(/_/g, ' '), a.n, a.medianApe == null ? '–' : a.medianApe + '%', a.p90Ape == null ? '–' : a.p90Ape + '%', a.bias == null ? '–' : a.bias, a.bandCoverage == null ? '–' : a.bandCoverage + '%', a.verdict.replace(/_/g, ' ')]))}
+        ${run.report.impact ? `<p class="ai-muted">Effect on quotes (p90 absolute error): price ${esc(run.report.impact.priceP90AbsErrPct)}%, duration ${esc(run.report.impact.durationP90AbsErrPct)}%, over ${run.report.impact.n} properties.</p>` : ''}
+        ${run.report.failures?.length ? `<p class="ai-alert">${run.report.failures.length} propert${run.report.failures.length === 1 ? 'y' : 'ies'} could not be assessed.</p>` : ''}
+        </div>` : '<div class="ai-empty"><p>No evaluation run yet.</p><p class="ai-muted">Accuracy is unsupported until a run on the evaluation set exists. Nothing on this page claims accuracy it has not measured.</p></div>'}
+      <form class="ai-qform" id="ai-val-form">
+        <div class="ai-qrow"><label>Address <input name="address" required placeholder="12 Example Street, Takapuna"></label><label>Property type <select name="propertyType">${['single_storey', 'two_storey', 'split_level', 'unit', 'multi_building', 'difficult_access', 'obstructed'].map((t) => `<option value="${t}">${t.replace(/_/g, ' ')}</option>`).join('')}</select></label><label>How verified <select name="source"><option value="site_tape">Tape or wheel on site</option><option value="extension_trace_checked">Google Earth extension trace, checked on site</option><option value="council_plan">Council plans</option></select></label></div>
+        <div class="ai-qrow">${[['perimeter_m', 'Perimeter (m)'], ['footprint_m2', 'Footprint (m²)'], ['storeys', 'Storeys'], ['driveway_m2', 'Driveway (m²)'], ['deck_m2', 'Deck (m²)'], ['fence_m', 'Fence (m)'], ['windows_count', 'Windows']].map(([k, l]) => `<label>${l} <input name="${k}" type="number" step="0.1" min="0"></label>`).join('')}</div>
+        <div class="ai-qrow"><button class="btn btn-primary" type="submit">Add verified property</button><button class="btn" type="button" id="ai-val-run">Run evaluation</button><button class="btn" type="button" id="ai-val-dev">Run development set</button></div>
+      </form>`
+    body.querySelector('#ai-activate')?.addEventListener('click', async () => {
+      const typed = prompt(`You are about to let Duet send quotes, answer customers, offer times and book jobs in ServiceM8 without approval, for: ${s.eligible.services.join(', ') || 'no services'}; quotes up to $${s.eligible.maxAutoQuoteInclGst}; ${s.eligible.jobTypes}.\n\nThis is recorded with your name and today's settings. Type ACTIVATE to confirm.`)
+      if (typed !== 'ACTIVATE') return
+      try { await post('/api/ai/activate', { enabled: true, confirm: 'ACTIVATE' }); notify('Live actions are on') } catch (e) { notify(e.message) }
+      render()
+    })
+    body.querySelector('#ai-deactivate')?.addEventListener('click', async () => { try { await post('/api/ai/activate', { enabled: false }); notify('Live actions are off; everything goes to the inbox again') } catch (e) { notify(e.message) } render() })
+    body.querySelector('#ai-staff-import').addEventListener('click', async () => { try { const r2 = await post('/api/ai/staff/import', {}); notify(`${r2.imported} staff imported`) } catch (e) { notify(e.message) } render() })
+    body.querySelectorAll('[data-staff]').forEach((row) => row.querySelectorAll('[data-sf]').forEach((cb) => cb.addEventListener('change', async () => { try { await post(`/api/ai/staff/${encodeURIComponent(row.dataset.staff)}`, { [cb.dataset.sf]: cb.checked }, 'PUT') } catch (e) { notify(e.message); cb.checked = !cb.checked } })))
+    const form = body.querySelector('#ai-val-form')
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const fd = new FormData(form)
+      const truth = {}
+      for (const k of ['perimeter_m', 'footprint_m2', 'storeys', 'driveway_m2', 'deck_m2', 'fence_m', 'windows_count']) if (fd.get(k)) truth[k] = { value: Number(fd.get(k)), source: fd.get('source') }
+      try { await post('/api/ai/validation/properties', { address: fd.get('address'), propertyType: fd.get('propertyType'), truth }); notify('Property added'); render() } catch (err) { notify(err.message) }
+    })
+    const runSplit = (split) => async () => { notify('Running… this assesses every property in the set'); try { const r2 = await post('/api/ai/validation/run', { split }); notify(`${split} run complete: ${r2.report.sampleSize} properties`); render() } catch (e) { notify(e.message) } }
+    body.querySelector('#ai-val-run').addEventListener('click', runSplit('evaluation'))
+    body.querySelector('#ai-val-dev').addEventListener('click', runSplit('development'))
   }
 
   // ---------- activity ----------

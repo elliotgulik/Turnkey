@@ -1,0 +1,280 @@
+// Property assessment: turns an address plus what the customer has told us
+// into per-attribute values with provenance, uncertainty and reliability.
+//
+// Sources, in order of trust
+//   measured            LINZ building outline geometry (footprint, perimeter, building count)
+//   measured            LINZ LiDAR DSM−DEM building height (→ storeys, roof pitch bounds)
+//   inferred            aerial basemap read by Claude vision: roof material/complexity,
+//                       driveway/deck/pool presence and rough size class, visible fences
+//   customer_reported   answers and photos the customer supplied
+//   unknown             everything else. Windows, wall condition, the hidden sides of a
+//                       house and anything under tree cover stay unknown until a photo or
+//                       answer establishes them. Nothing is guessed to fill a quote.
+//
+// Each attribute: {value, unit, status, source, capturedAt, uncertainty:{low,high,pct,reason}, evidence, reliableFor:[services], notReliableReason}
+
+export const STOREY_HEIGHT_M = 2.9           // typical NZ floor-to-floor incl. roof allowance
+export const WALL_HEIGHT_PER_STOREY_M = 2.7
+export const DEFAULT_PITCH_DEG = { tile: 25, metal: 15, membrane: 3, unknown: 20 }
+
+// Service-specific tolerances: how wrong a quantity may be before a quote is unreliable.
+export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 15, roof_treatment: 15, driveway: 20, deck: 25, fence: 20, gutter: 15, windows: 0, commercial: 10, spider: 25, solar: 25 })
+
+const attr = (value, unit, status, source, extra = {}) => ({ value, unit, status, source, ...extra })
+
+export function createAssessor({ db = null, linz, vision = null, now = () => Date.now(), validation = null }) {
+  const iso = () => new Date(now()).toISOString()
+
+  /**
+   * @param {{businessId, journeyId?, customerId?, address, requested:string[], customerAnswers?:object, photos?:Array}} p
+   */
+  async function run(p) {
+    const answers = p.customerAnswers || {}
+    const attributes = {}
+    const sources = new Set()
+    const unknowns = []
+    let lat = null, lng = null
+    let propertyMatch = { ambiguous: false, confidence: 0 }
+
+    // 1. Identify the property
+    let addr = null, parcel = null, buildings = []
+    if (!linz?.configured?.()) {
+      propertyMatch = { ambiguous: false, confidence: 0, reason: 'LINZ_API_KEY not configured: no outline data' }
+    } else if (p.address) {
+      const found = await linz.findAddress(p.address)
+      if (found.candidates.length === 1) { addr = found.candidates[0]; propertyMatch = { ambiguous: false, confidence: 0.95, addressId: addr.addressId, full: addr.full } }
+      else if (found.candidates.length > 1) {
+        const units = found.candidates.filter((c) => c.unit)
+        if (found.parsed?.unit) { addr = found.candidates.find((c) => String(c.unit).toLowerCase() === String(found.parsed.unit).toLowerCase()) || null }
+        if (!addr) {
+          if (units.length && !found.parsed?.unit) {
+            unknowns.push({ attribute: 'unit', why: `${found.candidates.length} units at this address`, ask: 'question', question: 'Which unit or flat number is the property?' })
+            propertyMatch = { ambiguous: false, confidence: 0.5, candidates: found.candidates.length }
+          } else propertyMatch = { ambiguous: true, confidence: 0.3, reason: `${found.candidates.length} addresses match`, candidates: found.candidates.map((c) => c.full) }
+        } else propertyMatch = { ambiguous: false, confidence: 0.9, addressId: addr.addressId, full: addr.full }
+      } else propertyMatch = { ambiguous: true, confidence: 0, reason: 'Address not found in LINZ addresses' }
+      if (addr) { lat = addr.lat; lng = addr.lng; sources.add('linz_addresses') }
+    }
+    if (propertyMatch.ambiguous) return { attributes, quantities: {}, unknowns, lat, lng, sources: [...sources], propertyMatch, assessmentId: null }
+
+    // 2. Parcel and buildings
+    if (addr) {
+      parcel = await linz.parcelAt(lat, lng).catch(() => null)
+      if (parcel) sources.add('linz_parcels')
+      buildings = await linz.buildingsIn(parcel?.geometry || null, { lat, lng }).catch(() => [])
+      if (buildings.length) sources.add('linz_building_outlines')
+    }
+    const main = pickMainBuilding(buildings, lat, lng)
+    attributes.building_count = attr(buildings.length, 'count', buildings.length ? 'measured' : 'unknown', 'linz_building_outlines', { evidence: { buildingIds: buildings.map((b) => b.buildingId) } })
+    if (buildings.length > 1 && !answers.building_scope) {
+      const others = buildings.filter((b) => b !== main)
+      const bigOthers = others.filter((b) => b.footprintM2 > 40)
+      if (bigOthers.length) unknowns.push({ attribute: 'building_scope', why: `${buildings.length} buildings on the parcel`, ask: 'question', question: `We can see ${buildings.length} buildings on the property. Is the work just for the main house, or do you also want the other building${bigOthers.length > 1 ? 's' : ''} (sleep-out, garage or unit) included?` })
+    }
+    if (parcel) attributes.parcel_area = attr(parcel.areaM2, 'm2', 'measured', 'linz_parcels', { evidence: { parcelId: parcel.parcelId, appellation: parcel.appellation } })
+
+    // 3. Footprint, perimeter, roof footprint (measured)
+    if (main) {
+      const unc = { pct: 6, reason: 'Outline vertices are captured from aerial imagery at ~0.3–0.5 m; eaves and small annexes may be included or excluded' }
+      attributes.footprint_m2 = attr(main.footprintM2, 'm2', 'measured', 'linz_building_outlines', { capturedAt: main.captureDate, uncertainty: { ...unc, low: r(main.footprintM2 * 0.94), high: r(main.footprintM2 * 1.06) }, evidence: { buildingId: main.buildingId, ring: main.ring, method: 'geodesic polygon area' }, reliableFor: ['roof_treatment', 'gutter'] })
+      attributes.perimeter_m = attr(main.perimeterM, 'm', 'measured', 'linz_building_outlines', { capturedAt: main.captureDate, uncertainty: { pct: 5, low: r(main.perimeterM * 0.95), high: r(main.perimeterM * 1.05), reason: 'Outline simplification shortens perimeter slightly on complex plans' }, evidence: { buildingId: main.buildingId }, reliableFor: ['house_wash', 'gutter', 'spider'] })
+      attributes.roof_footprint_m2 = attr(main.footprintM2, 'm2', 'measured', 'linz_building_outlines', { capturedAt: main.captureDate, uncertainty: { pct: 8, low: r(main.footprintM2 * 0.92), high: r(main.footprintM2 * 1.1), reason: 'Eave overhang (typically +5–10%) is not in the outline' }, reliableFor: ['roof_treatment'] })
+      attributes.roof_complexity = attr(main.ring.length - 1 <= 6 ? 'simple' : main.ring.length - 1 <= 12 ? 'moderate' : 'complex', 'class', 'inferred', 'linz_building_outlines', { evidence: { vertices: main.ring.length - 1 }, uncertainty: { reason: 'Vertex count is a proxy for hips, valleys and dormers' } })
+    } else {
+      unknowns.push({ attribute: 'footprint_m2', why: 'No building outline for this address', ask: p.photos?.length ? null : 'photos', question: 'Could you send two or three photos of the house (front, back and a side) so we can size the job?' })
+    }
+
+    // 4. Height → storeys (measured from LiDAR when available), else customer
+    let height = null
+    if (main && linz.heightProfile) {
+      height = await linz.heightProfile(main.ring).catch(() => null)
+      if (height) sources.add('linz_lidar')
+    }
+    if (answers.storeys != null && String(answers.storeys).trim() !== '') {
+      const s = parseStoreys(answers.storeys)
+      if (s) attributes.storeys = attr(s.value, 'storeys', 'customer_reported', 'customer_answer', { evidence: { answer: String(answers.storeys) }, uncertainty: { reason: s.splitLevel ? 'Split level: treat upper storey pricing as the customer describes' : null }, reliableFor: ['house_wash', 'windows', 'gutter'], splitLevel: s.splitLevel })
+    }
+    if (!attributes.storeys && height?.maxHeight != null && height.coverage >= 0.5) {
+      const h = height.maxHeight
+      const est = h < 4.6 ? 1 : h < 7.8 ? 2 : 3
+      const nearBoundary = Math.abs(h - 4.6) < 0.6 || Math.abs(h - 7.8) < 0.6
+      const spread = height.maxHeight - height.minHeight
+      attributes.building_height_m = attr(r(h, 1), 'm', 'measured', 'linz_lidar', { uncertainty: { low: r(h - 0.5, 1), high: r(h + 0.5, 1), reason: '1 m LiDAR; DSM may hit trees or chimneys' }, evidence: { samples: height.samples.length, coverage: height.coverage } })
+      attributes.storeys = attr(est, 'storeys', 'inferred', 'linz_lidar', { uncertainty: { low: Math.max(1, est - 1), high: est + (nearBoundary ? 1 : 0), reason: nearBoundary ? 'Height is near a storey boundary (high-stud single storey vs low two storey)' : 'From roof-ridge height; split levels and basements cannot be told apart' }, reliableFor: nearBoundary ? [] : ['house_wash', 'gutter'], notReliableReason: nearBoundary ? 'ambiguous height' : null })
+      if (spread > 3.5) attributes.split_level_possible = attr(true, 'flag', 'inferred', 'linz_lidar', { evidence: { heightSpread: r(spread, 1) }, uncertainty: { reason: 'Large height variation across the footprint' } })
+      if (nearBoundary || spread > 3.5) unknowns.push({ attribute: 'storeys', why: 'Height is ambiguous between one and two storeys', ask: 'question', question: 'Is the house single storey, two storey, or split level?' })
+    } else if (!attributes.storeys) {
+      unknowns.push({ attribute: 'storeys', why: height ? 'LiDAR coverage too thin' : 'No height data for this address', ask: 'question', question: 'Is the house single storey, two storey, or split level?' })
+    }
+
+    // 5. Roof pitch and surface
+    const pitchFromCustomer = answers.roof_pitch ? Number(String(answers.roof_pitch).replace(/[^\d.]/g, '')) : null
+    if (pitchFromCustomer) attributes.roof_pitch_deg = attr(pitchFromCustomer, 'deg', 'customer_reported', 'customer_answer', { reliableFor: ['roof_treatment'] })
+    else if (height && height.samples.length >= 5 && main) {
+      // Ridge-to-eave height spread across the footprint bounds the pitch; a coarse but honest band.
+      const spread = Math.max(0, Math.min(height.maxHeight - height.medianHeight, 4))
+      const halfSpan = Math.sqrt(main.footprintM2) / 2
+      const pitch = Math.atan2(spread, halfSpan) * 180 / Math.PI
+      // A 1 m DSM under-samples ridges, so the LiDAR pitch is a lower bound; floor it at a low-pitch roof.
+      const floored = Math.max(pitch, 10)
+      attributes.roof_pitch_deg = attr(r(floored, 0), 'deg', 'inferred', 'linz_lidar', { uncertainty: { low: r(Math.max(floored - 5, 3), 0), high: r(floored + 15, 0), reason: '1 m DSM over a hipped roof under-samples the ridge; treat as a lower bound' }, reliableFor: [] })
+    }
+
+    // 6. Aerial imagery read (inferred only, never measured)
+    if (main && vision && linz.aerialTile) {
+      try {
+        const tile = await linz.aerialTile(main.centroid.lat, main.centroid.lng, 20)
+        if (tile) {
+          const seen = await vision.describeProperty({ image: tile, metresPerPixel: tile.metresPerPixel, footprintM2: main.footprintM2, requested: p.requested })
+          sources.add('linz_basemap_imagery')
+          const unc = (pct, why) => ({ pct, reason: why })
+          if (seen.roof_material) attributes.roof_material = attr(seen.roof_material, 'class', 'inferred', 'linz_basemap_imagery', { uncertainty: unc(null, `Vision confidence ${seen.confidence?.roof_material ?? '?'}`), reliableFor: ['roof_treatment'] })
+          if (seen.roof_complexity) attributes.roof_complexity = attr(seen.roof_complexity, 'class', 'inferred', 'linz_basemap_imagery', { reliableFor: ['roof_treatment'] })
+          if (seen.driveway_area_m2 != null) attributes.driveway_m2 = attr(seen.driveway_area_m2, 'm2', 'inferred', 'linz_basemap_imagery', { uncertainty: { pct: 35, low: r(seen.driveway_area_m2 * 0.65), high: r(seen.driveway_area_m2 * 1.35), reason: 'Estimated from a 0.15 m/px aerial tile; edges under tree cover or cars are hidden' }, evidence: { surface: seen.driveway_surface, tile: { z: tile.z, x: tile.x, y: tile.y } }, reliableFor: [] , notReliableReason: 'aerial estimate; confirm with customer' })
+          if (seen.deck_area_m2 != null) attributes.deck_m2 = attr(seen.deck_area_m2, 'm2', 'inferred', 'linz_basemap_imagery', { uncertainty: { pct: 40, reason: 'Decks are often partly under roof or pergola' }, reliableFor: [] })
+          if (seen.fence_visible_m != null) attributes.fence_visible_m = attr(seen.fence_visible_m, 'm', 'inferred', 'linz_basemap_imagery', { uncertainty: { pct: 40, reason: 'Fence lines seen from above only; height, sides to wash and material unknown' }, reliableFor: [] })
+          if (seen.tree_cover_pct != null) attributes.tree_cover_pct = attr(seen.tree_cover_pct, '%', 'inferred', 'linz_basemap_imagery', {})
+          if (seen.pool) attributes.pool = attr(true, 'flag', 'inferred', 'linz_basemap_imagery', {})
+          if (seen.slope) attributes.slope = attr(seen.slope, 'class', 'inferred', 'linz_basemap_imagery', { uncertainty: { reason: 'Shadows and retaining walls suggest slope; not measured' } })
+        }
+      } catch (e) { attributes.imagery_error = attr(e.code || e.message, 'note', 'unknown', 'linz_basemap_imagery', {}) }
+    }
+    if (!attributes.slope && height?.samples?.length >= 4) {
+      const dems = height.samples.map((s) => s.dem)
+      const drop = Math.max(...dems) - Math.min(...dems)
+      attributes.ground_drop_m = attr(r(drop, 1), 'm', 'measured', 'linz_lidar', { evidence: { acrossFootprint: true } })
+      attributes.slope = attr(drop < 1 ? 'flat' : drop < 2.5 ? 'moderate' : 'steep', 'class', 'inferred', 'linz_lidar', { uncertainty: { reason: 'Ground drop across the footprint only' } })
+    }
+
+    // 7. Customer-reported overrides and photos
+    for (const [k, v] of Object.entries(answers)) {
+      if (v == null || v === '') continue
+      if (['driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'access', 'wall_material', 'roof_material'].includes(k)) {
+        const num = Number(String(v).replace(/[^\d.]/g, ''))
+        attributes[k] = attr(Number.isFinite(num) && /m2|_m$|count|sides/.test(k) ? num : String(v), unitFor(k), 'customer_reported', 'customer_answer', { evidence: { answer: String(v) }, uncertainty: { pct: 20, reason: 'Customer estimate' }, reliableFor: serviceFor(k) })
+      }
+    }
+    if (p.photos?.length) attributes.customer_photos = attr(p.photos.length, 'count', 'customer_reported', 'customer_photo', { evidence: { photoIds: p.photos.map((x) => x.id || x).slice(0, 10) } })
+    attributes.hidden_sides = attr('unknown', 'note', 'unknown', null, { notReliableReason: 'Aerial data shows roofs and ground, not walls. Wall condition, cladding and the sides of the house not in customer photos are not established.' })
+
+    // 8. Quantities per requested service
+    const quantities = {}
+    for (const svc of p.requested || []) {
+      const q = quantityFor(svc, attributes, answers)
+      quantities[svc] = q
+      if (q.status === 'unknown' && q.ask) unknowns.push({ attribute: q.attribute, why: q.why, ask: q.ask, question: q.question, service: svc })
+    }
+    // The validation harness tells us whether the measured attributes have demonstrated accuracy for these services.
+    const validationBacked = validation ? await validation.backs(p.businessId, Object.keys(quantities).filter((s) => quantities[s].status === 'measured')) : false
+
+    const result = { attributes, quantities, unknowns: dedupe(unknowns), lat, lng, sources: [...sources], propertyMatch, parcel: parcel ? { id: parcel.parcelId, areaM2: parcel.areaM2 } : null, buildings: buildings.map((b) => ({ id: b.buildingId, footprintM2: b.footprintM2, main: b === main })), validationBacked, attribution: linz?.attribution, assessedAt: iso() }
+    if (db) result.assessmentId = await persist(p, result).catch(() => null)
+    return result
+  }
+
+  async function persist(p, result) {
+    const row = { business_id: p.businessId, customer_id: p.customerId || null, journey_id: p.journeyId || null, address: p.address, lat: result.lat, lng: result.lng, linz_address_id: result.propertyMatch?.addressId || null, parcel_id: result.parcel?.id || null, source: 'linz_outline', assessment: { sources: result.sources, propertyMatch: result.propertyMatch, unknowns: result.unknowns, quantities: result.quantities, buildings: result.buildings, validationBacked: result.validationBacked }, assessed_at: result.assessedAt }
+    const { data, error } = await db.from('property_measurements').insert(row).select('id').single()
+    if (error) throw error
+    const attrs = Object.entries(result.attributes).map(([attribute, a]) => ({ business_id: p.businessId, measurement_id: data.id, attribute, value: a.value, unit: a.unit || null, status: a.status, source: a.source || null, captured_at: a.capturedAt ? String(a.capturedAt).slice(0, 10) : null, uncertainty: a.uncertainty || null, evidence: a.evidence || null, reliable_for: a.reliableFor || [], not_reliable_reason: a.notReliableReason || null }))
+    if (attrs.length) await db.from('ai_property_attributes').insert(attrs)
+    const surfaces = Object.entries(result.quantities).filter(([, q]) => q.quantity != null).map(([service, q]) => ({ business_id: p.businessId, measurement_id: data.id, service, quantity: q.quantity, unit: q.unit, provenance: q.status === 'measured' ? 'measured' : q.status === 'unknown' ? 'unknown' : 'estimated', source: q.source || 'derived', confidence: q.uncertaintyPct != null ? Math.max(0, 1 - q.uncertaintyPct / 100) : null }))
+    if (surfaces.length) await db.from('property_surfaces').insert(surfaces)
+    return data.id
+  }
+
+  return { run, quantityFor }
+}
+
+// ---------- quantity rules ----------
+export function quantityFor(svc, a, answers = {}) {
+  const base = (attribute, value, unit, status, source, pct, extra = {}) => ({ service: svc, attribute, quantity: value, unit, status, source, uncertaintyPct: pct, ...extra })
+  switch (svc) {
+    case 'house_wash': {
+      const per = a.perimeter_m, st = a.storeys
+      if (!per) return base('perimeter_m', null, 'm', 'unknown', null, null, { ask: 'photos', why: 'No outline to measure the perimeter', question: 'Could you send a couple of photos of the house so we can size the wash?' })
+      if (!st) return base('perimeter_m', per.value, 'm', 'unknown', per.source, null, { ask: 'question', attribute: 'storeys', why: 'Storeys unknown', question: 'Is the house single storey, two storey, or split level?' })
+      const pct = combine(per.uncertainty?.pct ?? 5, st.status === 'inferred' && !(st.reliableFor || []).includes('house_wash') ? 30 : 0)
+      return base('perimeter_m', per.value, 'm', per.status === 'measured' && st.status !== 'unknown' ? 'measured' : 'inferred', per.source, pct, { storeys: st.value, wallAreaM2: r(per.value * st.value * WALL_HEIGHT_PER_STOREY_M), wallAreaStatus: 'inferred' })
+    }
+    case 'roof_treatment': {
+      const fp = a.roof_footprint_m2
+      if (!fp) return base('roof_surface_m2', null, 'm2', 'unknown', null, null, { ask: 'photos', why: 'No outline to measure the roof', question: 'Could you send a photo showing the roof?' })
+      const pitch = a.roof_pitch_deg?.value ?? DEFAULT_PITCH_DEG[a.roof_material?.value] ?? DEFAULT_PITCH_DEG.unknown
+      const pitchStatus = a.roof_pitch_deg?.status || 'unknown'
+      const surface = r(fp.value / Math.cos(pitch * Math.PI / 180))
+      // Roof pitch is the dominant uncertainty: 15° vs 30° changes surface by ~12%.
+      const pct = combine(fp.uncertainty?.pct ?? 8, pitchStatus === 'unknown' ? 15 : pitchStatus === 'inferred' ? 10 : 3)
+      return base('roof_surface_m2', surface, 'm2', 'inferred', fp.source, pct, { roofFootprintM2: fp.value, pitchDeg: pitch, pitchStatus, material: a.roof_material?.value || null, complexity: a.roof_complexity?.value || null, note: 'Roof surface = footprint ÷ cos(pitch); the footprint is measured, the pitch is not' })
+    }
+    case 'gutter': {
+      const per = a.perimeter_m
+      if (!per) return base('gutter_m', null, 'm', 'unknown', null, null, { ask: 'photos', why: 'No outline', question: 'Could you send a photo of the house so we can estimate the guttering?' })
+      return base('gutter_m', per.value, 'm', 'inferred', per.source, combine(per.uncertainty?.pct ?? 5, 10), { note: 'Gutter run ≈ perimeter; internal gutters and hip roofs differ' })
+    }
+    case 'driveway': {
+      const d = a.driveway_m2
+      if (!d) return base('driveway_m2', null, 'm2', 'unknown', null, null, { ask: 'question', why: 'Driveway not measured', question: 'Roughly how big is the driveway and paths (for example "two cars long" or a size in square metres)?' })
+      if (d.status === 'inferred' && !answers.driveway_m2) return base('driveway_m2', d.value, 'm2', 'inferred', d.source, d.uncertainty?.pct ?? 35, { ask: 'question', why: 'Aerial estimate only', question: `From aerial imagery the driveway and paths look to be about ${Math.round(d.value / 10) * 10} m². Does that sound right, or is there more paving (paths, patio) you'd like included?` })
+      return base('driveway_m2', d.value, 'm2', d.status, d.source, d.uncertainty?.pct ?? 20)
+    }
+    case 'deck': {
+      const d = a.deck_m2
+      if (!d || d.status === 'inferred') return base('deck_m2', d?.value ?? null, 'm2', d ? 'inferred' : 'unknown', d?.source || null, d?.uncertainty?.pct ?? null, { ask: 'question', why: 'Deck size not established', question: 'Roughly how big is the deck (length × width is perfect), and is it timber or composite?' })
+      return base('deck_m2', d.value, 'm2', d.status, d.source, d.uncertainty?.pct ?? 20)
+    }
+    case 'fence': {
+      const f = a.fence_m
+      if (!f) return base('fence_m', null, 'm', 'unknown', null, null, { ask: 'question', why: 'Fence length and sides unknown', question: 'How many metres of fence is it roughly, is it one side or both, and what is it made of?' })
+      return base('fence_m', f.value, 'm', f.status, f.source, f.uncertainty?.pct ?? 20, { sides: a.fence_sides?.value ?? null })
+    }
+    case 'windows': {
+      const w = a.windows_count
+      if (!w) return base('windows_count', null, 'count', 'unknown', null, null, { ask: 'question', why: 'Windows cannot be counted from aerial data', question: 'Roughly how many windows are there, and are any hard to reach (above a roof, or on a second storey without ground access)?' })
+      return base('windows_count', w.value, 'count', 'customer_reported', w.source, 20)
+    }
+    case 'spider':
+    case 'solar': {
+      const per = a.perimeter_m, fp = a.footprint_m2
+      if (svc === 'spider' && per) return base('perimeter_m', per.value, 'm', per.status, per.source, per.uncertainty?.pct ?? 5)
+      if (svc === 'solar') return base('solar_panels', answers.solar_panels ? Number(answers.solar_panels) : null, 'count', answers.solar_panels ? 'customer_reported' : 'unknown', answers.solar_panels ? 'customer_answer' : null, 15, answers.solar_panels ? {} : { ask: 'question', why: 'Panel count unknown', question: 'How many solar panels are there?' })
+      return base('perimeter_m', null, 'm', 'unknown', null, null, { ask: 'photos', why: 'No outline', question: 'Could you send a photo of the house?' })
+    }
+    case 'commercial':
+      return base('commercial_scope', null, 'note', 'unknown', null, null, { ask: null, why: 'Commercial work is scoped by a person' })
+    default:
+      return base(svc, null, null, 'unknown', null, null, { ask: null, why: 'Service is not automatically measured' })
+  }
+}
+
+// ---------- helpers ----------
+function pickMainBuilding(buildings, lat, lng) {
+  if (!buildings.length) return null
+  // Prefer the largest footprint; if the address point sits inside another large building, prefer that.
+  const sorted = buildings.slice().sort((a, b) => b.footprintM2 - a.footprintM2)
+  const containing = lat != null ? buildings.find((b) => b.ring && pointInRingLL(lat, lng, b.ring)) : null
+  if (containing && containing.footprintM2 >= sorted[0].footprintM2 * 0.5) return containing
+  return sorted[0]
+}
+function pointInRingLL(lat, lng, ring) {
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j]
+    if (((yi > lat) !== (yj > lat)) && (lng < (xj - xi) * (lat - yi) / (yj - yi) + xi)) inside = !inside
+  }
+  return inside
+}
+export function parseStoreys(v) {
+  const s = String(v).toLowerCase()
+  if (/split/.test(s)) return { value: 2, splitLevel: true }
+  if (/\b(one|single|1)\b/.test(s)) return { value: 1, splitLevel: false }
+  if (/\b(two|double|2)\b/.test(s)) return { value: 2, splitLevel: false }
+  if (/\b(three|3)\b/.test(s)) return { value: 3, splitLevel: false }
+  const n = Number(s.replace(/[^\d]/g, ''))
+  return n >= 1 && n <= 4 ? { value: n, splitLevel: false } : null
+}
+const unitFor = (k) => /m2$/.test(k) ? 'm2' : /_m$/.test(k) ? 'm' : /count|sides/.test(k) ? 'count' : 'class'
+const serviceFor = (k) => ({ driveway_m2: ['driveway'], deck_m2: ['deck'], fence_m: ['fence'], fence_sides: ['fence'], windows_count: ['windows'], access: ['house_wash', 'roof_treatment', 'gutter', 'windows'], wall_material: ['house_wash'], roof_material: ['roof_treatment'] }[k] || [])
+const r = (x, d = 0) => { const m = 10 ** d; return Math.round(x * m) / m }
+export const combine = (...pcts) => r(Math.sqrt(pcts.filter((p) => Number.isFinite(p)).reduce((t, p) => t + p * p, 0)), 1)
+function dedupe(list) { const seen = new Set(); return list.filter((u) => { const k = u.attribute + '|' + (u.ask || ''); if (seen.has(k)) return false; seen.add(k); return true }) }

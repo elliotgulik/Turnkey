@@ -2639,5 +2639,8 @@ export function installSalesPlatform(
     refreshRemote,
     // Read-only paged ServiceM8 list for the AI historical import (GET only).
     readList: (businessId, path) => listRemote(businessId, path),
+    // Authenticated ServiceM8 call for Duet AI's booking writer (jobactivity only; see ai/sm8Booking.js).
+    request: (businessId, path, opts = {}) => call(businessId, path, opts),
+    connection: (businessId) => conn(businessId),
   };
 }

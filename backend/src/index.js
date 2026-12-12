@@ -1425,7 +1425,7 @@ installExtensionTransfers(app,{db:authClient,requireBusiness})
 app.use('/api/pricing-learning',createPricingLearningRouter({db:authClient,requireBusiness}))
 // Duet AI automation (email assistant, quoting, duration ML, scheduling, approvals).
 // Defaults to Draft Only; nothing is sent or booked without an approval.
-const aiAutomation=installAiAutomation(app,{db:authClient,requireBusiness,readServiceM8List:salesPlatform.readList,startWorkers:STORAGE==='supabase'})
+const aiAutomation=installAiAutomation(app,{db:authClient,requireBusiness,readServiceM8List:salesPlatform.readList,startWorkers:STORAGE==='supabase',getValidAccessToken,gmail,salesPlatform,frontendOrigin})
 
 // ServiceM8 integration — all routes/logic in servicem8Routes.js,
 // servicem8Sync.js, servicem8Webhooks.js and providers/servicem8.js;

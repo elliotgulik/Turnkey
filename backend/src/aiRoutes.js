@@ -13,6 +13,7 @@ import { createEmailAssistant } from './ai/emailAssistant.js'
 import { SERVICES, isKnownService } from './ai/serviceTaxonomy.js'
 import { configuredEstimate, priorParams, rateCardLine } from './ai/sharedEngines.js'
 import { createWeatherProvider, weatherSettingsFor } from './ai/weatherProvider.js'
+import { installJourneyRoutes } from './aiJourneyRoutes.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -28,7 +29,7 @@ async function pageAll(build, size = 1000, cap = 50000) {
   return rows
 }
 
-export function installAiAutomation(app, { db, requireBusiness, readServiceM8List = null, emailAssistant = null, now = () => Date.now(), startWorkers = true, weatherFetch = undefined }) {
+export function installAiAutomation(app, { db, requireBusiness, readServiceM8List = null, emailAssistant = null, now = () => Date.now(), startWorkers = true, weatherFetch = undefined, getValidAccessToken = null, gmail = null, salesPlatform = null, frontendOrigin = undefined, journeyDeps = null }) {
   const assistant = emailAssistant || createEmailAssistant()
   const weatherProviders = new Map()
   async function weatherFor(businessId) {
@@ -278,6 +279,17 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     if (error?.code === 'P0002') throw fail('This item was already handled', 409)
     if (error) throw error
     if (decision === 'regenerating' && data?.kind === 'email_draft' && data.email_id) queueMicrotask(() => triageEmail(req.businessId, data.email_id, { regenerate: true }).catch(() => {}))
+    // Journey-driven items: the engine performs the approved action itself (send, quote, book) and moves on.
+    if (data?.journey_id && decision !== 'regenerating') {
+      try {
+        await journeys.engine.onApprovalDecision(data.journey_id, { status: decision === 'rejected' ? 'rejected' : 'approved', editedPayload: edited, actor: req.userId })
+        if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey' } }).eq('id', data.id).eq('business_id', req.businessId)
+        return { item: { ...data, status: decision === 'rejected' ? 'rejected' : 'executed', journeyHandled: true } }
+      } catch (e) {
+        await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300) } }).eq('id', data.id).eq('business_id', req.businessId)
+        throw fail(`Approved, but the action failed: ${e.message}`, 502)
+      }
+    }
     return { item: data }
   }))
 
@@ -604,8 +616,9 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       }
     } catch (e) { console.warn('[AI email worker]', e.code || e.message) } finally { ticking = false }
   }
+  const journeys = installJourneyRoutes(app, { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, deps: journeyDeps })
   let timer = null
-  if (startWorkers) { timer = setInterval(tick, 120000); timer.unref?.() }
+  if (startWorkers) { timer = setInterval(() => journeys.tick(), 120000); timer.unref?.() }
 
-  return { tick, triageEmail, runImport, recommend, stop: () => timer && clearInterval(timer) }
+  return { tick, triageEmail, runImport, recommend, journeys, stop: () => timer && clearInterval(timer) }
 }

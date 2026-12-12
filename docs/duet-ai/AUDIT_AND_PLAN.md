@@ -107,3 +107,104 @@ The `scientific-agent-skills` library (K-Dense, v2.72.0, 177 skills, MIT) was re
 Citation, as the library asks when it contributes to a code release: Kassis, T., Agarwal, V., He, Y., Patel, D., & Brueckner, A. M. (2026). Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065. https://doi.org/10.48550/arXiv.2609.00065
 
 **Tieline connector.** Not available in this session, so it could not be analysed. Once it appears, the first question is what data it exposes (property outlines, roof pitch, imagery licence); that decides whether it feeds `property_surfaces` as a licensed `source`.
+
+## 9. Gap assessment for full automation (13 Dec 2026, from the code)
+
+| Capability | What the code does today | Gap |
+| --- | --- | --- |
+| Enquiry intake | `emailSync.js` stores inbound Gmail into `emails` (thread_id, from, body). `aiRoutes.triageEmail` classifies and drafts, then always creates an approval item. | No journey record linking an enquiry to a customer, property, quote and booking. No automatic follow-up questions, no resume on reply. |
+| Customer identity | `emailSync` matches `customers.email`; `lead-identity.js` de-duplicates intakes. | Duet doesn't create or reuse the customer and property when an enquiry arrives. |
+| Quote record | The frontend writes `jobs.details.services` (`svc`, `qty`, `label`, `priceSnapshot`, `storeys`) and a `quotes` row; DB triggers (`sales_job_audit`, `sales_quote_guard`) create immutable `quote_versions` and queue a ServiceM8 draft handoff when `auto_handoff` is on. | Duet's quote recommendation is read-only. It never creates the TurnKey job/quote that the rest of the system (public page, handoff, follow-ups) keys off. |
+| Sending email | `/api/email/send` (browser), `sendAutomaticFollowup` (server, with a permanent `conversation_drafts` send guard), `gmail.sendMessage`. | No server-side Duet sender with the same guard, so nothing can go out without a click. |
+| Quote acceptance | `quote.html` → `respond_to_public_quote` RPC sets `quotes.status='accepted'`, job `won`, logs activity; `/api/notifications/quote-responded` notifies staff. Questions typed on the page land in `activity_log` only. | Duet doesn't watch acceptance or answer page questions. |
+| ServiceM8 writes | `salesPlatform.transfer` creates company, job (Quote/Work Order), line items, PDF attachment, badges, with generation-scoped idempotent mappings. Reads of `jobactivity` (bookings) exist. | **No booking write.** Nothing creates a `jobactivity` (scheduled, staff, start/end). No reschedule or cancel write. |
+| Availability | `calendar_events` holds ServiceM8 dispatch (title, start, end, `details.assignedStaffIds` as `servicem8:<uuid>`). `scheduling.findSlots` scores slots. | Slot finder isn't fed real staff, calendar or weather in any route; no reservation step; no customer choice flow. |
+| Property assessment | `property_measurements`/`property_surfaces` store traced quantities with provenance. The Google Earth extension measures geodesically. `TURNKEY_MAPS_KEY` is a browser Maps key. | No automatic measurement at all. No address → parcel → building outline lookup, no height or pitch, no imagery analysis, no evidence or uncertainty per attribute, no validation data. |
+| Autonomy | `decide()` gate; Draft only default; autonomous locked; `AI_ALLOW_AUTONOMOUS_SEND` env hard-stop. | Every ordinary action still lands in the inbox. Escalation lists and caps aren't editable. Nothing explains which setting is blocking. No spend limit. |
+| Learning | Verified-only training, grouped holdout, promote-if-better, rollback. `/ml/outcome` manual. | Outcomes aren't captured automatically from work logs; scope changes aren't recorded. |
+
+Decisions taken for the build that follows:
+- One `ai_journeys` row per enquiry drives a resumable state machine; every step is idempotent and logged.
+- Duet creates the same TurnKey customer/job/quote rows the frontend would, so the existing public quote page, handoff trigger and follow-ups work unchanged.
+- Property data comes only from LINZ (addresses, parcels, building outlines, LiDAR, aerial basemap; all CC BY 4.0) plus customer photos and answers. Google imagery is never used for extraction.
+- Bookings are written to ServiceM8 as scheduled `jobactivity` rows after a local reservation and a live overlap re-check.
+
+## 10. Full workflow build (14 Dec 2026): what works, evidence, limits, activation
+
+### 10.1 What now runs end to end (in code, tested with fakes)
+
+`backend/src/ai/journey.js` is a resumable state machine, one row in `ai_journeys` per enquiry:
+
+```
+new → identified → (awaiting_info ⇄) assessing → quoting → quote_sent → accepted
+    → slots_offered → booking → confirmed            any state → escalated | failed (retry) | declined | closed
+```
+
+Each step records itself under `data.steps` before acting, so a crashed or duplicated run never repeats a send or a booking. Every outward action passes through one gate (`automationPolicy.gateAction`): `execute` performs it now, `approve` parks it on the journey and raises an inbox item, `blocked` stops. Approving an inbox item makes the engine perform that exact action (with any edits) and continue.
+
+| Stage | How it is done | Module |
+| --- | --- | --- |
+| Inbound email → journey | Worker reads new received Gmail rows, filters obvious non-customers, finds the journey by thread or sender, de-duplicates by email id | `aiJourneyRoutes.tick`, `journey.onInboundEmail` |
+| Classify and extract | Claude structured output; now also reads *replies*: chosen appointment option, accept/decline, answers to the specific questions we asked, added services, photos | `emailAssistant.triage` (`reply` block) |
+| Identify customer | Existing customer by email, or a new `customers` row | `quoteRecord.resolveCustomer` |
+| Ask for missing details | At most two rounds; nudge after 3 days; close after 14 | `journey.askCustomer`, `stepAwaiting` |
+| Assess the property | LINZ address → parcel → building outlines → LiDAR height; aerial tile read by Claude vision for *inferred* attributes only | `linz.js`, `propertyAssessment.js` |
+| Quote | Shared cost/pricing engines via the existing `recommend()`; measurement uncertainty propagated to a price/duration ± | `journeyDeps.quote.build` |
+| Create records | Same `quotes` + `jobs` rows the frontend writes → public quote page, `quote_versions`, ServiceM8 handoff trigger all work unchanged | `quoteRecord.createQuote` |
+| Send email | Server-side Gmail with a permanent `conversation_drafts` send guard; `emails` row written so Conversations shows it | `outbound.js` |
+| Acceptance | Email ("yes please") or the public quote page (`quotes.status = accepted`, polled by the worker) | `journey.onQuoteAccepted` |
+| Offer times | Existing `findSlots` with crew profiles (`ai_staff_profiles`), calendar events, Duet reservations, weather, preferences | `journeyDeps.slots.find` |
+| Book | Local reservation (`ai_bookings`, unique per crew member and start) → ServiceM8 job must exist → live `jobactivity` overlap re-check → `POST /jobactivity.json` per crew member → TurnKey job marked scheduled | `sm8Booking.js` |
+| Confirm | Confirmation with preparation steps per service; only after the ServiceM8 write succeeded | `journey.stepConfirmed` |
+| Questions, scope changes, cancel, reschedule | Answered from facts; scope change re-quotes (replaces the unaccepted quote); cancel/reschedule releases only this journey's activities | `journey.handleInbound`, `handleCancellation`, `handleReschedule` |
+| Outcomes | Crew timesheets (`job_work_logs`) vs the journey's predicted duration → `ml_predictions`; invoice timestamps are never used | `aiJourneyRoutes.captureOutcomes` |
+
+Scenario tests (`backend/src/ai/journey.test.js`, 15) cover: straightforward enquiry → booking with no approvals; missing address; assessment gap answered by the customer; unassessable property escalates; duplicate email delivery; second enquiry joins the open journey; question answered then scope change re-quotes; slot taken while deciding (re-offer, nothing confirmed); ServiceM8 failure (recoverable `failed` state, retried by the worker, customer never told "confirmed"); no feasible slot; Draft-only parking and approval with edits; complaints and injection attempts; cancellation after confirmation; silent customer nudged then closed. `booking.test.js` (9) covers the reservation, live clash, double-reservation race, partial write failure, pending handoff, cancellation scope, the gate and the readiness list. `assessment.test.js` (9) covers address parsing, geodesic measurement (rectangle within 1%), LiDAR storey inference and its ambiguity handling, units and multiple buildings, missing outlines, uncertainty rules and the validation verdicts. Database tests (7, PGlite) cover the new tables' constraints, the no-double-booking index and owner-only activation.
+
+### 10.2 Property assessment: demonstrated vs estimated vs unsupported
+
+Every attribute is stored in `ai_property_attributes` with value, unit, status (`measured | inferred | customer_reported | unknown`), source, capture date, uncertainty, evidence and the services it is reliable for.
+
+| Attribute | Status today | Source | Honest note |
+| --- | --- | --- | --- |
+| Footprint, perimeter, building count, parcel area | **measured** | LINZ Building Outlines, Primary Parcels (geodesic) | ±5–8%: eaves and small annexes may be in or out of the outline; outline capture dates are 2016–2023 depending on area |
+| Roof footprint | measured; **roof surface inferred** | footprint ÷ cos(pitch) | pitch is the dominant unknown; LiDAR 1 m DSM gives a lower bound only |
+| Storeys | inferred (LiDAR ridge height) or customer-reported | DSM−DEM | split levels and high-stud single storeys are ambiguous; the engine asks rather than guesses |
+| Driveway, deck, fence (visible) | inferred, wide bands (±35–40%) | aerial tile read by Claude vision | always confirmed with the customer before quoting |
+| Windows, wall materials, condition, hidden sides | **unknown** until a photo or answer | customer | aerial data shows roofs and ground, not walls |
+
+**Accuracy evidence: none yet.** The validation harness (`validation.js`, Go live tab) exists and gates autonomy, but no verified property has been entered and no LINZ key is configured, so every service's measurement verdict is `unsupported`. Nothing in the product claims otherwise: `requireValidatedMeasurement` keeps quotes in the inbox until an evaluation-set run shows p90 error inside the service tolerance (house wash ±15%, roof ±15%, driveway ±20%, deck ±25%, fence ±20%, gutters ±15%). Minimum 8 evaluation properties per attribute.
+
+### 10.3 Limitations and external dependencies
+
+- **LINZ keys.** `LINZ_API_KEY` (free, data.linz.govt.nz) for addresses, parcels, outlines and the raster query; `LINZ_BASEMAPS_KEY` for aerial tiles. Layer ids default to 105689 / 50772 / 101290 / 106410 / 106411 and must be checked against the catalogue (`LINZ_LAYER_*` env overrides). LiDAR DSM coverage is not complete across Auckland.
+- **Claude.** `ANTHROPIC_API_KEY`; spend is logged per call in `ai_spend_log` and capped by `monthly_spend_limit_nzd`.
+- **Gmail sender.** A connected Gmail account for the business; choose it in Go live (`sender_user_id`) or it falls back to the follow-up sender.
+- **ServiceM8.** Booking needs the ServiceM8 job to exist: the TurnKey handoff creates it (auto-handoff on, or `ensureHandoff`). Booking writes `jobactivity`; the live re-check reads that staff member's day. ServiceM8 keeps sending its own quote follow-ups; Duet's stay off.
+- **Crew timesheets.** Duration learning needs `job_work_logs` from the crew app. Without them no outcome is recorded and the duration model stays a planning prior.
+- **Weather.** Open-Meteo via the existing TurnKey provider (non-commercial tier).
+- **Not built:** SMS channel, phone enquiries, multi-site commercial scoping (always escalated), rescheduling another customer's booking (never done), image upload from customers into the assessment (photos are counted and asked for, not analysed).
+
+### 10.4 Deployment and configuration
+
+1. Apply `supabase/migrations/20261214090000_duet_ai_journeys.sql`.
+2. Deploy the backend with `ANTHROPIC_API_KEY`, `LINZ_API_KEY`, `LINZ_BASEMAPS_KEY`; optionally `AI_LIVE_ACTIONS_LOCK=1` as a server-side hard stop. `AI_ALLOW_AUTONOMOUS_SEND` is no longer used.
+3. Deploy the frontend (`ai-dashboard.js/.css` 20261214a).
+4. In Duet AI → Go live: import staff from ServiceM8 and mark who can lead a job alone; enter verified properties; run the evaluation set.
+
+### 10.5 The activation decision (exact settings presented before switching on)
+
+`GET /api/ai/readiness` returns the checklist and the snapshot that is stored with the activation. Blocking items: emergency stop off; Claude key; Gmail sender; ServiceM8 connected; ≥1 crew profile; LINZ key; an evaluation run with at least one service demonstrated; each of `email_assistant`, `quote_generation`, `auto_booking`, `schedule_optimisation`, `property_measurement` enabled and in Autonomous mode (owner unlock); shadow mode off; server lock unset. Then an owner types ACTIVATE; `activate_ai_live_actions` records who, when and the snapshot.
+
+Proposed first activation, once validation passes:
+
+| Setting | Value |
+| --- | --- |
+| Eligible services | only those `demonstrated` on the evaluation set (expected first: house wash, gutters from perimeter; roof treatment once pitch handling is validated) |
+| Job types | residential only (`autoBookCommercial=false`) |
+| Caps | quotes ≤ $1,500 incl. GST; bookings ≤ $1,500 |
+| Thresholds | classification confidence ≥ 0.8; price uncertainty ≤ ±15% |
+| Always escalated | complaint, damage, refund, prompt injection, below minimum margin (locked); negotiation/discount, uncertain pricing, commercial, cancellation, payment, conflicting instructions (on, configurable) |
+| Margin | target 55%; nothing below the cost-based minimum goes out |
+| Spend | $60/month cap |
+| Questions | max 2 rounds; nudge day 3; close day 14 |
