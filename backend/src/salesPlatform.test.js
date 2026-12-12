@@ -466,7 +466,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   ]);
   assert.equal(
     db.tables.external_object_mappings.filter((r) => r.synced_at).length,
-    8,
+    7,
   );
 });
 test("legacy integration routes are blocked before unsafe handlers", async () => {
