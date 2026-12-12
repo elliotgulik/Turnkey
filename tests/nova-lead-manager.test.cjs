@@ -387,3 +387,14 @@ test('archived dashboard entries disappear from recent/all scopes and alerts wit
  f.scope('all');assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);
  assert.match(f.host.innerHTML,/data-nlm-record="2"/);assert.equal(f.records.length,2);
 });
+
+
+test('company archive cutoff survives stale record saves and keeps later arrivals',()=>{
+ const f=statusFixture(),now=Date.now();
+ f.context.currentBusinessProfile={id:f.context.currentBusinessId,pricing_config:{leadDashboardArchiveBefore:new Date(now).toISOString()}};
+ f.records.splice(0,f.records.length,{id:1,stage:'new',createdAt:now-1000,databaseCreatedAt:new Date(now-1000).toISOString().replace('Z','')},
+ {id:2,stage:'new',createdAt:now-500,databaseCreatedAt:new Date(now+1000).toISOString()});
+ f.manager.render();f.scope('all');
+ assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);assert.match(f.host.innerHTML,/data-nlm-record="2"/);
+ f.context.currentBusinessProfile.id='other-business';f.manager.render();assert.match(f.host.innerHTML,/data-nlm-record="1"/);
+});

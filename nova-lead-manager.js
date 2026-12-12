@@ -93,7 +93,17 @@
   // UI delivery grouping only; the shared pipeline and revenue win semantics stay unchanged.
   function keyStage(r){if(['completed','paid'].includes(r.stage)||r.completedAt||r.postJobCompletedAt||r.jobStatus==='completed')return 'completed';return window.TK_PIPELINE?.key(r)||r.stage||'new';}
   // Alert lifetime follows the original enquiry arrival, never the last sync.
-  function isRecentUnresponded(r,now=Date.now()){const at=stamp(r);return !r.leadDashboardArchivedAt&&keyStage(r)==='new'&&!r.firstResponseAt&&!r.contactedAt&&!r.respondedAt&&!r.clientResponded&&!r.quoteSentAt&&at!==null&&at<=now&&now-at<3*86400000;}
+  function dashboardArchived(r){
+    if(r.leadDashboardArchivedAt)return true;
+    const profile=typeof currentBusinessProfile!=='undefined'?currentBusinessProfile:null;
+    if(!profile||String(profile.id)!==String(currentBusinessId))return false;
+    const cutoff=Date.parse(profile.pricing_config?.leadDashboardArchiveBefore||'');
+    let raw=String(r.databaseCreatedAt||'').replace(' ','T');
+    if(raw&&!/(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(raw))raw+='Z';
+    const at=Date.parse(raw);
+    return Number.isFinite(cutoff)&&Number.isFinite(at)&&at<=cutoff;
+  }
+  function isRecentUnresponded(r,now=Date.now()){const at=stamp(r);return !dashboardArchived(r)&&keyStage(r)==='new'&&!r.firstResponseAt&&!r.contactedAt&&!r.respondedAt&&!r.clientResponded&&!r.quoteSentAt&&at!==null&&at<=now&&now-at<3*86400000;}
   function recentLeads(now=Date.now()){return records.filter(r=>isRecentUnresponded(r,now)).sort((a,b)=>stamp(b)-stamp(a));}
   function alertReadKey(){return 'turnkey-lead-alerts-read:'+String(typeof currentBusinessId!=='undefined'?currentBusinessId||'default':'default')+':'+String(typeof currentUserId!=='undefined'?currentUserId||'default':'default');}
   function readAlerts(){try{const saved=JSON.parse(localStorage.getItem(alertReadKey())||'{}');return saved&&typeof saved==='object'&&!Array.isArray(saved)?saved:{};}catch{return {};}}
@@ -112,7 +122,7 @@
   }
   function renderLeadAlerts(){const host=document.getElementById('lead-alert-list');if(!host)return;const leads=pendingLeads();host.innerHTML=leads.length?`<button type="button" class="btn ghost" data-nlm="clear-alerts">Clear all</button>`+leads.map(r=>`<button type="button" class="nlm-alert-row unread" data-nlm="alert" data-id="${esc(r.id)}"><strong>${esc(r.name||'New enquiry')}<small class="nlm-alert-read-state">New</small></strong><span>${esc(sourceName(r))} · ${esc(dateLabel(stamp(r)))}</span><small>${esc(services(r).join(', ')||r.address||'Open enquiry')}</small></button>`).join(''):'<div class="empty-state"><p>No new leads awaiting a response.</p></div>';}
   function staleNewLead(r){const received=stamp(r);return keyStage(r)==='new'&&received!==null&&received<Date.now()-3*86400000;}
-  function inScope(r,scope){const key=keyStage(r);if(key!=='new'||r.leadDashboardArchivedAt)return false;return scope==='all'||(['open','new'].includes(scope)&&isRecentUnresponded(r));}
+  function inScope(r,scope){const key=keyStage(r);if(key!=='new'||dashboardArchived(r))return false;return scope==='all'||(['open','new'].includes(scope)&&isRecentUnresponded(r));}
   function ownerKey(r){return r.assignedSalespersonId?'id:'+r.assignedSalespersonId:r.salespersonName?'name:'+r.salespersonName.trim().toLowerCase():'unassigned';}
   function ownerTone(r){if(ownerKey(r)==='unassigned')return 'unassigned';const name=String(r.salespersonName||r.assignedSalespersonId).trim().toLowerCase();let hash=0;for(const ch of name)hash=(hash*31+ch.charCodeAt(0))>>>0;return String(hash%6);}
   function ownerOptions(){const options=new Map();for(const person of window.TK_SALES_PLATFORM?.salespeople?.()||[])options.set('id:'+person.id,person.name);for(const r of records){const key=ownerKey(r);if(key!=='unassigned'&&!options.has(key))options.set(key,r.salespersonName||'Assigned salesperson');}return [...options].sort((a,b)=>a[1].localeCompare(b[1]));}
@@ -161,7 +171,7 @@
       previewId=null;previewBusiness=business;viewerScope=scope;salesperson=viewer().id?'mine':'';
     }
     void window.TK_SALES_PLATFORM?.loadPeople?.();
-    const incoming=records.filter(r=>!r.leadDashboardArchivedAt&&keyStage(r)==='new'&&owned(r)),rs=filtered(),sources=[...new Set(incoming.map(sourceName))].sort();
+    const incoming=records.filter(r=>!dashboardArchived(r)&&keyStage(r)==='new'&&owned(r)),rs=filtered(),sources=[...new Set(incoming.map(sourceName))].sort();
     const selected=rs.find(r=>String(r.id)===previewId)||rs[0];
     previewId=selected?String(selected.id):null;
     host.innerHTML=`<div class="nlm-shell nlm-compact nlm-reference">
