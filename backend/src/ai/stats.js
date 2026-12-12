@@ -93,6 +93,28 @@ export function wilson(successes, n, z = 1.96) {
 }
 
 /** Chronological split: oldest (1 - holdoutFraction) for training. */
+/**
+ * Chronological split that keeps every record of one group (a property or
+ * customer) on the same side. Repeat visits are near-duplicates, so a random or
+ * plain time split lets the model "see" the holdout property during training
+ * and overstates accuracy for new properties. Groups are ordered by their first
+ * visit, so the holdout is still the most recent work.
+ */
+export function groupedChronologicalSplit(records, keyOf, holdoutFraction = 0.2, minHoldout = 3) {
+  const sorted = records.slice().sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
+  const groups = new Map()
+  sorted.forEach((r, i) => { const k = keyOf(r) ?? `__solo_${i}`; (groups.get(k) || groups.set(k, []).get(k)).push(r) })
+  const ordered = [...groups.values()] // insertion order = first visit order
+  const want = Math.max(minHoldout, Math.round(sorted.length * holdoutFraction))
+  const holdout = [], train = []
+  let taken = 0
+  for (let g = ordered.length - 1; g >= 0; g--) {
+    if (taken < want) { holdout.unshift(...ordered[g]); taken += ordered[g].length } else train.unshift(...ordered[g])
+  }
+  if (train.length < 3) return { train: sorted, holdout: [], groups: groups.size }
+  return { train, holdout, groups: groups.size }
+}
+
 export function chronologicalSplit(records, holdoutFraction = 0.2, minHoldout = 3) {
   const sorted = records.slice().sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt))
   const h = Math.max(minHoldout, Math.round(sorted.length * holdoutFraction))

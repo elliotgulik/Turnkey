@@ -15,7 +15,7 @@
 // Only records with reliability 'verified' (real start/finish times) are used
 // for training. Scheduled durations are never treated as actual times.
 
-import { median, quantile, ridge, errorMetrics, chronologicalSplit, round } from './stats.js'
+import { median, quantile, ridge, errorMetrics, groupedChronologicalSplit, round } from './stats.js'
 
 export const MODEL_SERVICES = ['house_wash', 'roof_treatment', 'driveway', 'deck', 'fence', 'gutter', 'windows', 'commercial', 'spider', 'solar', 'other']
 
@@ -52,7 +52,12 @@ function predictPrior(f, params) {
 }
 
 // ---------- 2. service rates ----------
-function fitServiceRates(records) {
+// Partial pooling: with only a handful of jobs for a service, the observed
+// median is noisy, so each rate is shrunk toward the planning prior with
+// PRIOR_WEIGHT pseudo-observations (empirical-Bayes style, deterministic).
+// rate = (n * observed + k * prior) / (n + k). As n grows the data wins.
+const PRIOR_WEIGHT = 4
+export function fitServiceRates(records, prior = null) {
   const perService = {}
   const setups = []
   for (const r of records) {
@@ -62,6 +67,7 @@ function fitServiceRates(records) {
     ;(perService[l.service] ||= []).push(r)
   }
   const rates = {}
+  const pooled = {}
   for (const [s, rs] of Object.entries(perService)) {
     if (rs.length < 3) continue
     // Fit labour = setup + rate * qty * mult with a robust two-step: median setup from
@@ -80,9 +86,16 @@ function fitServiceRates(records) {
       rates[s] = slope || rates[s]
       setups.push(...ys.map((y, i) => y - slope * qs[i]))
     }
+    // Shrink toward the prior's labour-per-unit (prior rates are units per crew-hour for baseCrew people).
+    const priorRate = prior?.rates?.[s] ? (60 / prior.rates[s]) * (prior.baseCrew || 2) : null
+    if (priorRate) {
+      const n = rs.length
+      pooled[s] = { observed: round(rates[s], 3), prior: round(priorRate, 3), n }
+      rates[s] = (n * rates[s] + PRIOR_WEIGHT * priorRate) / (n + PRIOR_WEIGHT)
+    }
   }
   const setupLabour = setups.length >= 3 ? Math.max(0, median(setups)) : DEFAULT_SETUP_MIN * 2
-  return { rates, setupLabour }
+  return { rates, setupLabour, pooled, priorWeight: prior ? PRIOR_WEIGHT : 0 }
 }
 
 function predictServiceRates(f, params, fallback) {
@@ -220,9 +233,9 @@ function confidenceFor(n, metrics) {
  * compare them (and the currently active model) on the same unseen data and
  * return the best candidate plus a promotion decision.
  */
-export function trainDuration(allRecords, { active = null, minRecords = 12 } = {}) {
+export function trainDuration(allRecords, { active = null, minRecords = 12, prior: priorIn = null } = {}) {
   const records = allRecords.filter((r) => r.reliability === 'verified' && r.target?.labourMin > 0 && r.features?.lines?.length)
-  const prior = priorModel()
+  const prior = priorIn || priorModel()
   if (records.length < minRecords) {
     return {
       status: 'insufficient_data', verifiedRecords: records.length, required: minRecords,
@@ -230,11 +243,12 @@ export function trainDuration(allRecords, { active = null, minRecords = 12 } = {
       message: `Need at least ${minRecords} verified job times (have ${records.length}). Using planning estimates only.`,
     }
   }
-  const { train, holdout } = chronologicalSplit(records, 0.2, 3)
+  // Group by property so repeat visits never straddle train and holdout.
+  const { train, holdout, groups } = groupedChronologicalSplit(records, (r) => r.features?.siteKey || null, 0.2, 3)
   const alphaFit = fitAlpha(train)
   const candidates = [
     { ...prior, alpha: alphaFit.alpha },
-    { algorithm: 'service_rates', params: fitServiceRates(train), alpha: alphaFit.alpha, fallback: prior.params },
+    { algorithm: 'service_rates', params: fitServiceRates(train, prior.params), alpha: alphaFit.alpha, fallback: prior.params },
   ]
   if (train.length >= 20) {
     try { candidates.push({ algorithm: 'ridge_log', params: fitRidge(train, 1), alpha: alphaFit.alpha }) } catch { /* singular: skip */ }
@@ -246,14 +260,14 @@ export function trainDuration(allRecords, { active = null, minRecords = 12 } = {
   const bestMetrics = ranked[0]?.metrics || null
   // Refit the chosen algorithm on all records for deployment; keep holdout metrics as its score.
   const final = best.algorithm === 'ridge_log' ? { ...best, params: fitRidge(records, 1) }
-    : best.algorithm === 'service_rates' ? { ...best, params: fitServiceRates(records) } : best
+    : best.algorithm === 'service_rates' ? { ...best, params: fitServiceRates(records, prior.params) } : best
   final.alpha = fitAlpha(records).alpha
   final.residual = residualQuantiles(best, holdout.length >= 5 ? holdout : train)
   final.confidence = confidenceFor(records.length, bestMetrics)
   const activeMetrics = comparison.find((c) => c.isActive)?.metrics
   const promote = !!bestMetrics && holdout.length >= 3 && (!activeMetrics || bestMetrics.labour.mae < activeMetrics.labour.mae)
   return {
-    status: 'trained', verifiedRecords: records.length, trainCount: train.length, holdoutCount: holdout.length,
+    status: 'trained', verifiedRecords: records.length, trainCount: train.length, holdoutCount: holdout.length, propertyGroups: groups, splitMethod: 'grouped_chronological',
     trainedThrough: train[train.length - 1]?.occurredAt || null,
     alpha: alphaFit, candidate: final, metrics: bestMetrics, comparison, promote,
     message: promote ? `${final.algorithm} beat the alternatives on ${holdout.length} unseen jobs.`

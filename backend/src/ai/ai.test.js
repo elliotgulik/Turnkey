@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import { minimumPrice, buildQuote, estimateJobCost, resolveCostSettings, checkManualPrice } from './quoteEngine.js'
 import { decide } from './automationPolicy.js'
 import { deterministicSignals, verifyDraftFacts, createEmailAssistant, stripQuoted } from './emailAssistant.js'
-import { trainDuration, predictJob, priorModel, fitAlpha, compareOutcome } from './durationModel.js'
+import { trainDuration, predictJob, priorModel, fitAlpha, compareOutcome, fitServiceRates } from './durationModel.js'
 import { fitPricing, estimateLine, acceptanceByBand } from './pricingModel.js'
 import { nzToUtc, findSlots, slotStillFree, haversineKm } from './scheduling.js'
 import { pricingRecordsForJob, durationRecordForJob } from './historicalImport.js'
 import { classifyLine } from './serviceTaxonomy.js'
 import { configuredEstimate, priorParams, loadEngines } from './sharedEngines.js'
 import { createWeatherProvider } from './weatherProvider.js'
+import { groupedChronologicalSplit } from './stats.js'
 
 // ---------- quote and margin ----------
 test('minimum price = cost / (1 - margin), rounded up to the cent', () => {
@@ -300,4 +301,31 @@ test('weather uses the Post Office thresholds and fails open as unknown', async 
   assert.match(r.reason, /Weather not checked/)
   const slots = await findSlots({ job: { lat: -36.85, lng: 174.76, elapsedMin: 120, crew: 1, services: ['house_wash'], valueExGst: 400 }, staff: [{ id: 's1', name: 'A', skills: ['house_wash'], independent: true }], existing: [], fromDate: '2026-12-14', horizonDays: 2, weather: (d) => wx.forDate(-36.85, 174.76, d) })
   assert.equal(slots.rejected.weather, 1, 'the rainy day is skipped')
+})
+
+test('grouped split keeps repeat visits to one property on the same side', () => {
+  const recs = synthetic(30).map((r, i) => ({ ...r, features: { ...r.features, siteKey: 'site' + (i % 6) } }))
+  const { train, holdout, groups } = groupedChronologicalSplit(recs, (r) => r.features.siteKey, 0.2, 3)
+  assert.equal(groups, 6)
+  assert.equal(train.length + holdout.length, 30)
+  const trainSites = new Set(train.map((r) => r.features.siteKey)), holdSites = new Set(holdout.map((r) => r.features.siteKey))
+  for (const k of holdSites) assert.ok(!trainSites.has(k), `${k} leaked`)
+  assert.ok(holdout.length >= 3)
+  const r = trainDuration(recs)
+  assert.equal(r.splitMethod, 'grouped_chronological')
+  assert.equal(r.propertyGroups, 6)
+})
+
+test('service rates are pooled toward the planning prior when samples are small', () => {
+  // 4 real jobs at twice the prior labour per unit. Pure median would say 2x; pooling with k=4 gives 1.5x.
+  const prior = priorModel({ house_wash: 30 }, 25, 2) // 60/30*2 = 4 labour min per m
+  const recs = Array.from({ length: 4 }, (_, i) => ({ occurredAt: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), reliability: 'verified', features: { lines: [{ service: 'house_wash', quantity: 50 }], crew: 2, storeys: 1, access: 'standard' }, target: { labourMin: 50 * 8 + 50, elapsedMin: 250 } }))
+  const params = fitServiceRates(recs, prior.params)
+  assert.equal(params.priorWeight, 4)
+  assert.equal(params.pooled.house_wash.prior, 4)
+  assert.ok(params.pooled.house_wash.observed > 7, 'observed about 8 (minus setup)')
+  assert.ok(params.rates.house_wash > 4 && params.rates.house_wash < params.pooled.house_wash.observed, 'pooled rate sits between prior and observed')
+  const unpooled = fitServiceRates(recs)
+  assert.equal(unpooled.priorWeight, 0)
+  assert.ok(unpooled.rates.house_wash > params.rates.house_wash)
 })

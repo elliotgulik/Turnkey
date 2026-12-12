@@ -439,7 +439,8 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     if (kind === 'duration') {
       const recs = (await pageAll(() => db.from('ml_training_records').select('occurred_at,features,target,reliability').eq('business_id', req.businessId).eq('dataset', 'duration').eq('reliability', 'verified'))).map((r) => ({ ...r, occurredAt: r.occurred_at }))
       const active = await activeModel(req.businessId, 'duration')
-      const result = trainDuration(recs, { active: active ? { ...active.params, version: active.version } : null })
+      const pp = priorParams(await pricingConfig(req.businessId))
+      const result = trainDuration(recs, { active: active ? { ...active.params, version: active.version } : null, prior: priorModel(pp.rates, pp.setupMin, pp.baseCrew) })
       if (result.status !== 'trained') {
         await log(req.businessId, { automation: 'ml_training', stage: 'training_skipped', outcome: 'skipped', actor: req.userId, summary: result.message })
         return result

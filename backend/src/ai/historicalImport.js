@@ -10,6 +10,10 @@
 //
 // Personal data: features hold service, size, storeys, month and a coarse
 // location (about 1 km grid). No names, emails, phones or street addresses.
+// `siteKey` is a truncated one-way hash of the customer id, used only to keep
+// repeat visits to one property together when splitting train/holdout data.
+import { createHash } from 'node:crypto'
+const siteKey = (id) => (id ? createHash('sha256').update('duet-site:' + String(id)).digest('hex').slice(0, 16) : null)
 
 import { classifyLine } from './serviceTaxonomy.js'
 import { nzDateString } from './scheduling.js'
@@ -108,7 +112,7 @@ export function durationRecordForJob(job, materials, activities) {
     return {
       dataset: 'duration', source: src, source_ref: j.uuid, occurred_at: new Date(when).toISOString(),
       service: ls.length > 1 ? 'combined' : ls[0].service,
-      features: { lines: ls, crew, month: new Date(when).getUTCMonth() + 1, lat: coarse(n(j.lat)), lng: coarse(n(j.lng)) },
+      features: { lines: ls, crew, month: new Date(when).getUTCMonth() + 1, lat: coarse(n(j.lat)), lng: coarse(n(j.lng)), siteKey: siteKey(j.company_uuid) },
       target: tgt, reliability: rel, quality_flags: fl,
       review_status: rel === 'verified' && ls.some((l) => l.quantity == null) ? 'needs_review' : 'none',
     }
@@ -137,7 +141,7 @@ export function durationRecordsFromWorkLogs(logs, jobsById) {
       dataset: 'duration', source: 'duet_work_log', source_ref: String(jobId),
       occurred_at: new Date(Math.min(...spans.map((x) => x.s))).toISOString(),
       service: services.length > 1 ? 'combined' : services[0].service,
-      features: { lines: services, crew: new Set(spans.map((x) => x.u)).size, storeys: n(details.storeys), access: details.access || null, month: new Date(spans[0].s).getUTCMonth() + 1 },
+      features: { lines: services, crew: new Set(spans.map((x) => x.u)).size, storeys: n(details.storeys), access: details.access || null, month: new Date(spans[0].s).getUTCMonth() + 1, siteKey: siteKey(job?.customer_id || details.customerId || details.companyUuid) },
       target: { labourMin: Math.round(labourMin), elapsedMin: Math.round(elapsedMin) },
       reliability, quality_flags: flags, review_status: flags.includes('missing_measurement') ? 'needs_review' : 'none',
     })

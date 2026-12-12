@@ -88,3 +88,22 @@ Prepared 13 December 2026 on branch `worktree-duet-ai-automation` (from `origin/
 - Weather: Open-Meteo commercial from about €29 a month, or MetService by quote.
 - Routing: Google Routes about US$5 per 1,000 elements, likely under NZ$20 a month at current volume.
 - Render and Supabase: within existing plans. Model training runs in-process (milliseconds at this data size).
+
+## 8. Scientific Agent Skills review (13 Dec 2026)
+
+The `scientific-agent-skills` library (K-Dense, v2.72.0, 177 skills, MIT) was reviewed against this project. Most of it is laboratory science. The parts that apply, and what was done:
+
+| Skill | Finding | Applied |
+| --- | --- | --- |
+| `scikit-learn` (cross-validation) | Repeat visits to the same property are near-duplicates. A plain time split lets the model train on a property it is later tested on, so accuracy looks better than it is for new properties. | **Yes.** Training now uses a grouped chronological holdout (`groupedChronologicalSplit`): every record with the same `siteKey` lands on one side. `siteKey` is a truncated one-way hash of the ServiceM8 customer id; no address or name is stored. |
+| `pymc` (hierarchical / partial pooling) | With 3 to 10 jobs per service, a per-service median is noisy. Partial pooling toward a prior is the standard fix. | **Yes, deterministically.** Learned per-service rates are shrunk toward the planning prior from Pricing & costs with 4 pseudo-observations: `rate = (n·observed + 4·prior) / (n + 4)`. The model records both values so the dashboard can show how far the data has moved from the prior. No PyMC dependency. |
+| `geomaster`, `geopandas` | Never measure area in latitude/longitude; use geodesic maths or a local projected CRS (NZTM2000, EPSG:2193). Record CRS, source and licence with every measurement. Sentinel-2 (10 m) is far too coarse for house outlines. | **Already satisfied.** The Google Earth extension measures geodesically on the WGS84 ellipsoid (`extension/geometry.js`), and `property_surfaces` records source and provenance. Documented here; no code change. |
+| `geopandas` (privacy) | Small-area location joins are re-identifying; report coarse grids. | **Already satisfied.** Training records keep location at 2 decimal places (about 1 km). |
+| `shap` | Explain predictions with per-feature attributions. | **Already satisfied** for the ridge model (per-term effects in `factors`); the service-rate model is explainable by construction. |
+| `statistical-power` | State the sample size behind every accuracy claim. | **Already satisfied.** Metrics carry `n`, and the dashboard refuses to show accuracy with no outcomes. |
+| `statsmodels`, `timesfm-forecasting`, `aeon` | Seasonal demand forecasting is possible once two or more years of bookings exist. | **Not now.** One year of data; revisit in 2028. |
+| Remaining 170 skills | Genomics, chemistry, microscopy, clinical, materials, and so on. | Not applicable. |
+
+Citation, as the library asks when it contributes to a code release: Kassis, T., Agarwal, V., He, Y., Patel, D., & Brueckner, A. M. (2026). Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065. https://doi.org/10.48550/arXiv.2609.00065
+
+**Tieline connector.** Not available in this session, so it could not be analysed. Once it appears, the first question is what data it exposes (property outlines, roof pitch, imagery licence); that decides whether it feeds `property_surfaces` as a licensed `source`.
