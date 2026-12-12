@@ -1,0 +1,425 @@
+/* Duet AI: automation dashboard, approval inbox, activity log, ML and quote check.
+   All data comes from /api/ai/*. Nothing on this page sends or books on its own:
+   approving an email draft sends it through the existing /api/email/send route. */
+(function (root) {
+  'use strict'
+  const esc = (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  const nzd = (n, d = 0) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-NZ', { style: 'currency', currency: 'NZD', minimumFractionDigits: d, maximumFractionDigits: d }) : '–')
+  const when = (iso) => (iso ? new Date(iso).toLocaleString('en-NZ', { timeZone: 'Pacific/Auckland', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'Never')
+  const mins = (m) => (Number.isFinite(m) ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)}m`) : '–')
+  const api = (path, opts) => {
+    if (!root.TK_SALES_PLATFORM?.request) return Promise.reject(Error('Sign in to use Duet AI.'))
+    return root.TK_SALES_PLATFORM.request(path, opts)
+  }
+  const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) })
+  const notify = (m) => (typeof toast === 'function' ? toast(m) : console.info(m))
+
+  const SERVICES = [['house_wash', 'House wash', 'm (perimeter)'], ['roof_treatment', 'Roof treatment', 'm²'], ['driveway', 'Driveway and paths', 'm²'], ['deck', 'Deck', 'm²'], ['fence', 'Fence', 'm'], ['gutter', 'Gutters', 'm'], ['windows', 'Exterior windows', 'panes'], ['commercial', 'Commercial', 'm²'], ['spider', 'Spider treatment', 'item'], ['other', 'Other', 'item']]
+  const MODE_LABEL = { draft: 'Draft only', assisted: 'Assisted', autonomous: 'Autonomous' }
+  // Work TurnKey or ServiceM8 already does: Duet reads it rather than duplicating it.
+  const EXISTING = { quote_followups: 'ServiceM8 already sends quote follow-ups (4 emails over 14 days). Leave this off so customers don\'t get duplicates.', property_measurement: 'Measurements come from the TurnKey Google Earth extension and the measure page.', schedule_optimisation: 'Uses the Post Office weather planning forecast and thresholds.' }
+  const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation' }
+  const state = { tab: 'overview', range: 30, loaded: false }
+
+  function el() { return document.getElementById('view-ai') }
+
+  function shell() {
+    const tabs = [['overview', 'Overview'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['quote', 'Quote check']]
+    el().innerHTML = `
+      <div class="ai-page">
+        <header class="ai-head">
+          <div><h1>Duet AI</h1><p class="ai-sub">Email, quoting, duration and booking automations. Everything starts in Draft only and waits for your approval.</p></div>
+          <div class="ai-head-actions" id="ai-stop-slot"></div>
+        </header>
+        <div class="ai-banner" id="ai-banner" hidden></div>
+        <nav class="ai-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-ai-tab="${k}" aria-selected="${state.tab === k}">${esc(l)}</button>`).join('')}</nav>
+        <section id="ai-body" aria-live="polite"></section>
+      </div>`
+    el().querySelectorAll('[data-ai-tab]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.aiTab; render() }))
+  }
+
+  async function render() {
+    if (!el()) return
+    if (!el().querySelector('.ai-page')) shell()
+    el().querySelectorAll('[data-ai-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.aiTab === state.tab)))
+    const body = el().querySelector('#ai-body')
+    body.innerHTML = '<p class="ai-muted">Loading…</p>'
+    try {
+      await renderStop()
+      if (state.tab === 'overview') await renderOverview(body)
+      else if (state.tab === 'approvals') await renderApprovals(body)
+      else if (state.tab === 'activity') await renderActivity(body)
+      else if (state.tab === 'ml') await renderMl(body)
+      else renderQuote(body)
+    } catch (e) {
+      body.innerHTML = `<div class="ai-empty"><p><strong>Duet AI isn't available yet.</strong></p><p class="ai-muted">${esc(e.message)}</p><p class="ai-muted">If this is a new install, the database migration and backend deploy for Duet AI still need to be applied.</p></div>`
+    }
+  }
+
+  // ---------- emergency stop ----------
+  let automationsCache = null
+  async function renderStop() {
+    automationsCache = await api('/api/ai/automations')
+    const g = automationsCache.global
+    const slot = el().querySelector('#ai-stop-slot')
+    slot.innerHTML = g.emergency_stop
+      ? '<button class="btn" id="ai-resume">Lift emergency stop</button>'
+      : '<button class="btn ai-danger" id="ai-stop">Emergency stop</button>'
+    const banner = el().querySelector('#ai-banner')
+    banner.hidden = !g.emergency_stop && !g.shadow_mode
+    banner.innerHTML = g.emergency_stop
+      ? `<strong>All AI automations are stopped.</strong> ${esc(g.emergency_stop_reason || '')} Stopped ${esc(when(g.emergency_stop_at))}.`
+      : '<strong>Shadow mode is on.</strong> Automations record what they would do but never send or book without approval.'
+    slot.querySelector('#ai-stop')?.addEventListener('click', async () => {
+      if (!confirm('Stop every AI automation now? Nothing will be sent, drafted or booked until you lift the stop.')) return
+      await post('/api/ai/emergency-stop', { stop: true, reason: 'Stopped from the Duet AI dashboard' })
+      notify('All AI automations stopped'); render()
+    })
+    slot.querySelector('#ai-resume')?.addEventListener('click', async () => {
+      await post('/api/ai/emergency-stop', { stop: false }); notify('Emergency stop lifted'); render()
+    })
+  }
+
+  // ---------- overview ----------
+  function metric(label, value, change, note) {
+    const c = change === false ? '' : Number.isFinite(change) ? `<span class="ai-change">${change > 0 ? '+' : ''}${change}% vs previous</span>` : '<span class="ai-change ai-muted">No previous data</span>'
+    return `<div class="ai-metric"><div class="ai-metric-label">${esc(label)}</div><div class="ai-metric-value">${value}</div>${c}${note ? `<div class="ai-note">${esc(note)}</div>` : ''}</div>`
+  }
+  async function renderOverview(body) {
+    const to = new Date(), from = new Date(to.getTime() - state.range * 86400000)
+    const o = await api(`/api/ai/overview?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
+    const c = o.current, ch = o.change
+    const sample = (n, v) => (n ? v : '–')
+    body.innerHTML = `
+      <div class="ai-toolbar"><label>Period <select id="ai-range">${[7, 30, 90, 365].map((d) => `<option value="${d}" ${d === state.range ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></label>
+        <span class="ai-muted">${o.attention.pendingApprovals} waiting for approval, ${o.attention.failures} failed in this period</span></div>
+      <div class="ai-metrics">
+        ${metric('Emails answered', c.emailsAnswered, ch.emailsAnswered)}
+        ${metric('Average response time', mins(c.avgResponseMinutes), ch.avgResponseMinutes)}
+        ${metric('Jobs booked by AI', c.jobsBooked, ch.jobsBooked)}
+        ${metric('Revenue booked', nzd(c.revenueBookedExGst), ch.revenueBookedExGst, 'Excluding GST')}
+        ${metric('Quotes generated', c.quotesGenerated, ch.quotesGenerated)}
+        ${metric('Quotes approved', c.quotesApproved, ch.quotesApproved)}
+        ${metric('Quote conversion', c.quoteConversionPct == null ? '–' : c.quoteConversionPct + '%', ch.quoteConversionPct)}
+        ${metric('Admin hours saved', c.adminHoursSavedEstimate, ch.adminHoursSavedEstimate, 'Estimate')}
+        ${metric('Duration prediction error', sample(c.durationSample, c.durationMapePct + '%'), ch.durationMapePct, c.durationSample ? `${c.durationSample} completed jobs` : 'No completed predictions yet')}
+        ${metric('Average quoting error', sample(c.quotingSample, c.quotingErrorPct + '%'), ch.quotingErrorPct, c.quotingSample ? `${c.quotingSample} quotes` : 'No measured outcomes yet')}
+        ${metric('Predicted vs actual margin', c.actualMarginPct == null ? '–' : `${c.predictedMarginPct}% / ${c.actualMarginPct}%`, false, 'Needs recorded job costs')}
+        ${metric('Needs attention', o.attention.pendingApprovals + o.attention.failures, false)}
+      </div>
+      <h2 class="ai-h2">Automations</h2>
+      <div class="ai-list" id="ai-automations"></div>`
+    body.querySelector('#ai-range').addEventListener('change', (e) => { state.range = Number(e.target.value); render() })
+    renderAutomations(body.querySelector('#ai-automations'))
+  }
+
+  function renderAutomations(host) {
+    const { automations, global: g } = automationsCache
+    host.innerHTML = automations.map((a) => `
+      <div class="ai-row" data-key="${esc(a.key)}">
+        <div class="ai-row-main">
+          <div class="ai-row-title">${esc(a.label)}</div>
+          ${EXISTING[a.key] ? `<div class="ai-note">${esc(EXISTING[a.key])}</div>` : ''}
+          <div class="ai-muted">${a.enabled ? 'On' : 'Off'}, ${esc(MODE_LABEL[a.mode] || a.mode)}. Last run ${esc(when(a.lastExecution))}.</div>
+          <div class="ai-muted">${a.executions30d} runs in 30 days${a.successRate == null ? '' : `, ${a.successRate}% successful`}${a.errors30d ? `, <span class="ai-alert">${a.errors30d} ${a.errors30d === 1 ? 'error' : 'errors'}</span>` : ''}</div>
+        </div>
+        <div class="ai-row-controls">
+          <label class="ai-switch"><input type="checkbox" data-act="toggle" ${a.enabled ? 'checked' : ''} ${g.emergency_stop ? 'disabled' : ''}><span>${a.enabled ? 'On' : 'Off'}</span></label>
+          <select data-act="mode" aria-label="Mode for ${esc(a.label)}">${['draft', 'assisted', 'autonomous'].map((m) => `<option value="${m}" ${a.mode === m ? 'selected' : ''} ${m === 'autonomous' && !a.autonomous_unlocked ? 'disabled' : ''}>${MODE_LABEL[m]}${m === 'autonomous' && !a.autonomous_unlocked ? ' (locked)' : ''}</option>`).join('')}</select>
+          <button class="btn" data-act="config">Configure</button>
+          <button class="btn" data-act="history">Activity</button>
+        </div>
+      </div>`).join('')
+    host.querySelectorAll('.ai-row').forEach((row) => {
+      const key = row.dataset.key, a = automations.find((x) => x.key === key)
+      row.querySelector('[data-act=toggle]').addEventListener('change', async (e) => { await save(key, { enabled: e.target.checked }) })
+      row.querySelector('[data-act=mode]').addEventListener('change', async (e) => { await save(key, { mode: e.target.value }) })
+      row.querySelector('[data-act=history]').addEventListener('click', () => { state.tab = 'activity'; state.activityFilter = key; render() })
+      row.querySelector('[data-act=config]').addEventListener('click', () => configure(a))
+    })
+  }
+  async function save(key, patch) {
+    try { await post(`/api/ai/automations/${encodeURIComponent(key)}`, patch, 'PUT'); notify('Saved') } catch (e) { notify(e.message) }
+    render()
+  }
+  function configure(a) {
+    const r = a.rules
+    const dlg = document.createElement('dialog')
+    dlg.className = 'ai-dialog'
+    dlg.innerHTML = `<form method="dialog">
+      <h2>${esc(a.label)}</h2>
+      <p class="ai-muted">Complaints, refunds, damage, discounts, uncertain prices, complex commercial work and low-confidence decisions always come to the approval inbox, in every mode.</p>
+      <label>Assisted mode: minimum confidence <input name="assistedMinConfidence" type="number" min="0.5" max="1" step="0.01" value="${esc(r.assistedMinConfidence)}"></label>
+      <label>Autonomous mode: minimum confidence <input name="autonomousMinConfidence" type="number" min="0.5" max="1" step="0.01" value="${esc(r.autonomousMinConfidence)}"></label>
+      <label>Largest quote sent without approval (incl GST) <input name="maxAutoQuoteInclGst" type="number" min="0" step="50" value="${esc(r.maxAutoQuoteInclGst)}"></label>
+      <label>Largest booking made without approval (incl GST) <input name="maxAutoBookingValueInclGst" type="number" min="0" step="50" value="${esc(r.maxAutoBookingValueInclGst)}"></label>
+      <label class="ai-check"><input name="unlock" type="checkbox" ${a.autonomous_unlocked ? 'checked' : ''}> Allow autonomous mode for this automation (owners only)</label>
+      <div class="ai-dialog-actions"><button value="cancel" class="btn">Cancel</button><button value="save" class="btn btn-primary">Save</button></div>
+    </form>`
+    document.body.appendChild(dlg)
+    dlg.addEventListener('close', async () => {
+      if (dlg.returnValue === 'save') {
+        const f = new FormData(dlg.querySelector('form'))
+        const rules = Object.fromEntries(['assistedMinConfidence', 'autonomousMinConfidence', 'maxAutoQuoteInclGst', 'maxAutoBookingValueInclGst'].map((k) => [k, Number(f.get(k))]))
+        await save(a.key, { rules, autonomous_unlocked: f.get('unlock') === 'on' })
+      }
+      dlg.remove()
+    })
+    dlg.showModal()
+  }
+
+  // ---------- approvals ----------
+  async function renderApprovals(body) {
+    const status = state.approvalStatus || 'pending'
+    const { items } = await api(`/api/ai/approvals?status=${status}`)
+    body.innerHTML = `
+      <div class="ai-toolbar"><label>Show <select id="ai-ap-status">${[['pending', 'Waiting for approval'], ['executed', 'Sent or applied'], ['rejected', 'Rejected'], ['failed', 'Failed']].map(([k, l]) => `<option value="${k}" ${k === status ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      ${items.length ? `<div class="ai-list">${items.map(approvalRow).join('')}</div>` : `<div class="ai-empty"><p>Nothing ${status === 'pending' ? 'waiting for approval' : 'here yet'}.</p><p class="ai-muted">Draft replies, quotes, bookings and anything the AI is unsure about will appear here.</p></div>`}`
+    body.querySelector('#ai-ap-status').addEventListener('change', (e) => { state.approvalStatus = e.target.value; render() })
+    body.querySelectorAll('[data-ap]').forEach((row) => wireApproval(row, items.find((i) => i.id === row.dataset.ap)))
+  }
+  function approvalRow(i) {
+    const p = i.edited_payload || i.payload || {}
+    const isEmail = i.kind === 'email_draft' || (i.kind === 'complaint' && p.bodyText != null)
+    const tri = p.triage
+    return `<article class="ai-row ai-approval" data-ap="${esc(i.id)}">
+      <div class="ai-row-main">
+        <div class="ai-row-title">${esc(i.title)}</div>
+        <div class="ai-muted">${esc(KIND_LABEL[i.kind] || i.kind)}${i.priority === 'high' || i.priority === 'urgent' ? ', <span class="ai-alert">high priority</span>' : ''}${i.confidence != null ? `, ${Math.round(i.confidence * 100)}% confidence` : ''}. ${esc(when(i.created_at))}</div>
+        ${i.reason ? `<div class="ai-reason">Why it needs you: ${esc(i.reason)}</div>` : ''}
+        ${tri ? `<div class="ai-muted">${esc(tri.summary || '')}${tri.missing?.length ? ` Missing: ${esc(tri.missing.join(', '))}.` : ''}</div>` : ''}
+        ${p.unsupportedClaims?.length ? `<div class="ai-alert">Draft mentions ${esc(p.unsupportedClaims.join(', '))}, which Duet could not verify.</div>` : ''}
+        ${isEmail ? `<label class="ai-field">To <input data-f="to" value="${esc(p.to)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
+          <label class="ai-field">Subject <input data-f="subject" value="${esc(p.subject)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
+          <label class="ai-field">Message <textarea data-f="bodyText" rows="8" ${i.status !== 'pending' ? 'disabled' : ''}>${esc(p.bodyText)}</textarea></label>`
+          : `<pre class="ai-payload">${esc(JSON.stringify(p, null, 2))}</pre>`}
+      </div>
+      ${i.status === 'pending' ? `<div class="ai-row-controls">
+        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : 'Approve'}</button>
+        <button class="btn" data-d="reject">Reject</button>
+        ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
+      </div>` : ''}
+    </article>`
+  }
+  function wireApproval(row, item) {
+    const p = item.payload || {}
+    const busy = (on) => row.querySelectorAll('button').forEach((b) => { b.disabled = on })
+    row.querySelector('[data-d=approve]')?.addEventListener('click', async () => {
+      busy(true)
+      try {
+        const fields = Object.fromEntries([...row.querySelectorAll('[data-f]')].map((f) => [f.dataset.f, f.value]))
+        const edited = Object.keys(fields).some((k) => fields[k] !== (p[k] ?? ''))
+        const editedPayload = edited ? { ...p, ...fields } : null
+        await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
+        const final = editedPayload || p
+        if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
+          if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
+          try {
+            await post('/api/email/send', { to: final.to, subject: final.subject, bodyText: final.bodyText, customerId: item.customer_id || undefined, threadId: final.threadId || undefined, inReplyTo: final.inReplyTo || undefined })
+            await post(`/api/ai/approvals/${item.id}/executed`, { ok: true })
+            notify('Email sent')
+          } catch (e) {
+            await post(`/api/ai/approvals/${item.id}/executed`, { ok: false, error: e.message }).catch(() => {})
+            throw e
+          }
+        } else notify('Approved')
+      } catch (e) { notify(e.message) }
+      render()
+    })
+    row.querySelector('[data-d=reject]')?.addEventListener('click', async () => {
+      const note = prompt('Why are you rejecting this? (optional, helps improve future drafts)') ?? null
+      busy(true)
+      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'rejected', note }); notify('Rejected') } catch (e) { notify(e.message) }
+      render()
+    })
+    row.querySelector('[data-d=regenerate]')?.addEventListener('click', async () => {
+      busy(true)
+      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'regenerating' }); notify('Regenerating; the new draft will appear here shortly') } catch (e) { notify(e.message) }
+      render()
+    })
+  }
+
+  // ---------- activity ----------
+  async function renderActivity(body) {
+    const f = state.activityFilter ? `&automation=${encodeURIComponent(state.activityFilter)}` : ''
+    const { items } = await api(`/api/ai/activity?limit=100${f}`)
+    const names = Object.fromEntries((automationsCache?.automations || []).map((a) => [a.key, a.label]))
+    body.innerHTML = `
+      <div class="ai-toolbar"><label>Automation <select id="ai-act-filter"><option value="">All</option>${Object.entries(names).map(([k, l]) => `<option value="${esc(k)}" ${k === state.activityFilter ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
+      ${items.length ? `<div class="ai-list">${items.map((a) => `<div class="ai-row"><div class="ai-row-main"><div>${esc(a.summary)}</div><div class="ai-muted">${esc(names[a.automation] || a.automation)}, ${esc(a.stage.replace(/_/g, ' '))}${a.outcome === 'failed' ? ', <span class="ai-alert">failed</span>' : a.outcome === 'escalated' ? ', needs review' : ''}. ${esc(when(a.created_at))}</div></div></div>`).join('')}</div>`
+        : '<div class="ai-empty"><p>No activity yet.</p><p class="ai-muted">Every step of the customer journey (email received, classified, quoted, approved, booked, completed) is recorded here.</p></div>'}`
+    body.querySelector('#ai-act-filter').addEventListener('change', (e) => { state.activityFilter = e.target.value || null; render() })
+  }
+
+  // ---------- machine learning ----------
+  async function renderMl(body) {
+    const s = await api('/api/ai/ml/summary')
+    const c = s.counts
+    const durModels = s.models.filter((m) => m.model_kind === 'duration')
+    body.innerHTML = `
+      <div class="ai-toolbar"><button class="btn btn-primary" id="ai-import">Import ServiceM8 history</button><button class="btn" id="ai-train">Train duration model</button><button class="btn" id="ai-train-p">Snapshot pricing model</button></div>
+      <div class="ai-metrics">
+        ${metric('Price lines for training', c.pricingLines, false, `${c.pricingNeedsReview} need review`)}
+        ${metric('Completed jobs imported', c.durationJobs, false)}
+        ${metric('Jobs with verified times', c.verifiedDuration, false, c.verifiedDuration < 12 ? 'Needs 12+ to train' : 'Used for training')}
+        ${metric('Jobs with scheduled times only', c.scheduledOnly, false, 'Not used: bookings are not actual times')}
+      </div>
+      ${c.verifiedDuration < 12 ? '<div class="ai-callout"><strong>Duration predictions are planning estimates for now.</strong> ServiceM8 holds bookings and invoice times, not actual start and finish times. Log start and finish in the Staff work log (or ServiceM8 check-in) on each job and Duet will start learning real durations.</div>' : ''}
+      <h2 class="ai-h2">Predicted vs actual job duration</h2>${chartScatter(s.predictedVsActual)}
+      <h2 class="ai-h2">Prediction error over time</h2>${chartLine(s.predictedVsActual.map((p) => ({ x: p.at, y: Number(p.errorPct) })), '% error')}
+      <h2 class="ai-h2">Quoting error over time</h2>${chartLine(s.quotingErrors.map((p) => ({ x: p.at, y: Number(p.errorPct) })), '% error')}
+      <h2 class="ai-h2">Historical pricing by service</h2>${chartBars(s.pricingByService.map((p) => ({ label: p.label, value: p.monthly.at(-1)?.median, n: p.n })), (v) => nzd(v), 'Latest monthly median, ex GST')}
+      <h2 class="ai-h2">Quote acceptance by price band</h2>${s.acceptanceByPrice.available ? chartBars(s.acceptanceByPrice.bands.map((b) => ({ label: b.label, value: b.rate == null ? null : b.rate * 100, n: b.n })), (v) => Math.round(v) + '%', s.acceptanceByPrice.caveat) : empty(`Needs ${s.acceptanceByPrice.required} decided quotes with reliable prices (have ${s.acceptanceByPrice.decided}).`)}
+      <h2 class="ai-h2">Average revenue per labour hour</h2>${empty('Needs verified job times joined to invoice values.')}
+      <h2 class="ai-h2">Model versions</h2>
+      ${s.models.length ? `<div class="ai-list">${s.models.map((m) => `<div class="ai-row"><div class="ai-row-main"><div class="ai-row-title">${esc(m.model_kind)} v${m.version}, ${esc(m.algorithm)}</div><div class="ai-muted">${esc(m.status)}, trained on ${m.train_count}, tested on ${m.holdout_count} unseen. ${m.metrics?.holdout?.labour ? `Average error ${m.metrics.holdout.labour.mae} min (${m.metrics.holdout.labour.mape}%).` : ''} ${esc(when(m.created_at))}</div>${m.notes ? `<div class="ai-muted">${esc(m.notes)}</div>` : ''}</div>${m.status !== 'active' && m.model_kind === 'duration' && m.status !== 'rejected' ? `<div class="ai-row-controls"><button class="btn" data-promote="${esc(m.id)}">${m.status === 'retired' ? 'Roll back to this' : 'Activate'}</button></div>` : ''}</div>`).join('')}</div>` : empty('No models trained yet. The planning estimate from Pricing & costs is in use.')}
+      ${durModels.length > 1 ? `<h2 class="ai-h2">Model accuracy by version</h2>${chartBars(durModels.slice().reverse().filter((m) => m.metrics?.holdout?.labour).map((m) => ({ label: 'v' + m.version, value: m.metrics.holdout.labour.mae, n: m.holdout_count })), (v) => Math.round(v) + ' min', 'Average error on unseen jobs (lower is better)')}` : ''}`
+    body.querySelector('#ai-import').addEventListener('click', async (e) => { e.target.disabled = true; try { await post('/api/ai/ml/import'); notify('Import started. Progress appears in Activity.') } catch (err) { notify(err.message) } e.target.disabled = false })
+    body.querySelector('#ai-train').addEventListener('click', async () => { try { const r = await post('/api/ai/ml/train', { kind: 'duration' }); notify(r.message || 'Trained') } catch (err) { notify(err.message) } render() })
+    body.querySelector('#ai-train-p').addEventListener('click', async () => { try { await post('/api/ai/ml/train', { kind: 'pricing' }); notify('Pricing snapshot saved') } catch (err) { notify(err.message) } render() })
+    body.querySelectorAll('[data-promote]').forEach((b) => b.addEventListener('click', async () => { try { await post(`/api/ai/ml/models/${b.dataset.promote}/promote`); notify('Model activated') } catch (err) { notify(err.message) } render() }))
+    wireTooltips(body)
+  }
+  const empty = (msg) => `<div class="ai-empty ai-empty-chart"><p class="ai-muted">${esc(msg)}</p></div>`
+
+  // ---------- charts: single series, brand teal, hover tooltips, table view ----------
+  const W = 640, H = 220, P = { l: 48, r: 16, t: 12, b: 32 }
+  function axisTicks(min, max, n = 4) { const step = (max - min) / n || 1; return Array.from({ length: n + 1 }, (_, i) => min + i * step) }
+  function table(headers, rows) { return `<details class="ai-table"><summary>Show as table</summary><table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></details>` }
+  function chartScatter(points) {
+    const pts = points.filter((p) => Number.isFinite(p.predicted) && Number.isFinite(p.actual))
+    if (pts.length < 3) return empty('Appears once at least 3 completed jobs have both a prediction and a recorded actual time.')
+    const max = Math.max(...pts.flatMap((p) => [p.predicted, p.actual])) * 1.1
+    const x = (v) => P.l + (v / max) * (W - P.l - P.r), y = (v) => H - P.b - (v / max) * (H - P.t - P.b)
+    const ticks = axisTicks(0, max)
+    return `<figure class="ai-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Predicted versus actual duration for ${pts.length} jobs">
+      ${ticks.map((t) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" class="ai-grid"/><text x="${P.l - 6}" y="${y(t) + 4}" class="ai-axis" text-anchor="end">${Math.round(t)}</text>`).join('')}
+      <line x1="${x(0)}" y1="${y(0)}" x2="${x(max)}" y2="${y(max)}" class="ai-ref"/><text x="${x(max) - 4}" y="${y(max) + 14}" class="ai-axis" text-anchor="end">Perfect prediction</text>
+      ${pts.map((p) => `<circle cx="${x(p.predicted)}" cy="${y(p.actual)}" r="5" class="ai-dot" data-tip="Predicted ${mins(p.predicted)}, actual ${mins(p.actual)}"/>`).join('')}
+      <text x="${(W + P.l) / 2}" y="${H - 4}" class="ai-axis" text-anchor="middle">Predicted minutes</text></svg>
+      <figcaption class="ai-muted">Actual minutes (up) against predicted minutes (across).</figcaption>
+      ${table(['Predicted', 'Actual', 'Error'], pts.map((p) => [mins(p.predicted), mins(p.actual), (p.errorPct ?? '–') + '%']))}</figure>`
+  }
+  function chartLine(points, unit) {
+    const pts = points.filter((p) => Number.isFinite(p.y) && p.x).sort((a, b) => Date.parse(a.x) - Date.parse(b.x))
+    if (pts.length < 3) return empty('Appears once at least 3 outcomes have been recorded.')
+    const t0 = Date.parse(pts[0].x), t1 = Date.parse(pts.at(-1).x) || t0 + 1
+    const lo = Math.min(0, ...pts.map((p) => p.y)), hi = Math.max(0, ...pts.map((p) => p.y)) || 1
+    const x = (t) => P.l + ((t - t0) / (t1 - t0 || 1)) * (W - P.l - P.r), y = (v) => H - P.b - ((v - lo) / (hi - lo || 1)) * (H - P.t - P.b)
+    const path = pts.map((p, i) => `${i ? 'L' : 'M'}${x(Date.parse(p.x)).toFixed(1)},${y(p.y).toFixed(1)}`).join('')
+    return `<figure class="ai-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(unit)} over time, ${pts.length} points">
+      ${axisTicks(lo, hi).map((t) => `<line x1="${P.l}" x2="${W - P.r}" y1="${y(t)}" y2="${y(t)}" class="ai-grid"/><text x="${P.l - 6}" y="${y(t) + 4}" class="ai-axis" text-anchor="end">${Math.round(t)}</text>`).join('')}
+      <line x1="${P.l}" x2="${W - P.r}" y1="${y(0)}" y2="${y(0)}" class="ai-ref"/>
+      <path d="${path}" class="ai-line"/>
+      ${pts.map((p) => `<circle cx="${x(Date.parse(p.x))}" cy="${y(p.y)}" r="8" class="ai-hit" data-tip="${esc(when(p.x))}: ${p.y > 0 ? '+' : ''}${Math.round(p.y)}${esc(unit.startsWith('%') ? '%' : '')}"/>`).join('')}
+    </svg>${table(['When', unit], pts.map((p) => [when(p.x), Math.round(p.y)]))}</figure>`
+  }
+  function chartBars(rows, fmt, caption) {
+    const data = rows.filter((r) => Number.isFinite(r.value))
+    if (!data.length) return empty('No data yet. Import ServiceM8 history first.')
+    const rowH = 32, h = data.length * rowH + 8, max = Math.max(...data.map((d) => d.value)) || 1, lw = 170
+    const x = (v) => (v / max) * (W - lw - 90)
+    return `<figure class="ai-chart"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${esc(caption)}">
+      ${data.map((d, i) => `<text x="${lw - 8}" y="${i * rowH + 21}" class="ai-axis" text-anchor="end">${esc(d.label)}</text>
+        <path d="M${lw},${i * rowH + 6}h${Math.max(0, x(d.value) - 4)}a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-${Math.max(0, x(d.value) - 4)}z" class="ai-bar" data-tip="${esc(d.label)}: ${esc(fmt(d.value))} (${d.n} records)"/>
+        <text x="${lw + x(d.value) + 6}" y="${i * rowH + 21}" class="ai-axis">${esc(fmt(d.value))}</text>`).join('')}
+    </svg><figcaption class="ai-muted">${esc(caption)}</figcaption>${table(['', 'Value', 'Records'], data.map((d) => [d.label, fmt(d.value), d.n]))}</figure>`
+  }
+  function wireTooltips(host) {
+    let tip = document.getElementById('ai-tip')
+    if (!tip) { tip = document.createElement('div'); tip.id = 'ai-tip'; tip.className = 'ai-tip'; tip.hidden = true; document.body.appendChild(tip) }
+    host.querySelectorAll('[data-tip]').forEach((m) => {
+      m.addEventListener('mouseenter', () => { tip.textContent = m.dataset.tip; tip.hidden = false })
+      m.addEventListener('mousemove', (e) => { tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY + 12 + 'px' })
+      m.addEventListener('mouseleave', () => { tip.hidden = true })
+    })
+  }
+
+  // ---------- quote check ----------
+  function renderQuote(body) {
+    body.innerHTML = `
+      <p class="ai-muted">Enter measured quantities to see the AI recommendation next to your configured pricing. This doesn't create or send a quote.</p>
+      <form id="ai-q" class="ai-qform">
+        <div id="ai-q-lines"></div>
+        <button type="button" class="btn" id="ai-q-add">Add service</button>
+        <div class="ai-qrow">
+          <label>Storeys <select name="storeys">${[1, 2, 3].map((n) => `<option>${n}</option>`).join('')}</select></label>
+          <label>Access <select name="access"><option value="standard">Standard</option><option value="easy">Easy</option><option value="hard">Difficult</option></select></label>
+          <label>Crew <select name="crew"><option>1</option><option selected>2</option><option>3</option></select></label>
+          <label>Owners on the job <select name="ownerCrew"><option>0</option><option selected>1</option><option>2</option></select></label>
+          <label>Round trip km <input name="travelKm" type="number" min="0" step="1" placeholder="Default"></label>
+        </div>
+        <button class="btn btn-primary">Get recommendation</button>
+      </form>
+      <div id="ai-q-out"></div>`
+    const lines = body.querySelector('#ai-q-lines')
+    const addLine = (svc = 'house_wash') => {
+      const d = document.createElement('div'); d.className = 'ai-qrow ai-qline'
+      d.innerHTML = `<label>Service <select name="service">${SERVICES.map(([k, l]) => `<option value="${k}" ${k === svc ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+        <label>Quantity <input name="quantity" type="number" min="0" step="0.1" required></label><span class="ai-muted" data-unit></span>
+        <button type="button" class="btn" data-remove aria-label="Remove service">Remove</button>`
+      const unit = () => { d.querySelector('[data-unit]').textContent = SERVICES.find((s) => s[0] === d.querySelector('select').value)[2] }
+      d.querySelector('select').addEventListener('change', unit); unit()
+      d.querySelector('[data-remove]').addEventListener('click', () => d.remove())
+      lines.appendChild(d)
+    }
+    addLine()
+    body.querySelector('#ai-q-add').addEventListener('click', () => addLine('driveway'))
+    body.querySelector('#ai-q').addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const f = new FormData(e.target)
+      const req = {
+        lines: [...lines.querySelectorAll('.ai-qline')].map((r) => ({ service: r.querySelector('select').value, quantity: Number(r.querySelector('input').value) })),
+        storeys: Number(f.get('storeys')), access: f.get('access'), crew: Number(f.get('crew')), ownerCrew: Number(f.get('ownerCrew')),
+        travelKm: f.get('travelKm') ? Number(f.get('travelKm')) : undefined,
+      }
+      const out = body.querySelector('#ai-q-out')
+      out.innerHTML = '<p class="ai-muted">Calculating…</p>'
+      try { out.innerHTML = quoteResult(await post('/api/ai/quote/recommend', req)) } catch (err) { out.innerHTML = `<p class="ai-alert">${esc(err.message)}</p>` }
+    })
+  }
+  function quoteResult(r) {
+    const q = r.quote, d = r.duration
+    return `<div class="ai-quote">
+      <div class="ai-quote-panel">
+        <h2 class="ai-h2">Recommendation</h2>
+        <table class="ai-qtable"><tbody>
+          ${q.lines.map((l, i) => `<tr><td>${esc(l.label)}${l.quantity ? `, ${esc(l.quantity)}` : ''}</td><td>${l.historicalExGst == null ? '–' : nzd(l.historicalExGst, 2)}</td><td class="ai-muted">${esc(r.historical.estimates[i].basis)}</td></tr>`).join('')}
+          <tr><td>Subtotal</td><td>${nzd(q.subtotalExGst, 2)}</td><td></td></tr>
+          ${q.packageDiscountExGst ? `<tr><td>Package discount</td><td>-${nzd(q.packageDiscountExGst, 2)}</td><td></td></tr>` : ''}
+          <tr class="ai-strong"><td>Recommended, excl GST</td><td>${nzd(q.recommendedExGst, 2)}</td><td></td></tr>
+          <tr><td>GST</td><td>${nzd(q.gst, 2)}</td><td></td></tr>
+          <tr class="ai-strong"><td>Customer total</td><td>${nzd(q.customerTotalInclGst, 2)}</td><td></td></tr>
+        </tbody></table>
+        <dl class="ai-dl">
+          <dt>Minimum at ${Math.round(q.targetMargin * 100)}% margin</dt><dd>${nzd(q.minimumExGst, 2)} excl GST</dd>
+          <dt>Suggested range</dt><dd>${nzd(q.suggestedRangeExGst[0])} to ${nzd(q.suggestedRangeExGst[1])} excl GST</dd>
+          <dt>Estimated job cost</dt><dd>${nzd(q.estimatedCost, 2)}</dd>
+          <dt>Estimated profit</dt><dd>${nzd(q.estimatedProfit, 2)}, ${Math.round(q.operatingMargin * 1000) / 10}% operating margin, ${Math.round(q.contributionMargin * 1000) / 10}% contribution margin</dd>
+          <dt>Pricing confidence</dt><dd>${esc(r.pricingConfidence)}</dd>
+          <dt>Acceptance likelihood</dt><dd>${r.acceptance.available === false ? esc(r.acceptance.reason) : `${Math.round(r.acceptance.rate * 100)}% historically in this band (${r.acceptance.n} quotes). ${esc(r.acceptance.caveat)}`}</dd>
+          <dt>Your Quote Builder today</dt><dd>${nzd(r.configured.recommendedInclGst)} incl GST recommended, ${nzd(r.configured.rateCardInclGst)} on the rate card</dd>
+        </dl>
+        ${q.reasons.length ? `<ul class="ai-reasons">${q.reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        ${q.costAssumptions.length ? `<p class="ai-muted">Cost assumptions: ${esc(q.costAssumptions.join('; '))}.</p>` : ''}
+      </div>
+      <div class="ai-quote-panel">
+        <h2 class="ai-h2">Duration</h2>
+        <dl class="ai-dl">
+          <dt>Estimated time on site</dt><dd>${mins(d.elapsedMin)} (${mins(d.range.elapsedLow)} to ${mins(d.range.elapsedHigh)}, ${esc(d.range.coverage)} range)</dd>
+          <dt>Recommended booking</dt><dd>${mins(d.recommendedBookingMin)}</dd>
+          <dt>Crew</dt><dd>${d.crew}, ${mins(d.labourMin)} labour</dd>
+          ${d.perService ? d.perService.map((p) => `<dt>${esc(SERVICES.find((s) => s[0] === p.service)?.[1] || p.service)}</dt><dd>${mins(p.elapsedMin)}</dd>`).join('') : ''}
+          ${d.setupElapsedMin != null ? `<dt>Setup and pack-down</dt><dd>${mins(d.setupElapsedMin)}</dd>` : ''}
+          ${d.combinedSavingMin ? `<dt>Combined service saving</dt><dd>-${mins(d.combinedSavingMin)}</dd>` : ''}
+          <dt>Confidence</dt><dd>${esc(d.confidence)}${d.isPlanningEstimate ? ', planning estimate from Pricing & costs (not yet learned from real job times)' : ''}</dd>
+        </dl>
+        ${d.factors.length ? `<ul class="ai-reasons">${d.factors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      </div>
+      ${r.comparables.length ? `<div class="ai-quote-panel ai-wide"><h2 class="ai-h2">Comparable past jobs</h2>${table(['Date', 'Service', 'Size', 'Price excl GST', 'Accepted'], r.comparables.map((c) => [c.date, c.service, c.quantity ?? 'not measured', nzd(c.priceExGst, 2), c.accepted == null ? '–' : c.accepted ? 'Yes' : 'No']))}</div>` : ''}
+    </div>`
+  }
+
+  root.TK_AI_DASHBOARD = { render, open: () => { state.tab = 'overview'; render() } }
+  root.addEventListener('turnkey:business-ready', () => { if (el()?.classList.contains('active')) render() })
+})(window)

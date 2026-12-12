@@ -2637,5 +2637,7 @@ export function installSalesPlatform(
     },
     transfer,
     refreshRemote,
+    // Read-only paged ServiceM8 list for the AI historical import (GET only).
+    readList: (businessId, path) => listRemote(businessId, path),
   };
 }

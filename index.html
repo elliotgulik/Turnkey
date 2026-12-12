@@ -1351,6 +1351,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 
 </style>
 <link rel="stylesheet" href="pricing-learning.css?v=20261101h">
+<link rel="stylesheet" href="ai-dashboard.css?v=20261213a">
 <link rel="stylesheet" href="sales-platform.css?v=20261108history1">
 <link rel="stylesheet" href="lead-welcome.css?v=20261121a">
 <link rel="stylesheet" href="nova-lead-manager.css?v=20261102e">
@@ -1440,6 +1441,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <button data-view="goals"><span class="nav-ico" data-icon="goals"></span>Goals</button>
         <button onclick="openConnections()"><span class="nav-ico" data-icon="settings"></span>Connections</button>
         <button data-view="pricing"><span class="nav-ico" data-icon="pricing"></span>Pricing &amp; costs</button>
+        <button data-view="ai"><span class="nav-ico" data-icon="goals"></span>Duet AI</button>
         <button onclick="TK_JOB_WORK.openCalendar()"><span class="nav-ico" data-icon="calendar"></span>Work hours</button>
         <button onclick="TK_JOB_WORK.openEquipment()"><span class="nav-ico" data-icon="jobsflow"></span>Equipment &amp; service</button>
         <button onclick="openImportWizard()"><span class="nav-ico" data-icon="customers"></span>Import records</button>
@@ -1473,6 +1475,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <section class="view" id="view-inbox"></section>
     <section class="view" id="view-ops"></section>
     <section class="view" id="view-pricing"></section>
+    <section class="view" id="view-ai"></section>
     <section class="view" id="view-quote-builder"></section>
     <section class="view active" id="view-dashboard"></section>
     <section class="view" id="view-sales"></section>
@@ -2948,7 +2951,7 @@ function resetAll(){
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 document.getElementById('bottom-nav').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 function switchView(v){
-  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
+  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers','ai'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
   document.querySelectorAll('nav.tabs button[data-view], .bottom-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.remove('active'));
   document.getElementById('view-'+v).classList.add('active');
@@ -2965,6 +2968,7 @@ function switchView(v){
   if(v==='goals')renderGoals();
   if(v==='customers')renderCustomers();
   if(v==='operations')window.TK_OPERATIONS?.refresh();
+  if(v==='ai')window.TK_AI_DASHBOARD?.render();
   window.scrollTo({top:0,behavior:'smooth'});
 }
 const MODULE_ACCENT={
@@ -2976,6 +2980,7 @@ const MODULE_ACCENT={
   inbox:['--m-money','--m-money-wash'],
   ops:['--m-ops','--m-ops-wash'],
   pricing:['--m-pricing','--m-pricing-wash'],
+  ai:['--m-dash','--m-dash-wash'],
   dashboard:['--m-dash','--m-dash-wash'], goals:['--m-goal','--m-goal-wash'],
   detail:['--m-sales','--m-sales-wash']
 };
@@ -11217,6 +11222,7 @@ async function retryPendingPhotos(){
 <script src="servicem8-pricing-view.js?v=20261102d"></script>
 <script src="lead-identity.js?v=20261103b"></script>
 <script src="sales-platform.js?v=20261212-no-redirect"></script>
+<script src="ai-dashboard.js?v=20261213a"></script>
 <script src="lead-welcome.js?v=20261121a"></script>
 <script type="module" src="measurement-import.js?v=20261017a"></script>
 <script src="pricing-learning-engine.js?v=20261102k"></script>
