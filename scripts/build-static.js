@@ -141,7 +141,7 @@ console.log("Prepared " + assets.length + " public assets in .netlify-dist");
 // in the freshly served HTML, not reuse yesterday's cached behaviour.
 const indexPath = path.join(target, 'index.html');
 let indexHtml = fs.readFileSync(indexPath, 'utf8');
-for (const name of ['sales-platform.js', 'quote-intake.js', 'door-knock-quote.js']) {
+for (const name of ['sales-platform.js', 'quote-intake.js', 'door-knock-quote.js', 'nova-lead-manager.js']) {
   const version = createHash('sha256').update(fs.readFileSync(path.join(target, name))).digest('hex').slice(0, 16);
   indexHtml = indexHtml.replace(new RegExp('(src=")' + name.replace(/\./g, '\\.') + '(?:\\?[^"]*)?(")', 'g'), (_, prefix, suffix) => prefix + name + '?v=' + version + suffix);
 }

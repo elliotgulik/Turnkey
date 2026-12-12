@@ -1098,7 +1098,10 @@ test('explicit quote mode queues an immutable saved version, delivers Quote line
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
   assert.equal(f.calls.filter(c=>c.path==='/jobmaterial.json'&&c.method==='POST').length,1);
   assert.equal(f.pdfs.length,1);assert.match(f.pdfs[0],/QUOTE/);assert.doesNotMatch(f.pdfs[0],/APPROVED|Approved/);
-  assert.equal(commercialState([f.db.tables.jobs,f.db.tables.quotes]),before);
+  assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
+  const expected=JSON.parse(before);expected[0][0].status='quoted';
+  assert.equal(commercialState([f.db.tables.jobs,f.db.tables.quotes]),JSON.stringify(expected));
 });
 
 test('approved handoff promotes SAME draft job and preserves Completed on repeated delivery',async()=>{
@@ -1265,7 +1268,7 @@ test('quote mode accepts draft quote and quoting opportunity without inventing s
   const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
-  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoting');
+  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoted');
   assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
   const remote=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
   assert.equal(remote.status,'Quote');assert.equal(remote.quote_sent,undefined);

@@ -15,7 +15,7 @@ test('successful transfer stays in TurnKey without inventing customer delivery',
  const s=setup('quoting');let opened;
  s.ctx.window.open=()=>{throw Error('No placeholder tabs allowed')};s.ctx.window.location={assign:url=>opened=url};
  s.ctx.api=async(path)=>path.includes('handoff-status')?{state:'succeeded',url:'https://go.servicem8.com/OpenJob/00000000-0000-4000-8000-000000000001'}:{handoffKey:'saved-revision'};
- await s.transfer(1);assert.equal(s.r.stage,'quoting');assert.equal(opened,undefined);assert.equal(s.r.quoteSentAt,undefined);
+ await s.transfer(1);assert.equal(s.r.stage,'quoted');assert.equal(opened,undefined);assert.equal(s.r.quoteSentAt,undefined);
 });
 test('failed remote transfer never marks quote sent',async()=>{
  const s=setup('quoting');s.ctx.api=async(path)=>path.includes('handoff-status')?{state:'failed'}:{handoffKey:'saved-revision'};

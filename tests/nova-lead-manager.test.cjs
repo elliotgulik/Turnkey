@@ -377,3 +377,13 @@ test('Recent excludes unknown/future arrivals, responded enquiries and completio
  f.scope('all');assert.deepEqual(ids(),[1,2,3,6,7]);
  assert.equal(f.records.length,7);assert.equal(f.records[3].stage,'new');
 });
+
+
+test('archived dashboard entries disappear from recent/all scopes and alerts without deleting records',()=>{
+ const f=statusFixture(),now=Date.now();
+ f.records.splice(0,f.records.length,{id:1,name:'Archived',stage:'new',createdAt:now-1000,leadDashboardArchivedAt:now},
+ {id:2,name:'Fresh lead',stage:'new',createdAt:now-500});
+ f.manager.render();assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);
+ f.scope('all');assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);
+ assert.match(f.host.innerHTML,/data-nlm-record="2"/);assert.equal(f.records.length,2);
+});
