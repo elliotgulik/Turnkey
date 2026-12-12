@@ -459,7 +459,6 @@ test("complete transfer resumes after attachment DB failure without duplicate re
     "/badge.json",
     "/company.json",
     "/companycontact.json",
-    "/companycontact.json",
     "/job.json",
     "/jobcontact.json",
     "/jobcontact.json",

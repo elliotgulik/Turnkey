@@ -67,7 +67,7 @@ async function updateChanged(request, path, existing, desired) {
 }
 
 /**
- * Sync company details and explicit JOB + BILLING contacts for company and job.
+ * Sync one company billing contact and explicit JOB + BILLING contacts for the job.
  * request(path, {method, body?}) -> {data}; API errors must carry .status.
  * mapping(type, localId) -> {external_uuid, synced_at?} reserves a stable UUID.
  * adopt(type, localId, externalUuid) persists a discovered UUID before writes.
@@ -94,9 +94,10 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
     const parentField = resource === 'companycontact' ? 'company_uuid' : 'job_uuid'
     const parentUuid = resource === 'companycontact' ? companyUuid : jobUuid
     let discovered
-    // ServiceM8 may normalise a company's first contact to BILLING. Establish
-    // billing first, then create the explicit JOB contact. Job roles stay unchanged.
-    for (const type of (resource === 'companycontact' ? ['BILLING', 'JOB'] : ['JOB', 'BILLING'])) {
+    // Company contacts are for future jobs; the current job has its own explicit
+    // JOB and BILLING contacts below. Do not create a redundant company JOB
+    // contact: ServiceM8 can archive it when the identical billing contact exists.
+    for (const type of (resource === 'companycontact' ? ['BILLING'] : ['JOB', 'BILLING'])) {
       const localId = resource === 'companycontact'
         ? `${customer.id}${type === 'JOB' ? '' : ':billing'}`
         : `${jobUuid}:${type === 'JOB' ? 'job' : 'billing'}`
@@ -129,21 +130,10 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
           existing=(await request(recordPath(),{method:'GET'})).data;
           validate(existing,parentField,parentUuid,type,resource);
           await adopt(resource,localId,uuid);
-        } else if(resource==='companycontact' && type==='JOB' && active(existing) && contactType(existing.type)==='BILLING' &&
-          ((text(customer.email) && text(existing.email).toLowerCase()===text(customer.email).toLowerCase()) ||
-           [phoneKey(customer.phone),phoneKey(customer.mobile)].filter(Boolean).some(p=>[phoneKey(existing.phone),phoneKey(existing.mobile)].includes(p)))) {
-          // Keep the legitimate billing contact intact. Reserve one stable JOB
-          // replacement for this customer; retries never allocate another UUID.
-          const repair=await mapping(resource,localId+':job-role-repair');
-          if(!text(repair?.external_uuid))throw new Error('Missing reserved contact repair UUID');
-          uuid=repair.external_uuid;
-          existing=await getOptional(request,recordPath());
-          if(existing)validate(existing,parentField,parentUuid,type,resource);
-          await adopt(resource,localId,uuid);
         }
       }
       const desired = { [parentField]: parentUuid, type, ...contactFields(customer) }
-      if (resource === 'companycontact') desired.is_primary_contact = type === 'JOB' ? '1' : '0'
+      if (resource === 'companycontact') desired.is_primary_contact = '1'
       if (!existing) {
         try {
           await request(`/${resource}.json`, { method: 'POST', body: { uuid, active: 1, ...desired } })
