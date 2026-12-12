@@ -8,7 +8,7 @@ import { fitPricing, estimateLine, acceptanceByBand } from './pricingModel.js'
 import { nzToUtc, findSlots, slotStillFree, haversineKm } from './scheduling.js'
 import { pricingRecordsForJob, durationRecordForJob } from './historicalImport.js'
 import { classifyLine } from './serviceTaxonomy.js'
-import { configuredEstimate, priorParams, loadEngines } from './sharedEngines.js'
+import { configuredEstimate, priorParams, loadEngines, rateCardLine } from './sharedEngines.js'
 import { createWeatherProvider } from './weatherProvider.js'
 import { groupedChronologicalSplit } from './stats.js'
 
@@ -76,6 +76,17 @@ test('business pricing_config is applied per call and does not leak', () => {
   assert.equal(a.setupMin, 40)
   assert.equal(a.baseCrew, 3)
   assert.equal(b.setupMin, 25)
+})
+
+test('per-visit base charge and minimum from pricing_config reach the Duet rate card', () => {
+  const cfg = { rates: { housewash: 8.5 }, lineCharges: { housewash: { base: 400, min: 450 }, rooftreatment: { base: 230, min: 280 } } }
+  const f = { storeys: 2, access: 'standard' }
+  assert.equal(rateCardLine(cfg, { service: 'house_wash', quantity: 60 }, f), 400 + 60 * 8.5 * 1.2)
+  assert.equal(rateCardLine(cfg, { service: 'roof_treatment', quantity: 10 }, f), 280, '230 + 10 x 3.50 lifted to the $280 minimum')
+  assert.equal(rateCardLine({}, { service: 'house_wash', quantity: 60 }, f), 60 * 5 * 1.2, 'no charges configured: unchanged')
+  const e = configuredEstimate(cfg, { ...f, lines: [{ service: 'house_wash', quantity: 60 }, { service: 'roof_treatment', quantity: 200 }] })
+  assert.equal(e.rateCardInclGst, Math.round(400 + 60 * 8.5 * 1.2 + 230 + 200 * 3.5))
+  assert.equal(configuredEstimate({}, { ...f, lines: [{ service: 'house_wash', quantity: 60 }] }).rateCardInclGst, 360, 'one business\'s charges never leak into the next call')
 })
 
 test('duration prior matches cost-engine elapsed time', () => {

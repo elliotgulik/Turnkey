@@ -91,12 +91,31 @@ window.TK_PRICING = (function(){
     if(line.svc==='fence'&&line.sides&&FENCE_SIDES[line.sides])return svc.rate*FENCE_SIDES[line.sides].mult;
     return svc.rate;
   }
+  // Per-visit charges layered on the measured rate, both GST-inclusive
+  // dollars and both configurable per service in Settings → Pricing:
+  //   base — added once to every measured line of that service, so a line
+  //          prices as base + qty × rate (a visit/setup charge the metre
+  //          rate alone cannot express: invoiced house washes cluster
+  //          around one price with only a modest size adjustment).
+  //   min  — the lowest a measured line of that service can come to.
+  // Both default to 0, so a service with neither set prices exactly as
+  // before (qty × rate). Neither applies to an unmeasured line (qty 0) or
+  // to an operator fixed price, which still wins outright.
+  function lineCharges(svcKey){
+    const svc=SERVICES[svcKey];
+    const n=v=>{const x=Number(v);return Number.isFinite(x)&&x>0?x:0;};
+    return {base:n(svc&&svc.base),min:n(svc&&svc.min)};
+  }
   // Total for one line: a fixed price wins outright (set by the operator to
-  // override area/rate math entirely), otherwise qty × effective rate.
+  // override area/rate math entirely), otherwise base + qty × effective
+  // rate, floored at the service minimum.
   function lineTotal(line){
     if(!line)return 0;
     if(line.fixedPrice!=null)return parseFloat(line.fixedPrice)||0;
-    return (parseFloat(line.qty)||0)*effectiveRate(line);
+    const qty=parseFloat(line.qty)||0;
+    if(!(qty>0))return 0;
+    const {base,min}=lineCharges(line.svc);
+    return Math.max(base+qty*effectiveRate(line),min);
   }
   function accessPremiumMult(assumptions){
     if(!assumptions)return 1;
@@ -131,6 +150,17 @@ window.TK_PRICING = (function(){
   function applyRateOverrides(rates){
     if(!rates)return;
     Object.entries(rates).forEach(([k,v])=>{if(SERVICES[k]&&typeof v==='number')SERVICES[k].rate=v;});
+  }
+  // Applies a business's saved per-visit charges ({svc:{base,min}}, from
+  // pricing_config.lineCharges). Customer-facing like the rates, so public
+  // pages may load it too. Missing or invalid values clear to 0, so a
+  // business that never set a charge keeps plain qty × rate pricing.
+  function applyLineChargeOverrides(charges){
+    if(!charges||typeof charges!=='object')return;
+    Object.entries(charges).forEach(([k,v])=>{
+      if(!SERVICES[k]||!v||typeof v!=='object')return;
+      for(const f of ['base','min']){const n=Number(v[f]);SERVICES[k][f]=Number.isFinite(n)&&n>0?n:0;}
+    });
   }
 
   // Picker IDs are distinct from persisted pricing/cost identities. Both
@@ -167,7 +197,7 @@ window.TK_PRICING = (function(){
   }
   return {
     SERVICES, ROOF_TYPES, STOREY_TYPES, FENCE_SIDES, ACCESS_OPTS, PREMIUM_MULT, lineLabel, selectableServices, selectionId, lineFromSelection,
-    effectiveRate, lineTotal, linesBaseTotal, accessPremiumMult, quoteTotal, applyRateOverrides, gstFromInclusive
+    effectiveRate, lineCharges, lineTotal, linesBaseTotal, accessPremiumMult, quoteTotal, applyRateOverrides, applyLineChargeOverrides, gstFromInclusive
   };
 })();
 

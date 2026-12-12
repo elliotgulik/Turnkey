@@ -39,6 +39,8 @@ export function loadEngines(pricingConfig = {}) {
   const config = pricingConfig || {}
   cost.applyChemicalConfig(config)
   if (config.rates) for (const [k, v] of Object.entries(config.rates)) if (pricing.SERVICES[k]) pricing.SERVICES[k].rate = v
+  // Per-visit base charge and minimum per service (pricing_config.lineCharges).
+  pricing.applyLineChargeOverrides(config.lineCharges)
   if (config.costInputs) Object.assign(cost.COST_INPUTS, config.costInputs)
   if (config.overheads) for (const [k, v] of Object.entries(config.overheads)) if (cost.OVERHEADS[k] && typeof v === 'number') cost.OVERHEADS[k].perMonth = v
   return { cost, pricing }

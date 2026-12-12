@@ -6511,6 +6511,8 @@ function renderPricing(){
         <div class="rate-tiers">
           ${v.usesRoofType?Object.entries(ROOF_TYPES).map(([rk,rv])=>`<div class="rate-tier"><label>${rv.label}</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} — ${escapeHtmlSafe(rv.label)} rate" type="number" value="${(v.rate*rv.mult).toFixed(0)}" onchange="setRoofRate('${k}','${rk}',this.value)"><span>/${v.unit}</span></div></div>`).join('')
           :`<div class="rate-tier"><label>Standard rate</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} standard rate" type="number" value="${v.rate}" onchange="setRate('${k}',this.value)"><span>/${v.unit}</span></div></div>`}
+          <div class="rate-tier"><label>Per-visit base</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} per-visit base charge" type="number" min="0" value="${TK_PRICING.lineCharges(k).base||''}" placeholder="0" onchange="setLineCharge('${k}','base',this.value)"><span>added to every measured ${escapeHtmlSafe(v.label)} line</span></div></div>
+          <div class="rate-tier"><label>Minimum</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} minimum line price" type="number" min="0" value="${TK_PRICING.lineCharges(k).min||''}" placeholder="0" onchange="setLineCharge('${k}','min',this.value)"><span>lowest this line can come to</span></div></div>
         </div>
       </div>`).join('')}
     <div class="panel" style="margin-top:8px"><h4>Chemical costs <span class="demo-tag">per litre</span></h4>
@@ -6631,6 +6633,14 @@ function renderPricingStats(){
   </div>`;
 }
 function setRate(k,val){SERVICES[k].rate=parseFloat(val)||0;saveState();savePricingConfig();toast(SERVICES[k].label+' rate updated')}
+// Per-visit base charge / minimum per service (GST inclusive). Blank or 0
+// clears it, so the line goes back to plain qty × rate.
+function setLineCharge(k,field,val){
+  const n=String(val).trim()===''?0:Number(val);
+  if(!Number.isFinite(n)||n<0){toast('Enter a dollar amount of zero or more');renderPricing();return;}
+  TK_PRICING.applyLineChargeOverrides({[k]:{...TK_PRICING.lineCharges(k),[field]:n}});
+  saveState();savePricingConfig();toast(SERVICES[k].label+(field==='base'?' base charge':' minimum')+' updated');
+}
 function setRoofRate(k,rk,val){const base=parseFloat(val)/ROOF_TYPES[rk].mult;SERVICES[k].rate=base;savePricingConfig();toast(SERVICES[k].label+' rate updated')}
 function setChemPrice(ck,val){
   const n=val.trim()===''?null:Number(val);
@@ -6647,6 +6657,7 @@ async function savePricingConfig(){
   const scope=captureAccountScope();
   const config={
     rates:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,v.rate])),
+    lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
     chemicals:Object.fromEntries(Object.entries(CHEMICALS).map(([k,v])=>[k,v.perL])),
     costInputs:Object.assign({},COST_INPUTS),
     overheads:Object.fromEntries(Object.entries(TK_COST.OVERHEADS).map(([k,v])=>[k,v.perMonth])),
@@ -6677,6 +6688,7 @@ function applyPricingConfig(config){
   if(typeof window!=='undefined')window.TK_NOVA_LEAD_MANAGER?.setConfig?.(config?.novaLeadManager);
   if(!config)return;
   if(config.rates)Object.entries(config.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v;});
+  if(config.lineCharges)Object.entries(config.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
   if(config.costInputs)Object.assign(COST_INPUTS,config.costInputs);
   if(config.overheads)Object.entries(config.overheads).forEach(([k,v])=>{if(TK_COST.OVERHEADS[k]&&typeof v==='number')TK_COST.OVERHEADS[k].perMonth=v;});
   if(config.sourceSpend&&typeof config.sourceSpend==='object')salesSourceSpend=Object.assign({},config.sourceSpend);
@@ -9069,6 +9081,7 @@ function saveState(){
       v:1,businessId:currentBusinessId,records,seq,goals,goalSeq,followSeq,docTemplate,
       ...TK_COST.chemicalConfig(),
       rates:Object.fromEntries(Object.entries(SERVICES).map(([k,s])=>[k,s.rate])),
+      lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
       costInputs:COST_INPUTS,
       savedAt:Date.now()
     }));
@@ -10924,6 +10937,7 @@ function loadState(){
     if(d.docTemplate)docTemplate=d.docTemplate;
     TK_COST.applyChemicalConfig(d);
     if(d.rates)Object.entries(d.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v});
+    if(d.lineCharges)Object.entries(d.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
     if(d.costInputs)Object.assign(COST_INPUTS,d.costInputs);
     return true;
   }catch(e){return false;}
