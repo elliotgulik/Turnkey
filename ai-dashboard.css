@@ -90,3 +90,4 @@
  .ai-dl{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){.ai-page *{transition:none!important}}
+.ai-page .btn[disabled]{opacity:.55;cursor:not-allowed}
