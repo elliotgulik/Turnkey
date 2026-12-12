@@ -41,6 +41,7 @@ function database(tables = {}) {
           filters.push((r) => r[k] !== v);
           return q;
         },
+        lt(k, v) { filters.push(r => r[k] < v); return q; },
         gt(k, v) {
           filters.push((r) => r[k] > v);
           return q;
@@ -1068,19 +1069,20 @@ const handoffRequest=(jobId,extra={})=>({...owner,body:{jobId,...extra}});
 
 test('queueing a handoff wakes the worker immediately instead of waiting for its poll, without blocking the request',async()=>{
   const f=quoteHandoffFixture();
-  // Mimics what the real claim_integration_task() SQL function does atomically
-  // (assign id/lease_token, flip to running) — the JS fixture's generic insert()
-  // mock does not simulate Postgres column defaults.
-  let claimed=false;f.db.rpc=async()=>{
-    if(claimed)return {data:[]};
-    claimed=true;const task=f.db.tables.integration_tasks[0];
-    Object.assign(task,{id:id(900),state:'running',lease_token:id(901),attempts:1});
-    return {data:[task]};
-  };
+  // Supply Postgres defaults in this test; other fixtures exercise transfer directly.
+  const from=f.db.from.bind(f.db);
+  f.db.from=table=>{const q=from(table);if(table==='integration_tasks'){
+    const insert=q.insert;q.insert=value=>insert({...value,id:id(900),state:'pending',attempts:0,
+      next_attempt_at:new Date(0).toISOString(),lease_token:null,lease_until:null});
+  }return q;};
+  // The normal worker is stuck in unrelated work. Quote enqueue must bypass it.
+  let release;f.db.rpc=name=>name==='claim_integration_task'?new Promise(resolve=>{release=()=>resolve({data:[]});}):Promise.resolve({data:[]});
+  const background=f.worker.tick();
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202,'The request itself resolves without waiting for delivery');
   for(let i=0;i<50 && f.db.tables.integration_tasks[0]?.state!=='succeeded';i++)await new Promise(r=>setTimeout(r,5));
-  assert.equal(f.db.tables.integration_tasks[0].state,'succeeded','Enqueue must wake the worker without an explicit tick() call');
+  assert.equal(f.db.tables.integration_tasks[0].state,'succeeded','Enqueue must bypass the busy calendar worker');
+  release();await background;
 });
 
 test('explicit quote mode queues an immutable saved version, delivers Quote lines/PDF and repeats without duplicates',async()=>{
@@ -2372,14 +2374,15 @@ test('explicit resend re-arms only its failed immutable handoff without duplicat
  Object.assign(task,{state:'failed',attempts:12,last_error:'ServiceM8 request failed (400).',lease_token:'stale',completed_at:'old'});
  f.db.tables.integration_tasks.push({business_id:'B',kind:'handoff',dedupe_key:task.dedupe_key,state:'failed',attempts:12});
  assert.equal((await post()).statusCode,202);
- assert.equal(f.db.tables.integration_tasks.length,2);assert.equal(task.state,'pending');assert.equal(task.attempts,0);
- assert.equal(task.last_error,null);assert.equal(task.lease_token,null);assert.equal(task.completed_at,null);
+ for(let i=0;i<50 && task.state!=='succeeded';i++)await new Promise(r=>setTimeout(r,5));
+ assert.equal(f.db.tables.integration_tasks.length,2);assert.equal(task.state,'succeeded');assert.equal(task.attempts,1);
+ assert.equal(task.last_error,null);assert.notEqual(task.lease_token,'stale');assert.notEqual(task.completed_at,'old');
  assert.deepEqual(task.payload,saved);assert.equal(f.db.tables.integration_tasks[1].state,'failed');
  for(const state of ['running','succeeded']){
   Object.assign(task,{state,attempts:3,lease_token:'owned'});await post();
   assert.equal(task.state,state);assert.equal(task.attempts,3);assert.equal(task.lease_token,'owned');
  }
- assert.equal(f.calls.length,0);
+ assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
 });
 
 test('handoff status is company scoped and exposes job link only after delivery',async()=>{
@@ -2409,4 +2412,22 @@ test('reused PDF renews ready confirmation without another upload or waiting for
  assert.equal(f.pdfs.length,1);
  const ready=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:queued.body.handoffKey}});
  assert.equal(ready.body.ready,true);assert.equal(ready.body.state,'running');
+});
+
+
+test('dedicated handoff claims are atomic across workers and respect retry/lease limits',async()=>{
+ const {claimHandoffTask}=await import('./handoffQueue.js');
+ const now=Date.now(),past=new Date(now-1000).toISOString(),future=new Date(now+60000).toISOString();
+ const row=(n,extra={})=>({id:id(n),business_id:'A',kind:'handoff',state:'pending',attempts:0,
+   next_attempt_at:past,lease_token:null,lease_until:null,...extra});
+ const db=database({integration_tasks:[row(910,{kind:'dispatch_seed'}),row(911),
+   row(912,{state:'failed',next_attempt_at:future}),row(913,{attempts:12}),
+   row(914,{state:'running',lease_token:id(914),lease_until:future})]});
+ const results=await Promise.all([claimHandoffTask(db,now),claimHandoffTask(db,now)]);
+ assert.equal(results.flat().length,1);assert.equal(results.flat()[0].id,id(911));
+ assert.equal(db.tables.integration_tasks.find(r=>r.id===id(911)).attempts,1);
+ db.tables.integration_tasks.find(r=>r.id===id(914)).lease_until=past;
+ const reclaimed=await claimHandoffTask(db,now);assert.equal(reclaimed[0].id,id(914));
+ assert.notEqual(reclaimed[0].lease_token,id(914));
+ assert.equal(db.tables.integration_tasks[0].state,'pending');
 });

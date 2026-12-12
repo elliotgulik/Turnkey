@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { claimHandoffTask } from "./handoffQueue.js";
 import {completeHandoffLanes} from "./handoffParallel.js";
 import {quoteJobDescription, applyLeadBadges} from "./handoffPresentation.js";
 import { uploadQuoteAttachment } from "./handoffAttachment.js";
@@ -534,7 +535,7 @@ export function installSalesPlatform(
     // just queued is the actual durable record of "queued," not this call.
     // Bulk seeds wait for the background poll, keeping import IO out of the
     // calendar request even when provider mocks or adapters resolve immediately.
-    if (kind !== "dispatch_seed") tick().catch((e) => console.error("[Sales handoff] immediate wake failed", e.code || e.name));
+    if (kind !== "dispatch_seed") tick(kind === "handoff").catch((e) => console.error("[Sales handoff] immediate wake failed", e.code || e.name));
   }
   const fullImportState = c => unwrap(db.from("external_object_mappings").select("snapshot")
     .eq("business_id", c.business_id).eq("connection_generation", c.generation)
@@ -2306,13 +2307,14 @@ export function installSalesPlatform(
     }
   }
   async function customerFollowupsAllowed(businessId,job){if(!job?.customer_id)return true;const customer=await unwrap(db.from('customers').select('id,followups_disabled').eq('business_id',businessId).eq('id',job.customer_id).maybeSingle());return !!customer&&customer.followups_disabled!==true;}
-  let running = false;
-  async function tick() {
-    if (running) return;
-    running = true;
+  const runningLanes = new Set();
+  async function tick(handoffsOnly = false) {
+    const lane = handoffsOnly ? "quotes" : "background";
+    if (runningLanes.has(lane)) return;
+    runningLanes.add(lane);
     try {
       for (let i = 0; i < 5; i++) {
-        const tasks = await unwrap(db.rpc("claim_integration_task"));
+        const tasks = handoffsOnly ? await claimHandoffTask(db) : await unwrap(db.rpc("claim_integration_task"));
         const task = tasks?.[0];
         if (!task) break;
         try {
@@ -2431,7 +2433,7 @@ export function installSalesPlatform(
       if (e.code !== "PGRST202" && e.code !== "42P01")
         console.error("[ServiceM8 worker]", e.code || e.name);
     } finally {
-      running = false;
+      runningLanes.delete(lane);
     }
   }
   let reminderRunning = false;
@@ -2481,7 +2483,7 @@ export function installSalesPlatform(
   reconciliationStartup.unref();
   const reconciliationTimer = setInterval(scheduleReconciliation, 60000);
   reconciliationTimer.unref();
-  const timer = setInterval(tick, 15000);
+  const timer = setInterval(() => { void tick(true); void tick(); }, 15000);
   timer.unref();
   const reminderTimer = setInterval(reminders, 60000);
   reminderTimer.unref();
