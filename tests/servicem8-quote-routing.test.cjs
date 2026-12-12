@@ -31,3 +31,18 @@ test('ready attachment confirms transfer before background task finishes, withou
  const result=await s.transfer(1);assert.equal(result.ready,true);assert.equal(polls,1);
  const intake=fs.readFileSync('quote-intake.js','utf8');assert.match(intake,/result\?\.ready\|\|result\?\.state/);assert.doesNotMatch(intake,/root\.location\.assign/);
 });
+
+test('queued callback frees the quote editor before remote transfer completes',async()=>{
+ const s=setup('quoting');let release,queued=false,done=false;
+ s.ctx.api=async path=>path.includes('handoff-status')?new Promise(resolve=>release=resolve):{handoffKey:'saved'};
+ const pending=s.transfer(1,{saved:true,onQueued:()=>{queued=true;}}).then(()=>{done=true;});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(queued,true);assert.equal(done,false);
+ release({ready:true,state:'running'});await pending;assert.equal(done,true);
+});
+test('failed queue does not close editor and changed account never gets queued callback',async()=>{
+ for(const changed of [false,true]){
+  const s=setup('quoting');let queued=false;
+  s.ctx.api=async()=>{if(!changed)throw Error('offline');s.ctx.peopleScope=()=>'B';return {handoffKey:'saved'};};
+  await assert.rejects(s.transfer(1,{saved:true,onQueued:()=>queued=true}));assert.equal(queued,false);
+ }
+});

@@ -65,10 +65,10 @@ try{
     if(active===s&&current(s.scope))close(true);
   }else{
     status('Sending your saved quote to ServiceM8…');
-    const result=await root.TK_SALES_PLATFORM.transferQuote(s.record.id,{saved:true,onProgress:message=>{if(active===s&&current(s.scope))status(message);}});
+    const result=await root.TK_SALES_PLATFORM.transferQuote(s.record.id,{saved:true,onQueued:()=>{if(active===s&&current(s.scope)){remember(s);close(true);}},onProgress:message=>{if(active===s&&current(s.scope))status(message);}});
     if(active===s&&current(s.scope))status((result?.ready||result?.state==='succeeded')?'Quote saved to ServiceM8. Finish with Send Quote in the ServiceM8 tab.':'Quote queued for ServiceM8. It will update when the transfer finishes.');
   }
-}catch(e){if(active===s&&current(s.scope))status('Could not '+(kind==='email'?'open quote':'send to ServiceM8')+': '+String(e.message||'Please retry').replace(/[.\s]+$/,'')+'. Your saved pricing is kept.',true);}
+}catch(e){if(current(s.scope)){const message='Could not '+(kind==='email'?'open quote':'send to ServiceM8')+' for '+(s.record.name||'this customer')+': '+String(e.message||'Please retry').replace(/[.\s]+$/,'')+'. Your saved pricing is kept.';if(active===s)status(message,true);else root.toast?.(message,10000);}}
 finally{s.delivering=false;if(active===s)paintTotals();}
 }
 function open(id){const r=find(id);if(!r||!permitted(r)){if(typeof toast==='function')toast('Wait for your business records to load, then retry.');return false;}if(!model())return false;if(active){if(active.dirty||active.busy){status('Save or close this quote before opening another customer.',true);return false;}close(true);}const key=draftKey(r),saved=locked(r)?null:(restore(key)||r.quoteIntake?.draft);const s={record:r,key,scope:scope(),lines:initialLines(r),reminder:r.quoteIntake?.reminder||'',message:r.quoteIntake?.message||'',attempted:!!r.quoteIntake?.attemptedCall,dirty:false,busy:false,focus:document.activeElement,previousOverflow:document.body.style.overflow,scrollY:root.scrollY,...saved};active=s;void root.TK_LEAD_ENGAGEMENT?.opened(r);

@@ -1792,7 +1792,9 @@
       const handoffScope=peopleScope();
       try{
         let result=await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:approved?'approved':'quote'})});
+        if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
         if(result.handoffKey){
+          options.onQueued?.();
           const handoffKey=result.handoffKey;
           toast('Sending to ServiceM8. You can keep using TurnKey.');
           for(let attempt=0;attempt<60;attempt++){
@@ -1800,8 +1802,7 @@
             result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey),{cache:'no-store'});
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             if(result.ready||result.state==='succeeded'){
-              if(typeof render==='function')render();
-              toast('Saved to ServiceM8. Use Send Quote there to email the customer and start its quote workflow.');return result;
+              toast((r.name||'Quote')+' saved to ServiceM8. Use Send Quote there to email the customer.');return result;
             }
             if(result.state==='failed')throw Error(result.message||'ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
             options.onProgress?.('Sending to ServiceM8… You can keep using this screen.');
