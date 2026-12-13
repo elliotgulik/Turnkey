@@ -3,6 +3,11 @@
 // feeds new customer emails into the journey engine.
 import { createJourneyEngine } from './ai/journey.js'
 import { createJourneyDeps } from './ai/journeyDeps.js'
+import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
+import { createLeadConverter } from './ai/leadConversion.js'
+import { assembleStoreys, storeyPriceImpact, SIDES, STOREY_PIPELINE_VERSION } from './ai/storeys.js'
+import { scoreStoreys, calibration } from './ai/storeyEval.js'
+import { configuredEstimate } from './ai/sharedEngines.js'
 import { readiness, LOCKED_ESCALATIONS, FORCED_ESCALATIONS, DEFAULT_RULES } from './ai/automationPolicy.js'
 import { compareOutcome } from './ai/durationModel.js'
 import { durationRecordsFromWorkLogs } from './ai/historicalImport.js'
@@ -17,6 +22,8 @@ export function installJourneyRoutes(app, h) {
   const { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now } = h
   const deps = h.deps || createJourneyDeps({ db, assistant: h.assistant, recommend: h.recommend, globalControls, settingsMap, log, enqueueApproval, now, getValidAccessToken: h.getValidAccessToken, gmail: h.gmail, salesPlatform: h.salesPlatform, frontendOrigin: h.frontendOrigin, weatherFetch: h.weatherFetch, fetchImpl: h.fetchImpl, styleExamples: h.styleExamples })
   const engine = createJourneyEngine(deps)
+  const converter = h.converter || createLeadConverter({ db, now })
+  const worker = h.worker || createDuetWorker({ db, engine, converter, globalControls, settingsMap, log, sendNotification: h.sendNotification || null, now, pollMs: h.workerPollMs, version: h.version })
   const owner = (req) => { if (req.businessRole !== 'owner') throw fail('Only an owner can do this', 403) }
 
   // ---------- readiness and activation ----------
@@ -272,25 +279,146 @@ export function installJourneyRoutes(app, h) {
 
   app.post(`${base}/leads/webhook`, route(async (req, res) => {
     const businessId = String(req.body?.business_id || '')
-    const jobId = String(req.body?.job_id || '')
-    if (!businessId || !jobId) throw fail('business_id and job_id are required')
+    if (!businessId) throw fail('business_id is required')
     const hook = await unwrap(db.from('ai_lead_webhooks').select('secret,enabled').eq('business_id', businessId).maybeSingle())
     if (!hook?.enabled || !verifyWebhookSecret(req.get('x-duet-webhook-secret'), hook.secret)) throw fail('Unauthorised', 401)
-    const g = await globalControls(businessId)
-    if (g.emergency_stop) return { accepted: false, reason: 'emergency_stop' }
-    const settings = await settingsMap(businessId)
-    if (!settings.quote_generation?.enabled) return { accepted: false, reason: 'quote_generation_disabled' }
-    const job = await unwrap(db.from('jobs').select('id,business_id,customer_id,status,details,created_at,customer:customers!jobs_customer_id_fkey(id,name,email,phone,address,suburb,notes,source)').eq('business_id', businessId).eq('id', jobId).maybeSingle())
-    if (!job) throw fail('Job not found', 404)
-    if (!isNewLeadJob(job)) return { accepted: false, reason: 'not_a_new_lead' }
-    const lead = leadFromJob(job)
-    // Answer inside the trigger's 5 s budget; the journey (LINZ, pricing, drafting) runs on.
+    // Legacy trigger body ({job_id}) from before the outbox: make the durable row the new trigger would have made.
+    if (req.body?.job_id && !req.body?.event_id) {
+      const job = await unwrap(db.from('jobs').select('id,status,details,created_at').eq('id', String(req.body.job_id)).eq('business_id', businessId).maybeSingle())
+      if (!job) throw fail('Job not found', 404)
+      if (!isNewLeadJob(job)) return { accepted: false, reason: 'not_a_new_lead' }
+      await db.from('ai_lead_events').upsert({ business_id: businessId, source_table: 'jobs', source_id: job.id, job_id: job.id, origin: job.details?.historicalImport ? 'import' : 'live', source: String(job.details?.externalSource || job.details?.source || 'manual').toLowerCase(), source_created_at: job.created_at }, { onConflict: 'business_id,source_table,source_id', ignoreDuplicates: true })
+    }
+    // The outbox row is the durable record; this only shortens the wait until the next poll.
     res.status(202)
-    setImmediate(() => engine.onInboundLead(businessId, lead).catch(async (e) => {
-      console.warn('[AI lead webhook]', businessId, jobId, e.code || e.message)
-      await log(businessId, { automation: 'quote_generation', stage: 'journey_error', outcome: 'failed', job_id: jobId, summary: `Could not process lead: ${e.code || e.message}` }).catch(() => {})
-    }))
-    return { accepted: true, jobId, requested: lead.requested }
+    return { accepted: true, woke: worker.wake() }
+  }))
+
+  // ---------- operations: queue, workers, failures, latency ----------
+  const opsBase = `${base}/worker`
+  app.get(`${opsBase}/status`, ...guard, route(async (req) => {
+    const nowMs = now()
+    const [events, beats, g] = await Promise.all([
+      unwrap(db.from('ai_lead_events').select('id,state,origin,attempts,created_at,source_created_at,started_at,completed_at,next_attempt_at,last_error,skip_reason,job_id,journey_id,source').eq('business_id', req.businessId).gte('created_at', new Date(nowMs - 7 * 86400000).toISOString()).order('created_at', { ascending: false }).limit(2000)),
+      unwrap(db.from('ai_worker_heartbeats').select('*').gte('last_beat_at', new Date(nowMs - 3600000).toISOString())),
+      globalControls(req.businessId),
+    ])
+    const pending = events.filter((e) => ['pending', 'failed'].includes(e.state) && e.attempts < MAX_ATTEMPTS)
+    const running = events.filter((e) => e.state === 'running')
+    const dead = events.filter((e) => e.state === 'failed' && e.attempts >= MAX_ATTEMPTS)
+    const oldestPending = pending.length ? Math.min(...pending.map((e) => Date.parse(e.created_at))) : null
+    const live = events.filter((e) => e.origin === 'live' && e.state === 'succeeded' && e.started_at)
+    const startLatency = live.map((e) => Date.parse(e.started_at) - Date.parse(e.source_created_at)).filter((x) => x >= 0).sort((a, b) => a - b)
+    const pctl = (arr, p) => (arr.length ? arr[Math.min(arr.length - 1, Math.floor(p * arr.length))] : null)
+    const journeyIds = live.map((e) => e.journey_id).filter(Boolean).slice(0, 500)
+    const journeys = journeyIds.length ? await unwrap(db.from('ai_journeys').select('id,state,data,created_at').in('id', journeyIds)) : []
+    const e2e = journeys.map((j) => { const m = j.data?.metrics || {}; return m.quoteReadyAt && m.leadSavedAt ? Date.parse(m.quoteReadyAt) - Date.parse(m.leadSavedAt) : null }).filter((x) => x != null && x >= 0).sort((a, b) => a - b)
+    const stageMs = {}
+    for (const j of journeys) for (const [k, v] of Object.entries(j.data?.timings || {})) { const b = stageMs[k] || (stageMs[k] = { n: 0, totalMs: 0 }); b.n++; b.totalMs += Number(v.ms) || 0 }
+    const freshBeat = beats.filter((b) => nowMs - Date.parse(b.last_beat_at) < 120000)
+    const alerts = []
+    if (!freshBeat.length) alerts.push({ level: 'critical', code: 'no_worker_heartbeat', message: 'No Duet worker has reported in the last two minutes. Leads are queuing but not processed.' })
+    if (oldestPending && nowMs - oldestPending > 120000) alerts.push({ level: 'warning', code: 'queue_stalled', message: `Oldest pending lead has waited ${Math.round((nowMs - oldestPending) / 60000)} min.` })
+    if (pending.length > 10) alerts.push({ level: 'warning', code: 'queue_growing', message: `${pending.length} leads waiting.` })
+    const recentFailures = events.filter((e) => e.state === 'failed' && Date.parse(e.next_attempt_at || e.created_at) > nowMs - 3600000)
+    if (recentFailures.length >= 3) alerts.push({ level: 'warning', code: 'repeated_failures', message: `${recentFailures.length} lead events failed in the last hour: ${recentFailures[0].last_error || ''}`.slice(0, 200) })
+    if (g.emergency_stop) alerts.push({ level: 'info', code: 'paused', message: 'Automation is paused (emergency stop).' })
+    return {
+      paused: !!g.emergency_stop, workers: freshBeat.map((b) => ({ id: b.worker_id, host: b.host, version: b.version, startedAt: b.started_at, lastBeatAt: b.last_beat_at, stats: b.stats })),
+      queue: { pending: pending.length, running: running.length, dead: dead.length, oldestPendingAgeSec: oldestPending ? Math.round((nowMs - oldestPending) / 1000) : null, skipped7d: events.filter((e) => e.state === 'skipped').length, succeeded7d: events.filter((e) => e.state === 'succeeded').length },
+      latency: {
+        leadSavedToProcessingStartMs: { n: startLatency.length, p50: pctl(startLatency, 0.5), p95: pctl(startLatency, 0.95), max: startLatency.at(-1) ?? null, within5sPct: startLatency.length ? Math.round((startLatency.filter((x) => x <= 5000).length / startLatency.length) * 1000) / 10 : null },
+        leadSavedToQuoteReadyMs: { n: e2e.length, p50: pctl(e2e, 0.5), p95: pctl(e2e, 0.95), within60sPct: e2e.length ? Math.round((e2e.filter((x) => x <= 60000).length / e2e.length) * 1000) / 10 : null },
+        stages: Object.fromEntries(Object.entries(stageMs).map(([k, b]) => [k, { n: b.n, avgMs: Math.round(b.totalMs / b.n) }])),
+        note: 'Measured from the lead row\'s saved time (source_created_at) to the worker\'s first claim, and to the journey\'s quoteReadyAt. Meta leads also wait on Meta\'s own sync before the row exists; that is not included.',
+      },
+      alerts, maxAttempts: MAX_ATTEMPTS,
+    }
+  }))
+  app.get(`${opsBase}/events`, ...guard, route(async (req) => {
+    let q = db.from('ai_lead_events').select('*').eq('business_id', req.businessId).order('created_at', { ascending: false }).limit(200)
+    if (req.query.state === 'dead') q = q.eq('state', 'failed').gte('attempts', MAX_ATTEMPTS)
+    else if (req.query.state) q = q.eq('state', String(req.query.state))
+    return { items: await unwrap(q) }
+  }))
+  app.post(`${opsBase}/events/:id/retry`, ...guard, route(async (req) => {
+    const rows = await unwrap(db.from('ai_lead_events').update({ state: 'pending', attempts: 0, next_attempt_at: new Date(now()).toISOString(), lease_until: null, lease_token: null, last_error: null, skip_reason: null }).eq('business_id', req.businessId).eq('id', req.params.id).in('state', ['failed', 'skipped']).select('id'))
+    if (!rows.length) throw fail('Event is not failed or skipped', 409)
+    await log(req.businessId, { automation: 'quote_generation', stage: 'lead_event_retried', actor: req.userId, summary: `Lead event ${req.params.id} queued again by staff` })
+    worker.wake()
+    return { ok: true }
+  }))
+  app.post(`${opsBase}/sweep`, ...guard, route(async () => ({ ok: true, woke: worker.wake() })))
+
+  // ---------- storeys: labels, evaluation, crew corrections ----------
+  const storeyTruth = (b) => {
+    const elevations = {}
+    for (const side of SIDES) { const v = b.elevations?.[side]; if (v != null && v !== '') { const n = Number(v?.levels ?? v); if (n >= 1 && n <= 4) elevations[side] = { levels: n, ...(v?.garageUnder ? { garageUnder: true } : {}), ...(v?.exposedBasement ? { exposedBasement: true } : {}) } } }
+    const levels = Object.values(elevations).map((e) => e.levels)
+    let classification = String(b.classification || '')
+    if (!classification && levels.length) classification = Math.max(...levels) !== Math.min(...levels) || Object.values(elevations).some((e) => e.exposedBasement || e.garageUnder) ? 'split_level' : Math.max(...levels) === 1 ? 'single_storey' : Math.max(...levels) === 2 ? 'two_storey' : 'three_plus'
+    if (!['single_storey', 'two_storey', 'three_plus', 'split_level'].includes(classification)) throw fail('classification must be single_storey, two_storey, three_plus or split_level, or give levels per side')
+    const maxExposed = levels.length ? Math.max(...levels) : classification === 'single_storey' ? 1 : classification === 'two_storey' ? 2 : classification === 'three_plus' ? 3 : Number(b.maxExposedLevels) || null
+    return { classification, elevations, maxExposedLevels: maxExposed, difficultAccess: Array.isArray(b.difficultAccess) ? b.difficultAccess.map(String).slice(0, 8) : [], notes: b.notes ? String(b.notes).slice(0, 500) : null }
+  }
+  app.get(`${base}/storeys/labels`, ...guard, route(async (req) => ({ items: await unwrap(db.from('ai_storey_labels').select('*').eq('business_id', req.businessId).order('created_at', { ascending: false }).limit(500)) })))
+  app.post(`${base}/storeys/labels`, ...guard, route(async (req) => {
+    const b = req.body || {}
+    if (!b.address) throw fail('Address is required')
+    const truth = storeyTruth(b)
+    const split = b.split === 'holdout' || b.split === 'development' ? b.split : hashSplit(b.address) === 'evaluation' ? 'holdout' : 'development'
+    const existing = await unwrap(db.from('ai_storey_labels').select('id,prediction').eq('business_id', req.businessId).eq('address', String(b.address).slice(0, 200)).maybeSingle())
+    const row = { business_id: req.businessId, address: String(b.address).slice(0, 200), property_type: b.propertyType ? String(b.propertyType).slice(0, 40) : truth.classification, split, truth, truth_source: ['crew_verified', 'staff_verified', 'customer_reported'].includes(b.truthSource) ? b.truthSource : 'staff_verified', verified_by: req.userId, verified_at: new Date(now()).toISOString(), source_job_id: b.sourceJobId || null, notes: b.notes ? String(b.notes).slice(0, 500) : null, updated_at: new Date(now()).toISOString(), lat: Number.isFinite(Number(b.lat)) ? Number(b.lat) : null, lng: Number.isFinite(Number(b.lng)) ? Number(b.lng) : null }
+    // The prediction is what Duet believed BEFORE this correction; never overwritten by a later label.
+    if (!existing?.prediction && b.prediction && typeof b.prediction === 'object') row.prediction = b.prediction
+    const saved = await unwrap(db.from('ai_storey_labels').upsert(row, { onConflict: 'business_id,address' }).select('*').single())
+    return { item: saved }
+  }))
+  app.post(`${base}/storeys/evaluate`, ...guard, route(async (req) => {
+    const split = req.body?.split === 'holdout' ? 'holdout' : 'development'
+    if (split === 'holdout' && req.body?.confirm !== 'HOLDOUT') throw fail('Type HOLDOUT to confirm: the holdout set is for a final check, not tuning')
+    const labels = await unwrap(db.from('ai_storey_labels').select('*').eq('business_id', req.businessId).eq('split', split))
+    const config = (await unwrap(db.from('businesses').select('pricing_config').eq('id', req.businessId).maybeSingle()))?.pricing_config || {}
+    const rows = []
+    for (const l of labels) {
+      let prediction = l.prediction || null
+      if (!prediction || req.body?.repredict === true) {
+        // Re-run the detector with the live providers and no customer answer: what Duet would have said cold.
+        try {
+          const a = await deps.assessor.run({ businessId: req.businessId, address: l.address, requested: ['house_wash'], customerAnswers: {} }).catch(() => ({ attributes: {}, lat: l.lat, lng: l.lng }))
+          prediction = await deps.storeys.assess({ lat: a.lat ?? l.lat, lng: a.lng ?? l.lng, attributes: a.attributes || {}, requested: ['house_wash'] })
+        } catch (e) { prediction = { classification: 'unknown', error: e.code || e.message, decision: { action: 'ask' } } }
+      }
+      const impact = storeyPriceImpact({ requested: ['house_wash'], lines: [{ service: 'house_wash', quantity: 60 }], pricingConfig: config, estimate: configuredEstimate })
+      rows.push({ address: l.address, property_type: l.property_type, truth: l.truth, prediction, requested: ['house_wash'], priceImpactPct: impact.pct })
+    }
+    const report = { ...scoreStoreys(rows), calibration: calibration(rows), split, pipelineVersion: STOREY_PIPELINE_VERSION, providers: { streetView: !!deps.streetView?.configured?.(), vision: !!h.assistant?.describeElevation && !!process.env.ANTHROPIC_API_KEY, linz: deps.linz.configured() } }
+    const saved = await unwrap(db.from('ai_validation_runs').insert({ business_id: req.businessId, split, pipeline_version: STOREY_PIPELINE_VERSION, finished_at: new Date(now()).toISOString(), sample_size: rows.length, report, created_by: req.userId }).select('id').single())
+    await log(req.businessId, { automation: 'property_measurement', stage: 'storey_evaluation', outcome: 'success', actor: req.userId, summary: `Storey evaluation (${split}): ${report.n} labels, ${report.firm} firm predictions, accuracy ${report.classificationAccuracyPct ?? 'n/a'}%, verdict ${report.verdict}` })
+    return { id: saved.id, report }
+  }))
+  // Crew close-out: actual storeys by side, access difficulty. Any staff member assigned to the job may record it.
+  app.post(`${base}/storeys/jobs/:jobId/correction`, requireBusiness, route(async (req) => {
+    const job = await unwrap(db.from('jobs').select('id,customer_id,assigned_to,details,customer:customers!jobs_customer_id_fkey(address,suburb)').eq('business_id', req.businessId).eq('id', req.params.jobId).maybeSingle())
+    if (!job) throw fail('Job not found', 404)
+    if (!['owner', 'manager'].includes(req.businessRole) && job.assigned_to !== req.userId) throw fail('Only staff assigned to this job can record it', 403)
+    const truth = storeyTruth({ ...req.body, classification: req.body?.classification })
+    const address = [job.customer?.address || job.details?.address, job.customer?.suburb || job.details?.suburb].filter(Boolean).join(', ')
+    if (!address) throw fail('The job has no address to label')
+    const journey = job.details?.duetJourneyId ? await unwrap(db.from('ai_journeys').select('data').eq('id', job.details.duetJourneyId).maybeSingle()) : null
+    const prediction = journey?.data?.assessment?.storeys || (journey?.data?.assessment?.attributes?.storeys ? { classification: journey.data.assessment.attributes.storeys.value === 1 ? 'single_storey' : journey.data.assessment.attributes.storeys.value === 2 ? 'two_storey' : 'three_plus', maxExposedLevels: journey.data.assessment.attributes.storeys.value, basis: journey.data.assessment.attributes.storeys.source } : null)
+    const existing = await unwrap(db.from('ai_storey_labels').select('id,prediction').eq('business_id', req.businessId).eq('address', address.slice(0, 200)).maybeSingle())
+    const row = { business_id: req.businessId, address: address.slice(0, 200), property_type: truth.classification, split: existing ? undefined : (hashSplit(address) === 'evaluation' ? 'holdout' : 'development'), truth, truth_source: 'crew_verified', verified_by: req.userId, verified_at: new Date(now()).toISOString(), source_job_id: job.id, notes: req.body?.accessNotes ? String(req.body.accessNotes).slice(0, 500) : null, updated_at: new Date(now()).toISOString() }
+    if (row.split === undefined) delete row.split
+    if (!existing?.prediction && prediction) row.prediction = prediction
+    const saved = await unwrap(db.from('ai_storey_labels').upsert(row, { onConflict: 'business_id,address' }).select('*').single())
+    // Staff-verified fact for future quotes at this address (strongest evidence tier).
+    const verifiedEvidence = Object.entries(truth.elevations).map(([side, e]) => ({ side, levels: e.levels, source: 'staff_verified', provider: 'crew_closeout', date: new Date(now()).toISOString().slice(0, 10), confidence: 1, garageUnder: !!e.garageUnder, exposedBasement: !!e.exposedBasement }))
+    if (!verifiedEvidence.length && truth.maxExposedLevels) verifiedEvidence.push({ levels: truth.maxExposedLevels, classification: truth.classification, source: 'staff_verified', provider: 'crew_closeout', date: new Date(now()).toISOString().slice(0, 10), confidence: 1 })
+    await db.from('ai_property_attributes').insert({ business_id: req.businessId, attribute: 'storeys_by_side', value: { ...truth, address, verifiedEvidence }, unit: 'storeys', status: 'measured', source: 'crew_closeout', captured_at: new Date(now()).toISOString().slice(0, 10), reliable_for: ['house_wash', 'windows', 'gutter', 'spider'] }).then(() => {}, () => {})
+    if (deps.cache?.markVerified) await deps.cache.markVerified({ businessId: req.businessId, key: deps.cache.key({ address }), by: req.userId, note: `storeys ${truth.classification}` }).catch(() => {})
+    await log(req.businessId, { automation: 'property_measurement', stage: 'storeys_corrected', outcome: 'info', actor: req.userId, job_id: job.id, summary: `Crew recorded ${truth.classification}${prediction ? ` (Duet had ${prediction.classification})` : ''} at ${address}`, detail: { assembled: assembleStoreys(verifiedEvidence) } })
+    return { item: saved, predictionWas: prediction }
   }))
 
   // ---------- worker ----------
@@ -318,7 +446,7 @@ export function installJourneyRoutes(app, h) {
     } catch (e) { console.warn('[AI journey worker]', e.code || e.message) } finally { running = false }
   }
 
-  return { engine, deps, tick, captureOutcomes, readinessFor }
+  return { engine, deps, tick, captureOutcomes, readinessFor, worker, converter }
 }
 
 function looksLikeCustomer(email) {

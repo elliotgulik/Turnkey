@@ -75,7 +75,14 @@ export function createSupabaseStorage(url, serviceRoleKey, { client } = {}) {
         .select('id, payload, created_at')
 
       if (error) throw error
+      // Leads the Duet worker already converted or currently holds are not for the tab to convert.
+      let held = new Set()
+      if (data?.length) {
+        const { data: ev } = await supabase.from('ai_lead_events').select('lead_id,state,lease_until').eq('source_table', 'leads').in('lead_id', data.map((r) => r.id))
+        held = new Set((ev || []).filter((e) => e.state === 'succeeded' || (e.state === 'running' && e.lease_until && Date.parse(e.lease_until) > Date.now())).map((e) => String(e.lead_id)))
+      }
       return (data ?? [])
+        .filter((row) => !held.has(String(row.id)))
         .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
         .map((row) => ({
           id: row.id,

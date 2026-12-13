@@ -68,6 +68,16 @@ export const TRIAGE_SCHEMA = {
   },
 }
 
+export const ELEVATION_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['house_visible', 'levels_visible', 'garage_under', 'exposed_basement', 'slope', 'confidence', 'notes'],
+  properties: {
+    house_visible: { type: 'boolean' }, levels_visible: { type: ['integer', 'null'], minimum: 1, maximum: 4 },
+    garage_under: { type: 'boolean' }, exposed_basement: { type: 'boolean' },
+    slope: { type: ['string', 'null'], enum: ['flat', 'gentle', 'steep', null] },
+    confidence: { type: 'number', minimum: 0, maximum: 1 }, notes: { type: 'string' },
+  },
+}
 export const AERIAL_SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['roof_material', 'roof_complexity', 'driveway_area_m2', 'driveway_surface', 'deck_area_m2', 'fence_visible_m', 'tree_cover_pct', 'pool', 'slope', 'confidence', 'notes'],
@@ -274,7 +284,23 @@ Use the conversation history and context only to understand the newest message. 
     return JSON.parse(response.content.filter((b) => b.type === 'text').map((b) => b.text).join(''))
   }
 
-  return { triage, draft, compose, describeProperty, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
+  /**
+   * Read ONE ground-level view (Street View or a customer photo) for exposed levels on the side facing the camera.
+   * Counts window rows and floor divisions; roof ridges and gables are not floors. Unknown stays null.
+   */
+  async function describeElevation({ image, heading = null, distanceM = null, date = null }) {
+    const response = await api().beta.messages.create({
+      model, max_tokens: 800, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: ELEVATION_SCHEMA } },
+      system: 'You read one street-level photo of a residential property for an exterior-cleaning quote. Report only what is visible on the elevation facing the camera. Count exposed levels from window rows and floor divisions; a roof ridge, gable or dormer is NOT an extra floor. Note a garage under the house, an exposed basement, and the ground slope. If the house is obscured or not clearly the subject, set house_visible false and levels_visible null. Never infer the unseen sides.',
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.buffer.toString('base64') } }, { type: 'text', text: `Camera heading towards the house: ${heading ?? 'unknown'}°. Distance: ${distanceM ?? 'unknown'} m. Imagery date: ${date || 'unknown'}.` }] }],
+    })
+    if (response.stop_reason !== 'end_turn' && response.stop_reason !== 'stop_sequence') throw Object.assign(new Error('Vision read failed'), { code: 'AI_VISION_' + String(response.stop_reason).toUpperCase() })
+    const r = JSON.parse(response.content.filter((b) => b.type === 'text').map((b) => b.text).join(''))
+    return { houseVisible: r.house_visible, levelsVisible: r.levels_visible, garageUnder: r.garage_under, exposedBasement: r.exposed_basement, slope: r.slope, confidence: r.confidence, note: r.notes }
+  }
+
+  return { triage, draft, compose, describeProperty, describeElevation, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
 }
 
 function normaliseReply(r, journey) {

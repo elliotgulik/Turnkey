@@ -29,7 +29,7 @@ async function pageAll(build, size = 1000, cap = 50000) {
   return rows
 }
 
-export function installAiAutomation(app, { db, requireBusiness, readServiceM8List = null, emailAssistant = null, now = () => Date.now(), startWorkers = true, weatherFetch = undefined, getValidAccessToken = null, gmail = null, salesPlatform = null, frontendOrigin = undefined, journeyDeps = null }) {
+export function installAiAutomation(app, { db, requireBusiness, readServiceM8List = null, emailAssistant = null, now = () => Date.now(), startWorkers = true, weatherFetch = undefined, getValidAccessToken = null, gmail = null, salesPlatform = null, frontendOrigin = undefined, journeyDeps = null, sendNotification = null, workerPollMs = undefined }) {
   const assistant = emailAssistant || createEmailAssistant()
   const weatherProviders = new Map()
   async function weatherFor(businessId) {
@@ -616,9 +616,11 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       }
     } catch (e) { console.warn('[AI email worker]', e.code || e.message) } finally { ticking = false }
   }
-  const journeys = installJourneyRoutes(app, { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, deps: journeyDeps })
+  const journeys = installJourneyRoutes(app, { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, sendNotification, workerPollMs, deps: journeyDeps })
   let timer = null
-  if (startWorkers) { timer = setInterval(() => journeys.tick(), 120000); timer.unref?.() }
+  // Inbound email triage keeps its two-minute poll; lead events and due journeys run on the durable worker
+  // (outbox claims, leases, immediate wake from the DB trigger, 15 s recovery poll).
+  if (startWorkers) { timer = setInterval(() => journeys.tick(), 120000); timer.unref?.(); journeys.worker.start() }
 
-  return { tick, triageEmail, runImport, recommend, journeys, stop: () => timer && clearInterval(timer) }
+  return { tick, triageEmail, runImport, recommend, journeys, worker: journeys.worker, stop: () => { if (timer) clearInterval(timer); journeys.worker.stop() } }
 }

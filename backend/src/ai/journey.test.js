@@ -401,3 +401,43 @@ test('an enquiry that mentions a different bill payer flags the ServiceM8 contac
   assert.equal(journey.data.handoff.contactReview.reason, 'property manager')
   assert.ok(h.logs.some((l) => l.stage === 'servicem8_contact_review'))
 })
+
+// ---------- durable intake rules (13 Dec 2026) ----------
+test('a lead whose address has no street number is asked for the full address immediately, before any measuring', async () => {
+  const h = harness()
+  let assessed = 0
+  h.deps.assess.run = async () => { assessed++; return { attributes: {}, quantities: {}, unknowns: [], lat: null, lng: null, propertyMatch: { ambiguous: false } } }
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-d', email: 'murti@example.com', name: 'Murti Shah', address: 'Drury', requested: ['house_wash'], source: 'meta', leadEventId: 'ev1', leadSavedAt: '2026-12-13T07:40:06Z', processingStartedAt: '2026-12-13T07:40:08Z' })
+  assert.equal(journey.state, 'awaiting_info')
+  assert.equal(journey.data.questions.asked[0].key, 'property_address')
+  assert.match(journey.data.questions.asked[0].question, /full street address/)
+  assert.equal(assessed, 0, 'nothing measured without a street address')
+  assert.equal(journey.data.metrics.leadSavedAt, '2026-12-13T07:40:06Z')
+  assert.equal(journey.data.lead.eventId, 'ev1')
+})
+
+test('unknown storeys on a storey-priced service ask the exact clarification question and never price as single storey', async () => {
+  const h = harness({ triages: { e9: { category: 'general', confidence: 0.9, summary: 'two storey', escalations: [], extracted: {}, answers: { storeys: 'two storey all round' } } } })
+  h.deps.assess.run = async ({ requested }) => ({ attributes: {}, quantities: { house_wash: { quantity: 62, unit: 'm', status: 'measured', uncertaintyPct: 6 } }, unknowns: [], lat: -36.9, lng: 174.9, propertyMatch: { ambiguous: false } })
+  const built = []
+  const origBuild = h.deps.quote.build
+  h.deps.quote.build = async (p) => { built.push(p.storeys); return origBuild(p) }
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-s', email: 'a@example.com', name: 'Alesha', address: '106 Nelson Street, Howick', requested: ['house_wash'] })
+  assert.equal(journey.state, 'awaiting_info')
+  assert.equal(journey.data.questions.asked[0].key, 'storeys')
+  assert.equal(journey.data.questions.asked[0].question, 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.')
+  assert.deepEqual(built, [], 'no price built with storeys unknown')
+  // customer answers "two storey"; the per-elevation assessor is on
+  h.deps.storeys = { assess: async ({ customerAnswer }) => customerAnswer ? { classification: 'two_storey', maxExposedLevels: 2, unseenSides: [], sources: ['customer'], verified: false, basis: 'customer', decision: { action: 'proceed' } } : { classification: 'unknown', maxExposedLevels: null, unseenSides: ['front', 'rear', 'left', 'right'], sources: [], decision: { action: 'ask' } } }
+  await h.engine.onInboundEmail('biz', { ...h.email('e9'), from_address: 'a@example.com', thread_id: 'thr-' + journey.id })
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(built.at(-1), 2)
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported', 'customer answers stay customer-reported')
+})
+
+test('a driveway-only enquiry does not wait on storeys', async () => {
+  const h = harness()
+  h.deps.assess.run = async () => ({ attributes: {}, quantities: { driveway: { quantity: 80, unit: 'm2', status: 'measured', uncertaintyPct: 8 } }, unknowns: [], lat: -36.9, lng: 174.9, propertyMatch: { ambiguous: false } })
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-dw', email: 'd@example.com', name: 'Dee', address: '5 Test Road, Howick', requested: ['driveway'] })
+  assert.equal(journey.state, 'quote_sent')
+})

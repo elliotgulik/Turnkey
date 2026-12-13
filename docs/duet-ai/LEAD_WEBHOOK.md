@@ -1,5 +1,10 @@
 # Duet AI: instant lead intake
 
+> Superseded in part by `BACKGROUND_WORKER.md` (18 Dec 2026 migration): the
+> trigger now writes an `ai_lead_events` outbox row on `public.leads` as well as
+> `public.jobs`, and the webhook only wakes the worker. The setup below still
+> applies; the same `ai_lead_webhooks` row supplies the wake secret.
+
 New leads from the booking page, Wix and Meta all end up as a `jobs` row with
 `status = 'new'`. Until now Duet only saw them when a person opened the lead,
 or the two-minute email worker happened to look. This change makes the

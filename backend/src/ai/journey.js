@@ -26,6 +26,10 @@ export const CUSTOMER_NUDGE_DAYS = 3
 export const CUSTOMER_GIVE_UP_DAYS = 14
 
 const REQUIRED_FOR_QUOTE = ['property_address', 'services']
+/** A quotable address has a street number: 'Drury' or 'Nelson Street' alone is asked about, never guessed around (rule from Elliot, 13 Dec 2026). */
+export function hasStreetAddress(a) { return /\d/.test(String(a || '')) }
+const STOREY_QUESTION = 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.'
+const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
 
 /**
  * @typedef {object} Journey
@@ -226,6 +230,8 @@ export function createJourneyEngine(deps) {
     if (lead.address && !f.property_address) f.property_address = lead.address
     if (lead.notes && !f.special_instructions) f.special_instructions = lead.notes
     if (lead.requested?.length) data(j).requested = uniq([...(data(j).requested || []), ...lead.requested])
+    data(j).lead = { ...(data(j).lead || {}), jobId: lead.id || null, eventId: lead.leadEventId || null, source: lead.source || null }
+    data(j).metrics = { ...(data(j).metrics || {}), leadSavedAt: lead.leadSavedAt || lead.submittedAt || null, processingStartedAt: lead.processingStartedAt || iso() }
     data(j).lastTriage = { category: 'quote_request', confidence: 1, summary: `Lead asked for ${(lead.requested || []).join(', ') || 'unspecified services'}`, escalations: [], at: iso() }
     if (!email) {
       await save(j)
@@ -374,8 +380,8 @@ export function createJourneyEngine(deps) {
       else if (r.customer) { f.name ||= r.customer.name; f.phone ||= r.customer.phone; if (!f.property_address && r.customer.address) { f.property_address = r.customer.address; f.addressFromRecord = true } }
     }
     if (!data(j).requested?.length && !data(j).lastTriage) { await save(j, { waiting_on: 'system' }); return }
-    const missing = REQUIRED_FOR_QUOTE.filter((k) => (k === 'services' ? !data(j).requested?.length : !f[k]))
-    if (missing.length) return askCustomer(j, missing.map((m) => ({ key: m, why: 'needed to prepare a quote' })))
+    const missing = REQUIRED_FOR_QUOTE.filter((k) => (k === 'services' ? !data(j).requested?.length : k === 'property_address' ? !hasStreetAddress(f[k]) : !f[k]))
+    if (missing.length) return askCustomer(j, missing.map((m) => ({ key: m, why: m === 'property_address' && f.property_address ? 'the address given has no street number' : 'needed to prepare a quote', question: m === 'property_address' ? 'What is the full street address of the property (number, street and suburb)?' : undefined })))
     await setState(j, 'assessing', { waiting_on: null })
   }
 
@@ -421,14 +427,37 @@ export function createJourneyEngine(deps) {
     const requested = data(j).requested || []
     const answers = data(j).questions.pendingAnswers || {}
     data(j).questions.pendingAnswers = null
-    const a = await deps.assess.run({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, address: f.property_address, requested, customerAnswers: { ...f, ...answers }, photos: f.photos || [] })
-    data(j).assessment = { id: a.assessmentId || null, at: iso(), attributes: a.attributes, quantities: a.quantities, lat: a.lat, lng: a.lng, unknowns: a.unknowns, sources: a.sources, propertyMatch: a.propertyMatch }
-    if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
-    if (a.unknowns?.length) {
-      const askable = a.unknowns.filter((u) => u.ask)
-      if (askable.length && data(j).questions.rounds < MAX_QUESTION_ROUNDS) return askCustomer(j, askable.map((u) => ({ key: u.attribute, why: u.why, ask: u.ask, question: u.question })))
-      return escalate(j, `Property cannot be assessed reliably: ${a.unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
+    const t0 = now()
+    const key = deps.cache?.key ? deps.cache.key({ address: f.property_address }) : null
+    let a = null, reused = false
+    if (key && deps.cache?.findReusable && !data(j).scopeChangedAt && !Object.keys(answers).length) {
+      const reuse = await deps.cache.findReusable({ businessId: j.business_id, key, requested }).catch(() => ({ hit: false }))
+      if (reuse.hit) { const row = reuse.row; a = { assessmentId: row.id, attributes: row.attributes, quantities: row.quantities, lat: row.lat, lng: row.lng, unknowns: [], sources: ['property_cache'], propertyMatch: { ambiguous: false }, cached: true }; reused = true }
     }
+    if (!a) a = await deps.assess.run({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, address: f.property_address, requested, customerAnswers: { ...f, ...answers }, photos: f.photos || [] })
+    // Storeys per elevation (imagery, records, customer answer); never defaults to single storey.
+    let storeys = null
+    if (deps.storeys?.assess) {
+      storeys = await deps.storeys.assess({ lat: a.lat, lng: a.lng, attributes: a.attributes || {}, answers: { ...f, ...answers }, customerAnswer: answers.storeys ?? f.storeys ?? null, requested, verified: f.storeysVerified || [] }).catch((e) => ({ classification: 'unknown', unseenSides: ['front', 'rear', 'left', 'right'], sources: [], error: e.code || e.message, decision: { action: 'ask', question: STOREY_QUESTION, why: 'storey assessment failed' } }))
+      if (storeys.classification !== 'unknown' && storeys.maxExposedLevels != null && !(a.attributes?.storeys?.value >= 1 && a.attributes.storeys.status === 'measured')) {
+        a.attributes = { ...(a.attributes || {}), storeys: { value: storeys.maxExposedLevels, unit: 'storeys', status: storeys.verified ? 'measured' : storeys.sources.includes('customer') && !storeys.sources.includes('imagery') ? 'customer_reported' : 'inferred', source: storeys.basis || storeys.sources[0] || 'storeys', evidence: { classification: storeys.classification, unseenSides: storeys.unseenSides } } }
+        a.unknowns = (a.unknowns || []).filter((u) => u.attribute !== 'storeys')
+      }
+    }
+    data(j).assessment = { id: a.assessmentId || null, at: iso(), attributes: a.attributes, quantities: a.quantities, lat: a.lat, lng: a.lng, unknowns: a.unknowns, sources: a.sources, propertyMatch: a.propertyMatch, reused, storeys }
+    data(j).timings = { ...(data(j).timings || {}), assess: { ms: now() - t0, reused, at: iso() } }
+    if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
+    const unknowns = [...(a.unknowns || [])]
+    if (unknowns.some((u) => !u.ask)) return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
+    const storeyKnown = a.attributes?.storeys?.value >= 1
+    if (!storeyKnown && requested.some((s) => STOREY_SENSITIVE.includes(s)) && !unknowns.some((u) => u.attribute === 'storeys')) unknowns.push({ attribute: 'storeys', why: storeys?.decision?.why || 'storeys unknown', ask: 'question', question: STOREY_QUESTION })
+    for (const u of unknowns) if (u.attribute === 'storeys') u.question = STOREY_QUESTION
+    if (unknowns.length) {
+      const askable = unknowns.filter((u) => u.ask)
+      if (askable.length && data(j).questions.rounds < MAX_QUESTION_ROUNDS) return askCustomer(j, askable.map((u) => ({ key: u.attribute, why: u.why, ask: u.ask, question: u.question })))
+      return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
+    }
+    if (!reused && key && deps.cache?.save && a.assessmentId !== undefined) await deps.cache.save({ businessId: j.business_id, key, address: f.property_address, assessment: a, measurementSource: a.evidence?.outlineSource || a.sources?.[0] || 'assessor', imageryDate: a.evidence?.captureDate || null, evidenceHash: a.evidence?.hash || 'none', confidence: null, scope: requested }).catch(() => null)
     await setState(j, 'quoting', { waiting_on: null })
   }
 
@@ -436,8 +465,13 @@ export function createJourneyEngine(deps) {
     const a = data(j).assessment
     const f = data(j).facts
     const lines = (data(j).requested || []).map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
-    const q = await deps.quote.build({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, lines, storeys: a.attributes?.storeys?.value ?? f.storeys ?? 1, access: a.attributes?.access?.value || f.access || 'standard', roofComplexity: a.attributes?.roof_complexity?.value, lat: a.lat, lng: a.lng })
+    const storeysKnown = a.attributes?.storeys?.value ?? (Number(f.storeys) >= 1 ? Number(f.storeys) : null)
+    if (storeysKnown == null && (data(j).requested || []).some((s) => STOREY_SENSITIVE.includes(s))) return escalate(j, 'Storeys are unknown and the price depends on them; Duet does not assume single storey', { key: 'storeys' })
+    const tq = now()
+    const q = await deps.quote.build({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, lines, storeys: storeysKnown ?? 1, access: a.attributes?.access?.value || f.access || 'standard', roofComplexity: a.attributes?.roof_complexity?.value, lat: a.lat, lng: a.lng })
     data(j).quote = { ...q, at: iso() }
+    data(j).timings = { ...(data(j).timings || {}), price: { ms: now() - tq, at: iso() } }
+    data(j).metrics = { ...(data(j).metrics || {}), quoteReadyAt: iso() }
     if (!q.ok) return escalate(j, q.reason || 'Quote could not be produced automatically', { key: 'quote', kind: 'pricing_anomaly', quote: q })
     const esc = []
     if (q.belowMinimum) esc.push('below_minimum_margin')
@@ -468,7 +502,7 @@ export function createJourneyEngine(deps) {
         return { ...sent, ...rec }
       },
     })
-    if (performed) await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
+    if (performed) { data(j).metrics = { ...(data(j).metrics || {}), quoteSentAt: iso() }; await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) }) }
   }
 
   async function stepQuoteSent(j) {
@@ -643,24 +677,27 @@ export function createJourneyEngine(deps) {
   async function tick(businessId, limit = 20) {
     const due = await store.dueJourneys(businessId, iso(), limit)
     const out = []
-    for (const j of due) {
-      if (j.waiting_on === 'customer' && !['awaiting_info', 'slots_offered', 'quote_sent'].includes(j.state)) { await save(j, { next_action_at: null }); continue }
-      if (j.state === 'quote_sent' && j.quote_id) {
-        const status = await deps.records.quoteStatus({ businessId, quoteId: j.quote_id })
-        if (status === 'accepted') { const accepted = await onQuoteAccepted(j.id); await trackHandoffs(accepted || j); out.push(j.id); continue }
-        if (status === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); continue }
-      }
-      await advance(j)
-      await trackHandoffs(j)
-      out.push(j.id)
-    }
+    for (const j of due) if (await tickOne(j)) out.push(j.id)
     return out
+  }
+  /** One due journey (the durable worker claims rows with a lease and calls this per row). */
+  async function tickOne(j) {
+    const businessId = j.business_id
+    if (j.waiting_on === 'customer' && !['awaiting_info', 'slots_offered', 'quote_sent'].includes(j.state)) { await save(j, { next_action_at: null }); return false }
+    if (j.state === 'quote_sent' && j.quote_id) {
+      const status = await deps.records.quoteStatus({ businessId, quoteId: j.quote_id })
+      if (status === 'accepted') { const accepted = await onQuoteAccepted(j.id); await trackHandoffs(accepted || j); return true }
+      if (status === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); return false }
+    }
+    await advance(j)
+    await trackHandoffs(j)
+    return true
   }
 
   /** The lead's own job, when the journey started from one, so the quote lands on it rather than on a new job. */
   function leadJobId(j) { return j.channel === 'web_lead' ? (data(j).lead?.jobId || j.job_id || null) : null }
 
-  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, advance, tick, STATES }
+  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, advance, tick, tickOne, STATES }
 }
 
 // ---------- small pure helpers ----------

@@ -10,7 +10,8 @@ import { createHandoffSync } from './handoffSync.js'
 import { createLinz } from './linz.js'
 import { createAssessor, SERVICE_TOLERANCE_PCT } from './propertyAssessment.js'
 import { createArcgisOutlines, createOverpassOutlines, createNominatimGeocoder } from './outlineProviders.js'
-import { createPropertyCache } from './propertyCache.js'
+import { createPropertyCache, propertyKey } from './propertyCache.js'
+import { createStoreyAssessor, createStreetViewProvider } from './storeys.js'
 import { createQuoteWorkflow, runContext } from './quoteWorkflow.js'
 import { createTracedFetch, createRateLimiter } from './concurrency.js'
 import { createValidation } from './validation.js'
@@ -48,7 +49,9 @@ export function createJourneyDeps(o) {
   const outlines = o.outlines || [createArcgisOutlines({ fetchImpl }), createOverpassOutlines({ fetchImpl })]
   const geocoder = o.geocoder === undefined ? createNominatimGeocoder({ fetchImpl }) : o.geocoder
   const assessor = createAssessor({ db, linz, vision, now, validation, outlines, geocoder })
-  const cache = createPropertyCache({ db, now })
+  const cache = { ...createPropertyCache({ db, now }), key: propertyKey }
+  const streetView = o.streetView === undefined ? createStreetViewProvider({ fetchImpl }) : o.streetView
+  const storeys = o.storeys || createStoreyAssessor({ streetView, vision: assistant.describeElevation ? assistant : null, now })
   validation.assessor = assessor
   const records = createRecords({ db, frontendOrigin: o.frontendOrigin, now })
   const outbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
@@ -220,7 +223,7 @@ export function createJourneyDeps(o) {
   const workflow = o.workflow || createQuoteWorkflow({ db, now, assess: assessor, cache, quote, records: { createQuote: records.createQuote }, handoff, readList: o.salesPlatform?.readList, settingsMap })
 
   return {
-    store, log, gate, approvals, triage, compose, now, workflow, cache,
+    store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
     email: outbound, slots, booking, validation, assessor, linz, outbound,

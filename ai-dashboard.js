@@ -24,7 +24,7 @@
   function el() { return document.getElementById('view-ai') }
 
   function shell() {
-    const tabs = [['overview', 'Overview'], ['journeys', 'Enquiries'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['activation', 'Go live'], ['quote', 'Quote check']]
+    const tabs = [['overview', 'Overview'], ['journeys', 'Enquiries'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['activation', 'Go live'], ['operations', 'Operations'], ['quote', 'Quote check']]
     el().innerHTML = `
       <div class="ai-page">
         <header class="ai-head">
@@ -52,6 +52,7 @@
       else if (state.tab === 'approvals') await renderApprovals(body)
       else if (state.tab === 'activity') await renderActivity(body)
       else if (state.tab === 'ml') await renderMl(body)
+      else if (state.tab === 'operations') await renderOperations(body)
       else renderQuote(body)
     } catch (e) {
       body.innerHTML = `<div class="ai-empty"><p><strong>Duet AI isn't available yet.</strong></p><p class="ai-muted">${esc(e.message)}</p><p class="ai-muted">If this is a new install, the database migration and backend deploy for Duet AI still need to be applied.</p></div>`
@@ -373,6 +374,27 @@
   }
 
   // ---------- activity ----------
+  // ---------- operations: the background worker, its queue and measured latency ----------
+  const ms = (v) => (v == null ? '—' : v < 1000 ? `${v} ms` : v < 60000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v / 60000)} min`)
+  async function renderOperations(body) {
+    const [st, ev] = await Promise.all([api('/worker/status'), api('/worker/events')])
+    const q = st.queue, l = st.latency
+    body.innerHTML = `
+      ${st.alerts.length ? `<div class="ops-alerts">${st.alerts.map((a) => `<p class="ops-alert ops-alert-${esc(a.level)}"><strong>${esc(a.code.replace(/_/g, ' '))}</strong> ${esc(a.message)}</p>`).join('')}</div>` : '<p class="ops-ok">No alerts. The worker is reporting and nothing is waiting.</p>'}
+      <div class="ops-grid">
+        <section class="ops-card"><h3>Workers</h3>${st.workers.length ? st.workers.map((w) => `<p><strong>${esc(w.host)}</strong> <span class="ai-muted">${esc(w.version)} · started ${esc(when(w.startedAt))} · last beat ${esc(when(w.lastBeatAt))}</span><br><span class="ai-muted">claimed ${w.stats?.claimed ?? 0} · done ${w.stats?.succeeded ?? 0} · failed ${w.stats?.failed ?? 0} · skipped ${w.stats?.skipped ?? 0}</span></p>`).join('') : '<p class="ai-muted">No worker has reported in the last hour.</p>'}</section>
+        <section class="ops-card"><h3>Queue</h3><table class="ops-kv"><tr><td>Waiting</td><td>${q.pending}</td></tr><tr><td>Running</td><td>${q.running}</td></tr><tr><td>Oldest waiting</td><td>${q.oldestPendingAgeSec == null ? '—' : esc(ms(q.oldestPendingAgeSec * 1000))}</td></tr><tr><td>Needs attention</td><td>${q.dead}</td></tr><tr><td>Done (7 days)</td><td>${q.succeeded7d}</td></tr><tr><td>Skipped (7 days)</td><td>${q.skipped7d}</td></tr></table></section>
+        <section class="ops-card"><h3>Measured latency</h3><table class="ops-kv"><tr><td>Lead saved → processing started (p50 / p95)</td><td>${esc(ms(l.leadSavedToProcessingStartMs.p50))} / ${esc(ms(l.leadSavedToProcessingStartMs.p95))}</td></tr><tr><td>Started within 5 s</td><td>${l.leadSavedToProcessingStartMs.within5sPct == null ? '—' : esc(l.leadSavedToProcessingStartMs.within5sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToProcessingStartMs.n})</span></td></tr><tr><td>Lead saved → quote ready (p50 / p95)</td><td>${esc(ms(l.leadSavedToQuoteReadyMs.p50))} / ${esc(ms(l.leadSavedToQuoteReadyMs.p95))}</td></tr><tr><td>Quote ready within 60 s</td><td>${l.leadSavedToQuoteReadyMs.within60sPct == null ? '—' : esc(l.leadSavedToQuoteReadyMs.within60sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToQuoteReadyMs.n})</span></td></tr>${Object.entries(l.stages || {}).map(([k, v]) => `<tr><td>Stage: ${esc(k)}</td><td>${esc(ms(v.avgMs))} <span class="ai-muted">avg, n=${v.n}</span></td></tr>`).join('')}</table><p class="ai-muted">${esc(l.note)}</p></section>
+      </div>
+      <section class="ops-card"><h3>Recent lead events</h3>
+        <p><button class="btn ghost" data-ops-sweep>Run a sweep now</button></p>
+        <div class="ai-table"><table><thead><tr><th>When</th><th>Source</th><th>Origin</th><th>State</th><th>Attempts</th><th>Detail</th><th></th></tr></thead><tbody>
+        ${ev.items.map((e) => `<tr><td>${esc(when(e.created_at))}</td><td>${esc(e.source || '')}</td><td>${esc(e.origin)}</td><td><span class="ops-pill ops-pill-${esc(e.state)}">${esc(e.state)}${e.state === 'failed' && e.attempts >= st.maxAttempts ? ' (stopped)' : ''}</span></td><td>${e.attempts}</td><td class="ai-muted">${esc(e.last_error || e.skip_reason || (e.journey_id ? 'journey ' + e.journey_id.slice(0, 8) : ''))}</td><td>${['failed', 'skipped'].includes(e.state) ? `<button class="btn ghost" data-ops-retry="${esc(e.id)}">Retry</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="ai-muted">No lead events yet.</td></tr>'}
+        </tbody></table></div></section>`
+    body.querySelector('[data-ops-sweep]').addEventListener('click', async () => { await post('/worker/sweep'); render() })
+    body.querySelectorAll('[data-ops-retry]').forEach((b) => b.addEventListener('click', async () => { await post(`/worker/events/${encodeURIComponent(b.dataset.opsRetry)}/retry`); render() }))
+  }
+
   async function renderActivity(body) {
     const f = state.activityFilter ? `&automation=${encodeURIComponent(state.activityFilter)}` : ''
     const { items } = await api(`/api/ai/activity?limit=100${f}`)
