@@ -52,12 +52,15 @@ What this means for Duet AI quoting:
 - The pricing engine now supports a per-service **per-visit base** and
   **minimum** (Settings -> Pricing, saved as pricing_config.lineCharges), so
   a line prices as base + qty x rate, floored at the minimum. Elliot's rate
-  for house wash is $3-$3.50/m; refitting the base to that gives $250 base +
-  $3.25/m (two storey x1.2 on the rate): 60 m -> $445, 90 m -> $543, median
-  error $63 on the 71 invoices, about the same fit as the free linear fit.
-  Roof treatment: $230 base + $0.36/m2 with a $280 minimum. Agreed with
-  Elliot 13 Dec 2026 as the values to enter in the Pricing tab once this
-  branch is deployed; nothing is set in the live config yet.
+  for house wash is $3-$3.50/m; refitting the base to that on the 71
+  invoices gave $250 base + $3.25/m (median error $63). The wider quote study
+  (SERVICE_PRICE_STUDY.md, Oct-Dec 2026 quotes) moved the base to **$275 +
+  $3.25/m** (two storey x1.2 on the rate): 60 m -> $470, 90 m -> $568, median
+  error $56, since prices rose through 2026 and $250 sat $44 under current
+  quotes. Roof treatment: $230 base + $0.36/m2 with a $280 minimum. Agreed
+  with Elliot 13 Dec 2026 ($275 chosen over $250 the same day) as the values
+  to enter in the Pricing tab once this branch is deployed; nothing is set in
+  the live config yet.
 
 ## House wash: price vs perimeter (sorted by $/m)
 

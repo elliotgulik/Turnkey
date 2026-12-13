@@ -354,7 +354,7 @@ test('quote benchmark scores a pricing_config against Nova quotes without custom
   const defaults = scoreConfig({})
   const nova = scoreConfig({
     rates: { housewash: 3.25, rooftreatment: 0.36 },
-    lineCharges: { housewash: { base: 250, min: 0 }, rooftreatment: { base: 230, min: 280 }, windows: { base: 0, min: 200 } },
+    lineCharges: { housewash: { base: 275, min: 0 }, rooftreatment: { base: 230, min: 280 }, windows: { base: 0, min: 200 } },
   })
   // engine defaults price house washes far below and roofs far above Nova's quotes
   assert.ok(defaults.services.housewash.medianAbsError > 100)

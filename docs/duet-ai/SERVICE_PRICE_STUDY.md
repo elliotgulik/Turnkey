@@ -97,7 +97,7 @@ with `pricingBenchmark.js` on Oct-Dec rows:
 
 | Service | Rate | Base per visit | Minimum | n | Median error | Within $50 | Notes |
 |---|---|---|---|---|---|---|---|
-| House wash | $3.25/m perimeter | $275 | - | 113 | $56 | 46% | storey multiplier x1.2 on the rate as now; 13 Dec agreed value was $250 base (error $63, prices $44 under current quotes) |
+| House wash | $3.25/m perimeter | $275 | - | 113 | $56 | 46% | storey multiplier x1.2 on the rate as now; **agreed by Elliot 13 Dec 2026**, replacing the earlier $250 base (error $63, prices $44 under current quotes) |
 | Roof treatment | $0.30/m2 footprint | $255 | $280 | 35 | $40 | 57% | 13 Dec agreed $230 + $0.36/m2 scores $32 median but 51% within $50 |
 | Exterior windows | - | - | $200 flat | 46 | $20 | 87% | consider $180 to lift the 26% win rate at $200-249 |
 | Gutters | - | - | $150 flat | 17 | $40 | 76% | range $100-230 |
