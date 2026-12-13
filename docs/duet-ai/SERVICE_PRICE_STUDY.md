@@ -136,3 +136,25 @@ Caveats: ServiceM8 line names were mapped to services by hand; four
 townhouse or multi-unit jobs, rural, UK/US geocodes, two-sides-only and
 bottom-level-only lines are excluded from the fits via the `note` field. OSM
 outlines are ground floor only. Open quotes may still convert.
+
+## Quote workflow (Elliot, 13 Dec 2026)
+
+The target Duet flow for a new lead:
+
+1. Geocode the address from the TurnKey lead (LINZ address search, OSM
+   fallback) and measure the building outline (perimeter, footprint).
+2. Count storeys. OSM has no levels for almost every Auckland house; the
+   working method is the Google Earth 3D (photogrammetry) view of the
+   property, where a side elevation shows the floors. Floor area from a
+   property record divided by footprint is a cross-check (1.4x or more means
+   two levels on at least part of the house).
+3. Fill out the quote lines from the agreed Pricing-tab values (house wash
+   $275 + $3.25/m, x1.2 rate for two storeys; roof $230 + $0.36/m2 min $280;
+   flat prices for windows, gutters, spider, deck, driveway).
+4. Create the quote job in ServiceM8 with the full client card and the
+   billing lines.
+5. Send the quote from ServiceM8 (Send Quote, never a plain email).
+
+Worked example 13 Dec 2026: rear unit at a Forrest Hill crescent, 158 m2
+footprint, 58.6 m perimeter, 230 m2 floor area, two storeys confirmed in
+Google Earth 3D -> house wash $505, roof $287, windows $200, gutters $150.
