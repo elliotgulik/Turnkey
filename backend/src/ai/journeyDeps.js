@@ -6,6 +6,7 @@ import { gateAction } from './automationPolicy.js'
 import { createOutbound } from './outbound.js'
 import { createRecords } from './quoteRecord.js'
 import { createBookingWriter } from './sm8Booking.js'
+import { createHandoffSync } from './handoffSync.js'
 import { createLinz } from './linz.js'
 import { createAssessor, SERVICE_TOLERANCE_PCT } from './propertyAssessment.js'
 import { createValidation } from './validation.js'
@@ -24,7 +25,7 @@ const LABEL = Object.fromEntries(Object.entries(SERVICES || {}).map(([k, v]) => 
  * @param {Function} o.globalControls, o.settingsMap, o.log, o.enqueueApproval  aiRoutes helpers
  * @param {Function} o.getValidAccessToken
  * @param {object} o.gmail         providers/gmail.js
- * @param {object} o.salesPlatform { request, connection, readList }
+ * @param {object} o.salesPlatform { request, connection, readList, queueHandoff, handoffStatus }
  */
 export function createJourneyDeps(o) {
   const { db, assistant, recommend, globalControls, settingsMap, log, enqueueApproval, now = () => Date.now() } = o
@@ -36,6 +37,8 @@ export function createJourneyDeps(o) {
   const records = createRecords({ db, frontendOrigin: o.frontendOrigin, now })
   const outbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
   const booking = o.booking || createBookingWriter({ db, sm8: o.salesPlatform, now })
+  // TurnKey's own ServiceM8 transfer (queueHandoff/handoffStatus on the sales platform), never a parallel export.
+  const handoff = o.handoff || createHandoffSync({ sm8: o.salesPlatform })
   const weatherProviders = new Map()
   async function weatherFor(businessId) {
     if (!weatherProviders.has(businessId)) weatherProviders.set(businessId, createWeatherProvider({ settings: await weatherSettingsFor(db, businessId), fetchImpl: o.weatherFetch, now }))
@@ -201,7 +204,7 @@ export function createJourneyDeps(o) {
   return {
     store, log, gate, approvals, triage, compose, now,
     identity: { resolveCustomer: records.resolveCustomer },
-    assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, ensureHandoff: records.ensureHandoff },
+    assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
     email: outbound, slots, booking, validation, assessor, linz, outbound,
     todayNz: () => nzDateString(new Date(now())),
     recordSpend, monthSpend,

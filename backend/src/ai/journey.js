@@ -19,6 +19,8 @@
 
 export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'assessing', 'quoting', 'quote_sent', 'accepted', 'slots_offered', 'booking', 'confirmed', 'closed', 'escalated', 'failed', 'declined'])
 export const MAX_QUESTION_ROUNDS = 2
+import { contactReviewReason } from './handoffSync.js'
+
 export const SLOT_OFFER_COUNT = 3
 export const CUSTOMER_NUDGE_DAYS = 3
 export const CUSTOMER_GIVE_UP_DAYS = 14
@@ -50,6 +52,10 @@ export function createJourneyEngine(deps) {
   function markStep(j, key, result) { data(j).steps[key] = { at: iso(), ...(result || {}) } }
   async function save(j, patch = {}) {
     Object.assign(j, patch, { updated_at: iso() })
+    // A queued ServiceM8 transfer is polled every couple of minutes for its
+    // first hour, whatever the customer-facing cadence says.
+    const poll = handoffPollAt(j)
+    if (poll && j.waiting_on !== 'approval' && !['closed', 'declined', 'escalated'].includes(j.state) && (!j.next_action_at || Date.parse(j.next_action_at) > poll)) j.next_action_at = iso(poll)
     await store.saveJourney(j)
     return j
   }
@@ -71,6 +77,79 @@ export function createJourneyEngine(deps) {
     })
     await activity(j, 'escalated', 'escalated', reason)
     return j
+  }
+
+  // ---------- ServiceM8 transfer ----------
+  // Duet never writes to ServiceM8 directly. deps.handoff queues TurnKey's own
+  // handoff (company, contacts, priced lines, PDF) for the saved quote and the
+  // journey tracks it to completion. Queueing is not success: the activity log
+  // reports "complete" only when the status says every step has finished.
+  const HANDOFF_POLL_MS = 2 * 60000, HANDOFF_POLL_WINDOW_MS = 60 * 60000, HANDOFF_QUEUE_ATTEMPTS = 6
+  function handoffPollAt(j) {
+    const h = j.data?.handoff
+    if (!h) return null
+    const pending = ['quote', 'approved'].map((m) => h[m]).filter((x) => x && ['queued', 'pending', 'running', 'failed', 'not_queued'].includes(x.state))
+    if (!pending.some((x) => now() - (Date.parse(x.queuedAt || x.at) || 0) < HANDOFF_POLL_WINDOW_MS)) return null
+    return now() + HANDOFF_POLL_MS
+  }
+  const handoffLabel = (mode) => (mode === 'quote' ? 'quote' : 'work order')
+  function handoffState(j) { return (data(j).handoff ||= {}) }
+  async function queueHandoff(j, mode) {
+    if (!deps.handoff || !j.job_id) return null
+    const h = handoffState(j), cur = h[mode]
+    if (cur && (cur.state === 'skipped' || (cur.key && ['queued', 'pending', 'running', 'failed', 'succeeded'].includes(cur.state)))) return cur
+    const attempts = (cur?.attempts || 0) + 1
+    const r = await deps.handoff.queue({ businessId: j.business_id, jobId: j.job_id, mode })
+    if (r.queued) {
+      h[mode] = { key: r.key, state: 'queued', queuedAt: iso(), attempts, url: null }
+      await activity(j, 'servicem8_handoff_queued', 'info', `ServiceM8 ${handoffLabel(mode)} transfer queued`, { mode, key: r.key })
+      const review = contactReviewReason([data(j).facts.special_instructions, data(j).facts.access_requirements])
+      if (review && !h.contactReview) {
+        h.contactReview = { reason: review, at: iso() }
+        await activity(j, 'servicem8_contact_review', 'info', `Enquiry mentions "${review}": TurnKey stores one customer contact, so check the bill payer and site contact on the ServiceM8 job before invoicing`, { mode })
+      }
+      await save(j)
+    } else {
+      const terminal = r.retry === false || attempts >= HANDOFF_QUEUE_ATTEMPTS
+      h[mode] = { ...(cur || {}), key: null, state: terminal ? 'skipped' : 'not_queued', reason: r.reason, at: iso(), attempts }
+      await activity(j, 'servicem8_handoff_skipped', terminal && r.retry !== false ? 'failed' : 'info', `ServiceM8 ${handoffLabel(mode)} transfer not queued: ${r.reason}`, { mode, attempts, retry: !terminal })
+      await save(j)
+    }
+    return h[mode]
+  }
+  async function trackHandoffs(j) {
+    if (!deps.handoff || !data(j).handoff) return
+    const h = handoffState(j)
+    for (const mode of ['quote', 'approved']) {
+      const cur = h[mode]
+      if (!cur) continue
+      if (cur.state === 'not_queued') { await queueHandoff(j, mode); continue }
+      if (!cur.key || !['queued', 'pending', 'running', 'failed'].includes(cur.state)) continue
+      const s = await deps.handoff.status({ businessId: j.business_id, key: cur.key })
+      cur.checkedAt = iso()
+      if (s.url) cur.url = s.url
+      if (s.done) {
+        cur.state = 'succeeded'; cur.completedAt = iso(); cur.message = null
+        await activity(j, 'servicem8_handoff_complete', 'success', `ServiceM8 ${handoffLabel(mode)} ready: customer, contacts, ${mode === 'quote' ? 'quoted' : 'approved'} lines and PDF transferred`, { mode, key: cur.key, url: cur.url })
+        await save(j); continue
+      }
+      if (s.state === 'missing') { cur.state = 'not_queued'; cur.key = null; cur.reason = 'transfer_missing'; await save(j); continue }
+      if (s.failed) {
+        if (cur.state !== 'failed' || cur.message !== s.message) await activity(j, 'servicem8_handoff_failed', 'failed', s.message || `ServiceM8 ${handoffLabel(mode)} transfer failed`, { mode, key: cur.key })
+        cur.state = 'failed'; cur.message = s.message || null
+      } else if (s.state !== 'unknown') cur.state = s.state
+      await save(j)
+    }
+  }
+  /** Email acceptances are recorded on the TurnKey quote first; only a recorded acceptance earns the approved transfer. */
+  async function recordAcceptance(j, via) {
+    if (!j.quote_id || !deps.records.recordAcceptance) return true
+    const r = await deps.records.recordAcceptance({ businessId: j.business_id, quoteId: j.quote_id, jobId: j.job_id, via })
+    data(j).acceptance = { ...(data(j).acceptance || {}), recorded: r }
+    if (r.recorded) await activity(j, 'quote_accepted_recorded', 'success', 'Acceptance recorded on the TurnKey quote: quote accepted, job won')
+    if (r.recorded || r.already) return true
+    await activity(j, 'quote_accepted_unrecorded', 'failed', `Acceptance could not be recorded on the quote: ${r.reason}`)
+    return false
   }
 
   /**
@@ -175,7 +254,12 @@ export function createJourneyEngine(deps) {
       data(j).questions.pendingAnswers = t.answers || {}
       await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() })
     } else if (st === 'quote_sent') {
-      if (t.category === 'quote_acceptance' || t.acceptance === 'accepted') { data(j).acceptance = { via: 'email', emailId: email.id, at: iso() }; await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() }) }
+      if (t.category === 'quote_acceptance' || t.acceptance === 'accepted') {
+        data(j).acceptance = { via: 'email', emailId: email.id, at: iso() }
+        if (!(await recordAcceptance(j, 'email'))) return escalate(j, `Customer accepted by email but the quote could not be marked accepted (${data(j).acceptance.recorded?.reason || 'unknown'})`, { key: 'acceptance' })
+        await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
+        await queueHandoff(j, 'approved')
+      }
       else if (t.acceptance === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); await activity(j, 'quote_declined', 'info', 'Customer declined by email') }
       else if (t.scopeChange?.length) { data(j).requested = uniq([...(data(j).requested || []), ...t.scopeChange]); data(j).scopeChangedAt = iso(); await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() }) }
       else { data(j).openQuestion = { emailId: email.id, text: t.summary }; await save(j, { waiting_on: null, next_action_at: iso() }) }
@@ -236,6 +320,7 @@ export function createJourneyEngine(deps) {
     data(j).acceptance = { via: 'public_quote_page', at: iso() }
     await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
     await activity(j, 'quote_accepted', 'success', 'Customer approved the quote online')
+    await queueHandoff(j, 'approved')
     await advance(j)
     return j
   }
@@ -374,6 +459,8 @@ export function createJourneyEngine(deps) {
           j.job_id = rec.jobId; j.quote_id = rec.quoteId
           await save(j)
         }
+        // The saved quote goes to ServiceM8 as a Quote through TurnKey's handoff, independent of the customer email below.
+        await queueHandoff(j, 'quote')
         // 2. the email, with the public link substituted now that it exists
         const body = p.bodyText.includes('{{quote_link}}') ? p.bodyText.replace('{{quote_link}}', rec.publicUrl) : p.bodyText
         const sent = await sendEmail(j, 'quote', { ...p, bodyText: body })
@@ -404,6 +491,7 @@ export function createJourneyEngine(deps) {
 
   async function stepOfferSlots(j) {
     const q = data(j).quote, a = data(j).assessment, f = data(j).facts
+    if (data(j).acceptance && !handoffState(j).approved) await queueHandoff(j, 'approved')
     const found = await deps.slots.find({ businessId: j.business_id, journeyId: j.id, job: { lat: a.lat, lng: a.lng, elapsedMin: q.duration?.recommendedBookingMin || q.duration?.elapsedMin || 180, crew: q.duration?.crew || 2, services: data(j).requested || [], valueExGst: q.recommendedExGst, commercial: (data(j).requested || []).includes('commercial') }, preferences: parsePreferences(f.preferred_times), fromDate: deps.todayNz ? deps.todayNz() : iso().slice(0, 10) })
     if (!found.slots?.length) return escalate(j, `No bookable slot in the next ${found.horizonDays || 14} days (${Object.entries(found.rejected || {}).map(([k, v]) => `${k}: ${v}`).join(', ')})`, { key: 'noslots', kind: 'schedule_conflict' })
     const offered = found.slots.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score }))
@@ -519,7 +607,8 @@ export function createJourneyEngine(deps) {
         const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
         const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
         let rec = prior && !stale ? prior.result : null
-        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId }
+        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId; await save(j) }
+        await queueHandoff(j, 'quote')
         const sent = await sendEmail(j, 'quote', { ...payload, bodyText: payload.bodyText.replace('{{quote_link}}', rec.publicUrl) })
         await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
         await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
@@ -558,10 +647,11 @@ export function createJourneyEngine(deps) {
       if (j.waiting_on === 'customer' && !['awaiting_info', 'slots_offered', 'quote_sent'].includes(j.state)) { await save(j, { next_action_at: null }); continue }
       if (j.state === 'quote_sent' && j.quote_id) {
         const status = await deps.records.quoteStatus({ businessId, quoteId: j.quote_id })
-        if (status === 'accepted') { await onQuoteAccepted(j.id); out.push(j.id); continue }
+        if (status === 'accepted') { const accepted = await onQuoteAccepted(j.id); await trackHandoffs(accepted || j); out.push(j.id); continue }
         if (status === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); continue }
       }
       await advance(j)
+      await trackHandoffs(j)
       out.push(j.id)
     }
     return out

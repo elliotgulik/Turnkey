@@ -19,7 +19,8 @@ function memoryStore() {
 
 function harness(opts = {}) {
   const store = memoryStore()
-  const sent = [], approvals = [], logs = [], bookings = []
+  const sent = [], approvals = [], logs = [], bookings = [], handoffs = [], acceptances = []
+  const handoffStatuses = opts.handoffStatuses || {}
   let clock = Date.parse('2026-12-14T20:00:00Z') // 09:00 NZDT Monday 15 Dec
   const triages = opts.triages || {}
   const quantities = opts.quantities || { house_wash: { quantity: 62, unit: 'm', status: 'measured', uncertaintyPct: 6 }, driveway: { quantity: 80, unit: 'm2', status: 'measured', uncertaintyPct: 8 } }
@@ -42,7 +43,13 @@ function harness(opts = {}) {
       return { assessmentId: 'pm1', attributes: { storeys: { value: 2, status: 'inferred' }, access: { value: 'standard', status: 'inferred' } }, quantities: Object.fromEntries(requested.map((s) => [s, quantities[s] || { quantity: null, status: 'unknown' }])), unknowns: [], lat: -36.8, lng: 174.77, propertyMatch: { ambiguous: false }, sources: ['linz_outline'] }
     } },
     quote: { build: async ({ lines }) => ({ ok: true, fingerprint: 'fp' + lines.length, lines: lines.map((l) => ({ ...l, label: l.service, priceInclGst: 400 })), recommendedExGst: 695.65, gst: 104.35, customerTotalInclGst: 800, belowMinimum: false, uncertaintyPct: 9, confidenceScore: 0.9, duration: { elapsedMin: 240, recommendedBookingMin: 300, crew: 2 } }) },
-    records: { createQuote: async () => ({ jobId: 'job1', quoteId: 'quote1', publicUrl: 'https://turnkey/quote.html?t=tok' }), markQuoteSent: async () => {}, quoteStatus: async () => opts.quoteStatus || 'sent' },
+    records: { createQuote: async () => ({ jobId: 'job1', quoteId: 'quote1', publicUrl: 'https://turnkey/quote.html?t=tok' }), markQuoteSent: async () => {}, quoteStatus: async () => opts.quoteStatus || 'sent',
+      recordAcceptance: async (p) => { acceptances.push(p); return opts.acceptanceResult || { recorded: true, status: 'accepted' } } },
+    // TurnKey's ServiceM8 handoff service, as a fake: queue returns a key; status is driven per key by the test.
+    handoff: opts.handoff === null ? undefined : {
+      queue: async (p) => { handoffs.push(p); return opts.handoffQueue ? opts.handoffQueue(p) : { queued: true, key: `${p.jobId}:gen:${p.mode}:fp:cf` } },
+      status: async ({ key }) => handoffStatuses[key] || { state: 'pending', done: false, failed: false, url: null, message: null },
+    },
     email: { send: async (m) => { sent.push(m); return { id: `m${sent.length}`, threadId: m.threadId || 'thr1' } } },
     slots: { find: async () => (opts.noSlots ? { slots: [], rejected: { weather: 10, crew: 2 }, horizonDays: 14 } : { slots: [1, 2, 3].map((i) => ({ startUtc: `2026-12-1${6 + i}T20:00:00.000Z`, endUtc: `2026-12-1${6 + i}T23:00:00.000Z`, staffIds: ['s1', 's2'], label: `Option ${i}`, score: 1 })) }) },
     booking: {
@@ -55,7 +62,7 @@ function harness(opts = {}) {
     },
   }
   const engine = createJourneyEngine(deps)
-  return { engine, store, sent, approvals, logs, bookings, deps, tick: (ms) => { clock += ms }, email: (id, extra = {}) => ({ id, thread_id: 'thr1', from_address: 'Sarah <sarah@example.com>', sent_at: new Date(clock).toISOString(), ...extra }) }
+  return { engine, store, sent, approvals, logs, bookings, handoffs, acceptances, handoffStatuses, deps, tick: (ms) => { clock += ms }, email: (id, extra = {}) => ({ id, thread_id: 'thr1', from_address: 'Sarah <sarah@example.com>', sent_at: new Date(clock).toISOString(), ...extra }) }
 }
 
 // ---------- scenarios ----------
@@ -280,4 +287,117 @@ test('a web lead with no services asks the customer which services they want', a
   assert.equal(journey.state, 'awaiting_info')
   assert.equal(h.sent.length, 1)
   assert.match(h.sent[0].subject, /questions/)
+})
+
+// ---------- ServiceM8 transfer through TurnKey's handoff ----------
+test('a saved Duet quote is queued as a ServiceM8 Quote through the handoff service and reported complete only when the status says so', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundLead('biz', lead())
+  assert.equal(journey.state, 'quote_sent')
+  assert.deepEqual(h.handoffs, [{ businessId: 'biz', jobId: 'job1', mode: 'quote' }], 'queued once, in quote mode, for the saved TurnKey job')
+  assert.equal(journey.data.handoff.quote.state, 'queued')
+  assert.ok(h.logs.some((l) => l.stage === 'servicem8_handoff_queued'))
+  assert.ok(!h.logs.some((l) => l.stage === 'servicem8_handoff_complete'), 'a 202 is not completion')
+  assert.doesNotMatch(h.sent[0].bodyText, /ServiceM8/i, 'the customer email never mentions the transfer')
+  // the journey polls soon, not in a day
+  assert.ok(Date.parse(journey.next_action_at) <= h.deps.now() + 2 * 60000)
+  // still running: stays pending, keeps polling, no duplicate queue
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'running', done: false, failed: false, url: null, message: null }
+  h.tick(2 * 60000)
+  await h.engine.tick('biz')
+  assert.equal(journey.data.handoff.quote.state, 'running')
+  assert.equal(h.handoffs.length, 1)
+  // worker finished every step
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'succeeded', done: true, failed: false, url: 'https://go.servicem8.com/OpenJob/abc', message: null }
+  h.tick(2 * 60000)
+  await h.engine.tick('biz')
+  assert.equal(journey.data.handoff.quote.state, 'succeeded')
+  assert.equal(journey.data.handoff.quote.url, 'https://go.servicem8.com/OpenJob/abc')
+  const done = h.logs.filter((l) => l.stage === 'servicem8_handoff_complete')
+  assert.equal(done.length, 1)
+  assert.match(done[0].summary, /quote ready/)
+  // later ticks do nothing more
+  h.tick(2 * 60000)
+  await h.engine.tick('biz')
+  assert.equal(h.logs.filter((l) => l.stage === 'servicem8_handoff_complete').length, 1)
+  assert.equal(h.handoffs.length, 1)
+})
+
+test('a failed transfer is reported once per message and never marks the quote as transferred', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundLead('biz', lead())
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'failed', done: false, failed: true, url: null, message: 'ServiceM8 could not upload the quote PDF. Your quote is saved; retry the transfer.' }
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  assert.equal(journey.data.handoff.quote.state, 'failed')
+  assert.equal(h.logs.filter((l) => l.stage === 'servicem8_handoff_failed').length, 1)
+  assert.equal(h.logs.filter((l) => l.stage === 'servicem8_handoff_complete').length, 0)
+  assert.equal(journey.state, 'quote_sent', 'the customer journey is unaffected')
+})
+
+test('ServiceM8 not connected: the quote still goes to the customer and the skip is recorded, with no retry loop', async () => {
+  const h = harness({ handoffQueue: () => ({ queued: false, reason: 'servicem8_not_connected', retry: false }) })
+  const { journey } = await h.engine.onInboundLead('biz', lead())
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(h.sent.length, 1)
+  assert.equal(journey.data.handoff.quote.state, 'skipped')
+  assert.equal(h.logs.filter((l) => l.stage === 'servicem8_handoff_skipped').length, 1)
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  assert.equal(h.handoffs.length, 1, 'a permanent skip is not retried')
+})
+
+test('a transient 409 (version not yet saved) is retried on the next tick and then queued', async () => {
+  let first = true
+  const h = harness({ handoffQueue: (p) => first ? (first = false, { queued: false, reason: 'Save the quote to create a version before transferring.', status: 409, retry: true }) : { queued: true, key: `${p.jobId}:gen:${p.mode}:fp:cf` } })
+  const { journey } = await h.engine.onInboundLead('biz', lead())
+  assert.equal(journey.data.handoff.quote.state, 'not_queued')
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  assert.equal(journey.data.handoff.quote.state, 'queued')
+  assert.equal(h.handoffs.length, 2)
+})
+
+test('acceptance on the public page queues the approved transfer; the quote transfer is left as it was', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'succeeded', done: true, failed: false, url: 'https://go.servicem8.com/OpenJob/abc', message: null }
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  await h.engine.onQuoteAccepted(journey.id)
+  assert.equal(journey.state, 'slots_offered')
+  assert.deepEqual(h.handoffs.map((x) => x.mode), ['quote', 'approved'])
+  assert.equal(h.acceptances.length, 0, 'the public page already recorded the acceptance; Duet does not record it twice')
+  assert.equal(journey.data.handoff.quote.state, 'succeeded')
+  assert.equal(journey.data.handoff.approved.state, 'queued')
+  h.handoffStatuses['job1:gen:approved:fp:cf'] = { state: 'succeeded', done: true, failed: false, url: 'https://go.servicem8.com/OpenJob/abc', message: null }
+  h.tick(2 * 60000); await h.engine.tick('biz')
+  assert.equal(journey.data.handoff.approved.state, 'succeeded')
+  assert.match(h.logs.filter((l) => l.stage === 'servicem8_handoff_complete').at(-1).summary, /work order ready/)
+})
+
+test('acceptance by email is recorded on the TurnKey quote first, then the approved transfer is queued', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
+  h.deps.triage = async () => ({ category: 'quote_acceptance', confidence: 0.95, summary: 'Yes please go ahead', escalations: [], extracted: {}, acceptance: 'accepted' })
+  await h.engine.onInboundEmail('biz', h.email('e2'))
+  assert.equal(journey.state, 'slots_offered')
+  assert.deepEqual(h.acceptances, [{ businessId: 'biz', quoteId: 'quote1', jobId: 'job1', via: 'email' }])
+  assert.deepEqual(h.handoffs.map((x) => x.mode), ['quote', 'approved'])
+  assert.ok(h.logs.some((l) => l.stage === 'quote_accepted_recorded'))
+})
+
+test('an email acceptance that cannot be recorded (expired quote) escalates instead of transferring a work order', async () => {
+  const h = harness({ acceptanceResult: { recorded: false, reason: 'expired', status: 'sent' } })
+  const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
+  h.deps.triage = async () => ({ category: 'quote_acceptance', confidence: 0.95, summary: 'Yes', escalations: [], extracted: {}, acceptance: 'accepted' })
+  await h.engine.onInboundEmail('biz', h.email('e2'))
+  assert.equal(journey.state, 'escalated')
+  assert.deepEqual(h.handoffs.map((x) => x.mode), ['quote'], 'no approved transfer without a recorded acceptance')
+  assert.equal(h.sent.length, 1)
+})
+
+test('an enquiry that mentions a different bill payer flags the ServiceM8 contacts for review instead of claiming them', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundLead('biz', lead({ notes: 'I am the property manager, please invoice the owner' }))
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(journey.data.handoff.contactReview.reason, 'property manager')
+  assert.ok(h.logs.some((l) => l.stage === 'servicem8_contact_review'))
 })

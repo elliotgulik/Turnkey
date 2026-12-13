@@ -855,129 +855,144 @@ export function installSalesPlatform(
         lastError: updated.last_error || null });
     }),
   );
+  // Business-scoped handoff service. The admin route and Duet AI's automatic
+  // quoting share it, so a background transfer runs the same snapshot, quote,
+  // contact and connection checks as the "Send quote to ServiceM8" button.
+  // Callers establish authorisation: the route checks the admin role; the Duet
+  // worker only ever passes the business that owns the journey it is running.
+  async function queueHandoff(businessId, { jobId, mode = "approved", reviewLegacy = false, gstRegistered, userId = null } = {}) {
+    if (!SM.uuid(jobId))
+      throw fail("Invalid opportunity reference.");
+    const job = await unwrap(
+      db
+        .from("jobs")
+        .select("*")
+        .eq("business_id", businessId)
+        .eq("id", jobId)
+        .maybeSingle(),
+    );
+    if (!job) throw fail("Opportunity not found.", 404);
+    if (!["quote", "approved"].includes(mode)) throw fail("Invalid handoff mode.");
+    if (mode === "approved" && !["won", "scheduled", "completed", "paid"].includes(job.status))
+      throw fail("Only won sales can be transferred.");
+    if (mode === "quote" && ["cancelled", "completed", "paid"].includes(job.status))
+      throw fail("This job cannot be transferred as a quote.");
+    const c = await conn(businessId);
+    if (!c) throw fail("Connect ServiceM8 first.", 409);
+    const health = connectionHealth(c);
+    if (!health.serverConfigured || !health.credentialsReady || health.reconnectRequired)
+      throw fail("Check ServiceM8 configuration and reconnect before transferring.", 409);
+    // Pre-quote-tracking legacy jobs (won/completed with no quotes row at
+    // all) can only reach "approved" mode here, and only via an explicit
+    // human review — never silently fabricated during a background sync.
+    // The review captures the job's existing recorded amount/details as a
+    // durable quote + snapshot; nothing about the historical price changes.
+    if (!job.quote_id) {
+      if (mode !== "approved" || !["won", "scheduled", "completed", "paid"].includes(job.status))
+        throw fail("Save a quote before transferring.", 409);
+      if (reviewLegacy !== true) {
+        const amount = Number(job.details?.total);
+        throw Object.assign(fail(
+          "This opportunity predates quote tracking and has no saved quote. Review its recorded amount and services, then retry with reviewLegacy: true.", 409),
+          { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: [
+            ...(Number.isFinite(amount) && amount > 0 ? [] : ["amount"]),
+            ...(typeof job.details?.gstRegistered !== "boolean" ? ["gstRegistered"] : []),
+          ] });
+      }
+      const amount = Number(job.details?.total);
+      if (!Number.isFinite(amount) || amount <= 0)
+        throw fail("This legacy opportunity has no recorded amount to transfer. Enter and save a quote total first.", 409);
+      const created = await unwrap(db.from("quotes").insert({
+        business_id: businessId, lead_id: job.customer_id, amount, status: "accepted",
+      }).select("id,status,amount").single());
+      await unwrap(db.from("jobs").update({ quote_id: created.id })
+        .eq("id", job.id).eq("business_id", businessId));
+      job.quote_id = created.id;
+    }
+    const q = await unwrap(db.from("quotes").select("id,status,amount")
+      .eq("business_id", businessId).eq("id", job.quote_id).maybeSingle());
+    if (!q) throw fail("Quote not found.", 404);
+    if (mode === "quote" && q.status === "accepted") throw fail("Use approved mode for an accepted quote.", 409);
+    if (mode === "approved" && q.status !== "accepted") throw fail("The quote is not approved.", 409);
+    let query = db.from("quote_versions").select("*")
+      .eq("business_id", businessId).eq("quote_id", q.id);
+    if (mode === "approved") query = query.eq("snapshot->>accepted", "true");
+    const versions = await unwrap(query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1));
+    let version = versions[0], legacy = false;
+    if (!version && mode === "approved" && reviewLegacy === true) {
+      const customer = await unwrap(db.from("customers").select("*").eq("business_id", businessId)
+        .eq("id", job.customer_id).maybeSingle());
+      const business = await unwrap(db.from("businesses").select("*").eq("id", businessId).maybeSingle());
+      if (!customer?.name || !business?.name) throw fail("Review requires a saved customer and business.", 409);
+      const savedGst = typeof job.details?.gstRegistered === "boolean";
+      const snapshot = { provenance: "legacy-reviewed", quoteId: q.id, reviewedBy: userId,
+        reviewedAt: new Date().toISOString(), gstProvenance: savedGst ? "saved-quote" : "explicit-review",
+        amount: q.amount, details: { ...job.details,
+          gstRegistered: savedGst ? job.details.gstRegistered : gstRegistered }, customer, business };
+      if (typeof snapshot.details?.gstRegistered !== "boolean")
+        throw Object.assign(fail("Legacy quote GST treatment is missing. Explicitly review GST and resend reviewLegacy: true with boolean gstRegistered; current business settings cannot substitute for it.", 409),
+          { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: ["gstRegistered"] });
+      version = { snapshot, fingerprint: contentFingerprint(snapshot) };
+      legacy = true;
+    }
+    if (!version && mode === "approved") throw Object.assign(fail(
+      "No immutable approved quote snapshot exists. Review the current quote amount and services, then retry with reviewLegacy: true.", 409),
+      { publicCode: "LEGACY_REVIEW_REQUIRED",
+        ...(typeof job.details?.gstRegistered !== "boolean" ? { missingFields: ["gstRegistered"] } : {}) });
+    if (!version) throw fail("Save the quote to create a version before transferring.", 409);
+    // Intake reminders, first-open/response evidence and internal cost caches
+    // are not quote content. Compare the same delivered-content allowlist used
+    // by the worker, retaining price, service, GST, terms and outline checks.
+    if (mode === "quote" && contentFingerprint({ ...version.snapshot, amount: Number(version.snapshot.amount) }) !==
+        contentFingerprint({ ...version.snapshot, amount: Number(q.amount), details: job.details }))
+      throw fail("Saved quote version is out of date. Save the quote again.", 409);
+    try { SM.approvedLines(version.snapshot, { mode }); }
+    catch (error) { throw fail(error.message, 409); }
+    const contact = await unwrap(db.from("customers").select("id,name,email,phone,address,suburb")
+      .eq("business_id", businessId).eq("id", job.customer_id).maybeSingle());
+    if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
+    const contactFingerprint = SM.hash(canonical(contact));
+    const handoffKey = [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":");
+    await enqueue(businessId, "handoff", handoffKey,
+      { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
+        fingerprint: version.fingerprint, snapshot: version.snapshot,
+        ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) },
+      { retryFailed: true });
+    return { handoffKey };
+  }
   app.post(
     "/api/sales/servicem8/handoff",
     requireBusiness,
     admin,
     wrap(async (req, res) => {
-      if (!SM.uuid(req.body.jobId))
-        throw fail("Invalid opportunity reference.");
-      const job = await unwrap(
-        db
-          .from("jobs")
-          .select("*")
-          .eq("business_id", req.businessId)
-          .eq("id", req.body.jobId)
-          .maybeSingle(),
-      );
-      if (!job) throw fail("Opportunity not found.", 404);
-      const mode = req.body.mode ?? "approved";
-      if (!["quote", "approved"].includes(mode)) throw fail("Invalid handoff mode.");
-      if (mode === "approved" && !["won", "scheduled", "completed", "paid"].includes(job.status))
-        throw fail("Only won sales can be transferred.");
-      if (mode === "quote" && ["cancelled", "completed", "paid"].includes(job.status))
-        throw fail("This job cannot be transferred as a quote.");
-      const c = await conn(req.businessId);
-      if (!c) throw fail("Connect ServiceM8 first.", 409);
-      const health = connectionHealth(c);
-      if (!health.serverConfigured || !health.credentialsReady || health.reconnectRequired)
-        throw fail("Check ServiceM8 configuration and reconnect before transferring.", 409);
-      // Pre-quote-tracking legacy jobs (won/completed with no quotes row at
-      // all) can only reach "approved" mode here, and only via an explicit
-      // human review — never silently fabricated during a background sync.
-      // The review captures the job's existing recorded amount/details as a
-      // durable quote + snapshot; nothing about the historical price changes.
-      if (!job.quote_id) {
-        if (mode !== "approved" || !["won", "scheduled", "completed", "paid"].includes(job.status))
-          throw fail("Save a quote before transferring.", 409);
-        if (req.body.reviewLegacy !== true) {
-          const amount = Number(job.details?.total);
-          throw Object.assign(fail(
-            "This opportunity predates quote tracking and has no saved quote. Review its recorded amount and services, then retry with reviewLegacy: true.", 409),
-            { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: [
-              ...(Number.isFinite(amount) && amount > 0 ? [] : ["amount"]),
-              ...(typeof job.details?.gstRegistered !== "boolean" ? ["gstRegistered"] : []),
-            ] });
-        }
-        const amount = Number(job.details?.total);
-        if (!Number.isFinite(amount) || amount <= 0)
-          throw fail("This legacy opportunity has no recorded amount to transfer. Enter and save a quote total first.", 409);
-        const created = await unwrap(db.from("quotes").insert({
-          business_id: req.businessId, lead_id: job.customer_id, amount, status: "accepted",
-        }).select("id,status,amount").single());
-        await unwrap(db.from("jobs").update({ quote_id: created.id })
-          .eq("id", job.id).eq("business_id", req.businessId));
-        job.quote_id = created.id;
-      }
-      const q = await unwrap(db.from("quotes").select("id,status,amount")
-        .eq("business_id", req.businessId).eq("id", job.quote_id).maybeSingle());
-      if (!q) throw fail("Quote not found.", 404);
-      if (mode === "quote" && q.status === "accepted") throw fail("Use approved mode for an accepted quote.", 409);
-      if (mode === "approved" && q.status !== "accepted") throw fail("The quote is not approved.", 409);
-      let query = db.from("quote_versions").select("*")
-        .eq("business_id", req.businessId).eq("quote_id", q.id);
-      if (mode === "approved") query = query.eq("snapshot->>accepted", "true");
-      const versions = await unwrap(query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1));
-      let version = versions[0], legacy = false;
-      if (!version && mode === "approved" && req.body.reviewLegacy === true) {
-        const customer = await unwrap(db.from("customers").select("*").eq("business_id", req.businessId)
-          .eq("id", job.customer_id).maybeSingle());
-        const business = await unwrap(db.from("businesses").select("*").eq("id", req.businessId).maybeSingle());
-        if (!customer?.name || !business?.name) throw fail("Review requires a saved customer and business.", 409);
-        const savedGst = typeof job.details?.gstRegistered === "boolean";
-        const snapshot = { provenance: "legacy-reviewed", quoteId: q.id, reviewedBy: req.userId,
-          reviewedAt: new Date().toISOString(), gstProvenance: savedGst ? "saved-quote" : "explicit-review",
-          amount: q.amount, details: { ...job.details,
-            gstRegistered: savedGst ? job.details.gstRegistered : req.body.gstRegistered }, customer, business };
-        if (typeof snapshot.details?.gstRegistered !== "boolean")
-          throw Object.assign(fail("Legacy quote GST treatment is missing. Explicitly review GST and resend reviewLegacy: true with boolean gstRegistered; current business settings cannot substitute for it.", 409),
-            { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: ["gstRegistered"] });
-        version = { snapshot, fingerprint: contentFingerprint(snapshot) };
-        legacy = true;
-      }
-      if (!version && mode === "approved") throw Object.assign(fail(
-        "No immutable approved quote snapshot exists. Review the current quote amount and services, then retry with reviewLegacy: true.", 409),
-        { publicCode: "LEGACY_REVIEW_REQUIRED",
-          ...(typeof job.details?.gstRegistered !== "boolean" ? { missingFields: ["gstRegistered"] } : {}) });
-      if (!version) throw fail("Save the quote to create a version before transferring.", 409);
-      // Intake reminders, first-open/response evidence and internal cost caches
-      // are not quote content. Compare the same delivered-content allowlist used
-      // by the worker, retaining price, service, GST, terms and outline checks.
-      if (mode === "quote" && contentFingerprint({ ...version.snapshot, amount: Number(version.snapshot.amount) }) !==
-          contentFingerprint({ ...version.snapshot, amount: Number(q.amount), details: job.details }))
-        throw fail("Saved quote version is out of date. Save the quote again.", 409);
-      try { SM.approvedLines(version.snapshot, { mode }); }
-      catch (error) { throw fail(error.message, 409); }
-      const contact = await unwrap(db.from("customers").select("id,name,email,phone,address,suburb")
-        .eq("business_id", req.businessId).eq("id", job.customer_id).maybeSingle());
-      if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
-      const contactFingerprint = SM.hash(canonical(contact));
-      const handoffKey = [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":");
-      await enqueue(req.businessId, "handoff", handoffKey,
-        { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
-          fingerprint: version.fingerprint, snapshot: version.snapshot,
-          ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) },
-        { retryFailed: true });
+      const { handoffKey } = await queueHandoff(req.businessId, {
+        jobId: req.body.jobId, mode: req.body.mode ?? "approved", reviewLegacy: req.body.reviewLegacy === true,
+        gstRegistered: req.body.gstRegistered, userId: req.userId });
       res.status(202).json({ queued: true, handoffKey });
     }),
   );
-  app.get('/api/sales/servicem8/handoff-status', requireBusiness, admin, wrap(async (req,res)=>{
-    const key=String(req.query.key||'');
+  // Completion means the worker finished every step (company, contacts, lines,
+  // PDF). A 202 from queueHandoff is only an acceptance; poll this for the result.
+  async function handoffStatus(businessId, rawKey) {
+    const key=String(rawKey||'');
     if(!key||key.length>600)throw fail('Choose a saved transfer.',400);
     const [task,c]=await Promise.all([
-      unwrap(db.from('integration_tasks').select('state,payload,last_error,created_at').eq('business_id',req.businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle()),
-      unwrap(db.from('servicem8_connections').select('generation').eq('business_id',req.businessId).maybeSingle()),
+      unwrap(db.from('integration_tasks').select('state,payload,last_error,created_at').eq('business_id',businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle()),
+      unwrap(db.from('servicem8_connections').select('generation').eq('business_id',businessId).maybeSingle()),
     ]);
     if(!task)throw fail('Transfer not found.',404);
     if(!c||c.generation!==task.payload.generation)throw fail('ServiceM8 connection changed. Reopen this customer.',409);
     const attachmentId=task.payload.mode==='quote'?task.payload.quoteId+':quote:'+contentFingerprint(task.payload.snapshot):task.payload.quoteId;
     const [map,attachment]=await Promise.all([
-      unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle()),
-      task.state==='succeeded'?null:unwrap(db.from('external_object_mappings').select('synced_at').eq('business_id',req.businessId).eq('connection_generation',c.generation).eq('object_type','attachment').eq('local_id',attachmentId).maybeSingle()),
+      unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle()),
+      task.state==='succeeded'?null:unwrap(db.from('external_object_mappings').select('synced_at').eq('business_id',businessId).eq('connection_generation',c.generation).eq('object_type','attachment').eq('local_id',attachmentId).maybeSingle()),
     ]);
     const ready=task.state==='succeeded'||(!!attachment?.synced_at&&Number.isFinite(Date.parse(task.created_at))&&Date.parse(attachment.synced_at)>=Date.parse(task.created_at));
     const url=ready&&map&&SM.uuid(map.external_uuid)?'https://go.servicem8.com/OpenJob/'+map.external_uuid:null;
-    res.json({state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':(/attachment/.test(task.last_error||'')?'ServiceM8 could not upload the quote PDF. Your quote is saved; retry the transfer.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.')):null});
+    return {state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':(/attachment/.test(task.last_error||'')?'ServiceM8 could not upload the quote PDF. Your quote is saved; retry the transfer.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.')):null};
+  }
+  app.get('/api/sales/servicem8/handoff-status', requireBusiness, admin, wrap(async (req,res)=>{
+    res.json(await handoffStatus(req.businessId, req.query.key));
   }));
   app.get(
     "/api/public/quotes/:token/services",
@@ -1387,10 +1402,14 @@ export function installSalesPlatform(
       .join("\n");
     const description = quoteJobDescription(snapshot, lines);
     const companyCreator = async (args) => {
+      // New companies get the full property address (street and suburb), the
+      // same value the contact sync maintains; a billing address that already
+      // differs on an existing company is preserved by syncHandoffContacts.
+      const address = fullAddress(contactCustomer) || args.address || "";
       const m = await ensure(c, "company", customer.id, {
         name: args.name.slice(0, 100),
-        address: args.address || "",
-        billing_address: args.address || "",
+        address,
+        billing_address: address,
       });
       return { recordUuid: m.external_uuid };
     };
@@ -2637,6 +2656,9 @@ export function installSalesPlatform(
     },
     transfer,
     refreshRemote,
+    // Business-scoped handoff service shared with Duet AI's automatic quoting.
+    queueHandoff,
+    handoffStatus,
     // Read-only paged ServiceM8 list for the AI historical import (GET only).
     readList: (businessId, path) => listRemote(businessId, path),
     // Authenticated ServiceM8 call for Duet AI's booking writer (jobactivity only; see ai/sm8Booking.js).

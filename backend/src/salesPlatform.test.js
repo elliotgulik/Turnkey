@@ -2433,3 +2433,122 @@ test('dedicated handoff claims are atomic across workers and respect retry/lease
  assert.notEqual(reclaimed[0].lease_token,id(914));
  assert.equal(db.tables.integration_tasks[0].state,'pending');
 });
+
+// ---------- Duet AI: automatic quotes use the same business-scoped handoff service ----------
+function duetQuoteFixture() {
+  const f = quoteHandoffFixture();
+  // What Duet's quoteRecord.createQuote writes (lines already carry the package discount and sum to the total),
+  // captured by the quote_versions trigger with the customer and business rows.
+  const details = { gstRegistered: true, total: 799,
+    services: [
+      { svc: 'housewash', label: 'House Wash', qty: 62, unit: 'm', priceSnapshot: 405.45, storeys: 1 },
+      { svc: 'roof', label: 'Roof Treatment', qty: 158, unit: 'm2', priceSnapshot: 249.05 },
+      { svc: 'custom', label: 'Interior Windows', qty: 1, pricingMode: 'fixed', fixedPrice: 144.5, priceSnapshot: 144.5 },
+    ],
+    estimatedCost: 310, estimatedMarginPct: 55.4, targetMargin: 0.45, source: 'duet_ai', duetJourneyId: 'j1',
+    jobNotes: 'Gate code 1234', salesNotes: 'Duet AI quote. Measurement: house_wash 62m (measured ±6%). Price uncertainty ±8%',
+    requestedServices: [{ name: 'House Wash' }, { name: 'Roof Treatment' }, { name: 'Interior Windows' }], stage: 'quoted' };
+  const customer = { id: f.snapshot.customer.id, business_id: 'A', name: 'Elliot Test', email: 'lead@example.com', phone: '021 000 0000', address: '40 Eversleigh Road', suburb: 'Belmont' };
+  Object.assign(f.db.tables.customers[0], customer);
+  f.snapshot.details = details; f.snapshot.amount = 799; f.snapshot.customer = structuredClone(customer);
+  f.version.snapshot = f.snapshot;
+  f.db.tables.jobs[0].details = structuredClone(details); f.db.tables.jobs[0].status = 'quoted';
+  f.db.tables.quotes[0].amount = 799;
+  f.remote = (prefix) => [...f.objects.entries()].filter(([p]) => p.startsWith(prefix)).map(([, v]) => v);
+  return f;
+}
+async function runQueued(f, key) {
+  const task = f.db.tables.integration_tasks.find((t) => t.dedupe_key === key);
+  assert.ok(task, 'queueHandoff must have inserted the task');
+  await f.worker.transfer(task); task.state = 'succeeded';
+  return task;
+}
+
+test('Duet: queueHandoff + handoffStatus deliver a complete ServiceM8 Quote (customer, contacts, GST lines to the cent, PDF) and repeat without duplicates', async () => {
+  const f = duetQuoteFixture();
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.match(handoffKey, new RegExp('^' + f.jobId + ':'));
+  let status = await f.worker.handoffStatus('A', handoffKey);
+  assert.equal(status.ready, false, 'a queued transfer is not a finished one');
+  await runQueued(f, handoffKey);
+  status = await f.worker.handoffStatus('A', handoffKey);
+  assert.equal(status.state, 'succeeded'); assert.equal(status.ready, true); assert.match(status.url, /^https:\/\/go\.servicem8\.com\/OpenJob\//);
+  // company + addresses
+  const [company] = f.remote('/company/');
+  assert.equal(company.name, 'Elliot Test'); assert.equal(company.address, '40 Eversleigh Road, Belmont'); assert.equal(company.billing_address, '40 Eversleigh Road, Belmont');
+  // job: Quote status, linked to the company, description without internal notes
+  const [job] = f.remote('/job/');
+  assert.equal(job.status, 'Quote'); assert.equal(job.company_uuid, company.uuid); assert.equal(job.job_address, '40 Eversleigh Road, Belmont');
+  assert.equal(job.job_description, 'House Wash\nRoof Treatment\nInterior Windows\nGate code 1234');
+  assert.doesNotMatch(JSON.stringify([...f.objects.values()]), /Measurement|uncertainty|estimatedCost|margin/i, 'internal measurement, cost and margin never reach ServiceM8');
+  // contacts: company BILLING (primary), job JOB and BILLING, with names, email, phone and mobile
+  const [cc] = f.remote('/companycontact/'); const jc = f.remote('/jobcontact/');
+  assert.equal(cc.type, 'BILLING'); assert.equal(cc.is_primary_contact, '1'); assert.equal(cc.company_uuid, company.uuid);
+  assert.deepEqual(jc.map((c) => c.type).sort(), ['BILLING', 'JOB']);
+  for (const c of [cc, ...jc]) { assert.equal(c.first, 'Elliot'); assert.equal(c.last, 'Test'); assert.equal(c.email, 'lead@example.com'); assert.equal(c.phone, '021 000 0000'); assert.equal(c.mobile, '021 000 0000'); }
+  for (const c of jc) assert.equal(c.job_uuid, job.uuid);
+  // billing lines: every service, in order, quantity 1, saved price, GST inclusive, matching tax rate, total to the cent
+  const lines = f.remote('/jobmaterial/').sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+  assert.deepEqual(lines.map((l) => [l.name, l.quantity, l.displayed_amount, l.displayed_amount_is_tax_inclusive, l.tax_rate_uuid, l.job_uuid]),
+    [['House Wash', '1', '405.45', '1', id(104), job.uuid], ['Roof Treatment', '1', '249.05', '1', id(104), job.uuid], ['Interior Windows', '1', '144.50', '1', id(104), job.uuid]]);
+  assert.equal(lines.reduce((t, l) => t + Number(l.displayed_amount), 0).toFixed(2), '799.00');
+  assert.equal(lines[0].price, (405.45 / 1.15).toFixed(6), 'price is ex GST once, never GST on GST');
+  // PDF
+  assert.equal(f.pdfs.length, 1); assert.match(f.pdfs[0], /QUOTE Q-/); assert.match(f.pdfs[0], /Quoted customer total: NZ\$799\.00/); assert.match(f.pdfs[0], /Includes GST/); assert.doesNotMatch(f.pdfs[0], /APPROVED|Measurement|margin/i);
+  // the TurnKey side is untouched commercially
+  assert.equal(f.db.tables.quotes[0].status, 'sent'); assert.equal(f.db.tables.quotes[0].amount, 799); assert.equal(f.db.tables.jobs[0].status, 'quoted');
+  // retry: same key, worker reruns, nothing duplicated
+  const again = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.equal(again.handoffKey, handoffKey); assert.equal(f.db.tables.integration_tasks.length, 1);
+  const creates = () => f.calls.filter((c) => c.method === 'POST' && /^\/(company|job|companycontact|jobcontact|jobmaterial|attachment)\.json$/.test(c.path)).length;
+  const before = creates();
+  await f.worker.transfer(f.db.tables.integration_tasks[0]);
+  assert.equal(creates(), before, 'a retried transfer creates no second company, job, contact, line or attachment');
+  assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1);
+});
+
+test('Duet: an existing ServiceM8 customer keeps a distinct billing address; corrected contact details update the same contacts', async () => {
+  const f = duetQuoteFixture();
+  const generation = f.db.tables.servicem8_connections[0].generation;
+  const companyUuid = SM.stableUuid('turnkey', generation, 'company', f.snapshot.customer.id);
+  f.objects.set('/company/' + companyUuid + '.json', { uuid: companyUuid, name: 'E Test', address: 'Old address', billing_address: 'PO Box 12, Takapuna', active: 1 });
+  f.db.tables.external_object_mappings = [{ business_id: 'A', connection_generation: generation, object_type: 'company', local_id: String(f.snapshot.customer.id), external_uuid: companyUuid, synced_at: '2026-10-01T00:00:00Z' }];
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  await runQueued(f, handoffKey);
+  const company = f.objects.get('/company/' + companyUuid + '.json');
+  assert.equal(company.name, 'Elliot Test'); assert.equal(company.address, '40 Eversleigh Road, Belmont');
+  assert.equal(company.billing_address, 'PO Box 12, Takapuna', 'a different billing address the customer never changed is preserved');
+  assert.equal(f.calls.filter((c) => c.path === '/company.json' && c.method === 'POST').length, 0, 'the existing company is reused, not recreated');
+  // staff correct the email and phone in TurnKey: a new transfer key, the same three contacts updated in place
+  Object.assign(f.db.tables.customers[0], { email: 'elliot@example.com', phone: '022 091 1825' });
+  const second = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.notEqual(second.handoffKey, handoffKey);
+  await runQueued(f, second.handoffKey);
+  const contacts = [...f.remote('/companycontact/'), ...f.remote('/jobcontact/')];
+  assert.equal(contacts.length, 3);
+  for (const c of contacts) { assert.equal(c.email, 'elliot@example.com'); assert.equal(c.phone, '022 091 1825'); }
+  assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1, 'unchanged quote content: the PDF is not re-uploaded');
+  assert.equal(f.db.tables.quotes[0].amount, 799, 'a contact correction never reprices the quote');
+});
+
+test('Duet: after a recorded acceptance the approved transfer promotes the same ServiceM8 job to Work Order with the frozen lines', async () => {
+  const f = duetQuoteFixture();
+  const first = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  await runQueued(f, first.handoffKey);
+  // not accepted yet: approved mode is refused, and quote mode is refused once accepted
+  await assert.rejects(f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'approved' }), /Only won sales/);
+  // the public quote page / recordAcceptance path: quote accepted, job won, accepted version frozen by the quotes trigger
+  f.db.tables.quotes[0].status = 'accepted'; f.db.tables.jobs[0].status = 'won';
+  f.db.tables.quote_versions.push({ ...f.version, id: id(777), fingerprint: 'accepted-revision', created_at: '2026-12-16T01:00:00Z', snapshot: { ...structuredClone(f.snapshot), accepted: true, approvedAt: 1765846800000 } });
+  await assert.rejects(f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' }), /Use approved mode/);
+  const approved = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'approved' });
+  await runQueued(f, approved.handoffKey);
+  const status = await f.worker.handoffStatus('A', approved.handoffKey);
+  assert.equal(status.state, 'succeeded'); assert.equal(status.ready, true);
+  const jobs = f.remote('/job/');
+  assert.equal(jobs.length, 1, 'the draft job is promoted, never a second job'); assert.equal(jobs[0].status, 'Work Order');
+  const lines = f.remote('/jobmaterial/');
+  assert.equal(lines.length, 3); assert.equal(lines.reduce((t, l) => t + Number(l.displayed_amount), 0).toFixed(2), '799.00');
+  assert.equal(f.pdfs.length, 2); assert.match(f.pdfs[1], /APPROVED QUOTE/); assert.match(f.pdfs[1], /Approved customer total: NZ\$799\.00/);
+  assert.equal(f.db.tables.jobs[0].status, 'won', 'TurnKey status is left to the acceptance workflow');
+});

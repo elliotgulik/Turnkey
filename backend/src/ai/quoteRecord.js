@@ -1,7 +1,8 @@
 // Creates the same TurnKey customer / job / quote rows the frontend writes, so
 // everything downstream works unchanged: the public quote page (quote.html?t=),
-// immutable quote_versions (DB trigger), the ServiceM8 handoff (DB trigger when
-// auto_handoff is on), follow-ups and reporting.
+// immutable quote_versions (DB trigger), the ServiceM8 handoff (queued by the
+// journey through the sales platform's handoff service; see
+// docs/duet-ai/SERVICEM8_HANDOFF.md), follow-ups and reporting.
 import { ENGINE_SVC } from './sharedEngines.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
@@ -82,14 +83,31 @@ export function createRecords({ db, frontendOrigin = 'https://turnkeycrm.net', n
     return (await unwrap(db.from('quotes').select('status').eq('business_id', businessId).eq('id', quoteId).maybeSingle()))?.status || null
   }
 
-  /** After acceptance, make sure the ServiceM8 handoff is queued (the DB trigger does this only when auto_handoff is on). */
-  async function ensureHandoff({ businessId, jobId }) {
-    const c = await unwrap(db.from('servicem8_connections').select('generation').eq('business_id', businessId).maybeSingle())
-    if (!c) return { queued: false, reason: 'servicem8_not_connected' }
-    const { error } = await db.from('integration_tasks').insert({ business_id: businessId, kind: 'handoff', dedupe_key: String(jobId), payload: { jobId } })
-    if (error && error.code !== '23505') throw error
-    return { queued: true }
+  /**
+   * Record an acceptance the customer gave by email, the same way the public
+   * quote page's respond_to_public_quote does: quote → accepted (the quotes
+   * trigger freezes the accepted quote_versions snapshot), job → won unless it
+   * has already progressed, plus the activity_log entry staff see. Nothing is
+   * marked won without this; the ServiceM8 "approved" transfer keys off it.
+   */
+  async function recordAcceptance({ businessId, quoteId, jobId, via = 'email' }) {
+    const q = await unwrap(db.from('quotes').select('id,status,lead_id,created_at').eq('business_id', businessId).eq('id', quoteId).maybeSingle())
+    if (!q) return { recorded: false, reason: 'quote_missing' }
+    if (q.status === 'accepted') return { recorded: false, already: true, status: 'accepted' }
+    if (q.created_at && Date.parse(q.created_at) + 30 * 86400000 < now()) return { recorded: false, reason: 'expired', status: q.status }
+    const updated = await unwrap(db.from('quotes').update({ status: 'accepted' }).eq('business_id', businessId).eq('id', quoteId).neq('status', 'accepted').select('id'))
+    if (!updated.length) return { recorded: false, already: true, status: 'accepted' }
+    if (jobId) {
+      await unwrap(db.from('jobs').update({ status: 'won', updated_at: iso() }).eq('business_id', businessId).eq('id', jobId)
+        .not('status', 'in', '("won","scheduled","completed","paid")'))
+    }
+    if (q.lead_id) {
+      const { error } = await db.from('activity_log').insert({ business_id: businessId, customer_id: q.lead_id, job_id: jobId || null, type: 'quote_accepted',
+        summary: via === 'email' ? 'Customer approved their quote by email (recorded by Duet AI).' : 'Customer approved their quote.', detail: { via, recordedBy: 'duet_ai' } })
+      if (error) console.warn('[Duet] acceptance activity not logged', error.code || error.message)
+    }
+    return { recorded: true, status: 'accepted' }
   }
 
-  return { resolveCustomer, createQuote, markQuoteSent, quoteStatus, ensureHandoff, serviceLines }
+  return { resolveCustomer, createQuote, markQuoteSent, quoteStatus, recordAcceptance, serviceLines }
 }
