@@ -9,6 +9,10 @@ import { createBookingWriter } from './sm8Booking.js'
 import { createHandoffSync } from './handoffSync.js'
 import { createLinz } from './linz.js'
 import { createAssessor, SERVICE_TOLERANCE_PCT } from './propertyAssessment.js'
+import { createArcgisOutlines, createOverpassOutlines, createNominatimGeocoder } from './outlineProviders.js'
+import { createPropertyCache } from './propertyCache.js'
+import { createQuoteWorkflow, runContext } from './quoteWorkflow.js'
+import { createTracedFetch, createRateLimiter } from './concurrency.js'
 import { createValidation } from './validation.js'
 import { findSlots, formatNz, nzDateString, DEFAULT_SCHEDULING_RULES } from './scheduling.js'
 import { createWeatherProvider, weatherSettingsFor } from './weatherProvider.js'
@@ -29,10 +33,22 @@ const LABEL = Object.fromEntries(Object.entries(SERVICES || {}).map(([k, v]) => 
  */
 export function createJourneyDeps(o) {
   const { db, assistant, recommend, globalControls, settingsMap, log, enqueueApproval, now = () => Date.now() } = o
-  const linz = o.linz || createLinz({ fetchImpl: o.fetchImpl })
+  // Every external property lookup goes through one traced fetch: per-run
+  // request counts for the workflow, and conservative pacing for the shared
+  // public providers (Nominatim 1/s, Overpass 1 at a time).
+  const fetchImpl = createTracedFetch(o.fetchImpl || globalThis.fetch, () => runContext.getStore(), { limiters: {
+    'nominatim.openstreetmap.org': createRateLimiter({ perSecond: 1, concurrent: 1, now }),
+    'overpass-api.de': createRateLimiter({ perSecond: 1, concurrent: 1, now }),
+    'services.arcgis.com': createRateLimiter({ perSecond: 4, concurrent: 2, now }),
+    'data.linz.govt.nz': createRateLimiter({ perSecond: 8, concurrent: 4, now }),
+  } })
+  const linz = o.linz || createLinz({ fetchImpl })
   const vision = o.vision || (assistant.describeProperty ? { describeProperty: assistant.describeProperty } : null)
   const validation = createValidation({ db, assessor: null, now })
-  const assessor = createAssessor({ db, linz, vision, now, validation })
+  const outlines = o.outlines || [createArcgisOutlines({ fetchImpl }), createOverpassOutlines({ fetchImpl })]
+  const geocoder = o.geocoder === undefined ? createNominatimGeocoder({ fetchImpl }) : o.geocoder
+  const assessor = createAssessor({ db, linz, vision, now, validation, outlines, geocoder })
+  const cache = createPropertyCache({ db, now })
   validation.assessor = assessor
   const records = createRecords({ db, frontendOrigin: o.frontendOrigin, now })
   const outbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
@@ -201,8 +217,10 @@ export function createJourneyDeps(o) {
     },
   }
 
+  const workflow = o.workflow || createQuoteWorkflow({ db, now, assess: assessor, cache, quote, records: { createQuote: records.createQuote }, handoff, readList: o.salesPlatform?.readList, settingsMap })
+
   return {
-    store, log, gate, approvals, triage, compose, now,
+    store, log, gate, approvals, triage, compose, now, workflow, cache,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
     email: outbound, slots, booking, validation, assessor, linz, outbound,

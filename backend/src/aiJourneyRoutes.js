@@ -252,6 +252,24 @@ export function installJourneyRoutes(app, h) {
   // Called by the Supabase trigger in 20261216090000_duet_lead_webhook.sql the
   // moment a jobs row with status 'new' is inserted. The body carries ids only;
   // the lead itself is read here with the service key. Secret per business.
+  // ---------- one-call quote-and-transfer workflow ----------
+  // POST starts (or resumes) a run and answers at once; the stages continue in
+  // the background. GET reports which of quote saved / transfer queued /
+  // transfer verified / customer message sent are actually true.
+  app.post(`${base}/quote-workflow`, ...guard, route(async (req, res) => {
+    const jobId = String(req.body?.jobId || '')
+    if (!/^[0-9a-f-]{36}$/i.test(jobId)) throw fail('jobId is required')
+    const out = await deps.workflow.start({ businessId: req.businessId, jobId, inputs: req.body?.inputs || {}, fresh: req.body?.fresh === true })
+    res.status(202)
+    return out
+  }))
+  app.get(`${base}/quote-workflow/:runId`, ...guard, route((req) => deps.workflow.status({ businessId: req.businessId, runId: String(req.params.runId) })))
+  app.post(`${base}/quote-workflow/:runId/resume`, ...guard, route(async (req, res) => {
+    const out = await deps.workflow.resume({ businessId: req.businessId, runId: String(req.params.runId), inputs: req.body?.inputs || {} })
+    res.status(202)
+    return out
+  }))
+
   app.post(`${base}/leads/webhook`, route(async (req, res) => {
     const businessId = String(req.body?.business_id || '')
     const jobId = String(req.body?.job_id || '')

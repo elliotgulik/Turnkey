@@ -13,6 +13,8 @@
 // Every call is a plain GET with a per-call timeout; the fetch is injected so
 // the assessment pipeline is testable offline with recorded fixtures.
 
+import { createLimiter } from './concurrency.js'
+
 const R = 6371008.8
 
 export const DEFAULT_LAYERS = Object.freeze({
@@ -24,7 +26,7 @@ export const DEFAULT_LAYERS = Object.freeze({
 })
 export const ATTRIBUTION = 'Sourced from the LINZ Data Service and licensed for reuse under CC BY 4.0'
 
-export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = process.env.LINZ_BASEMAPS_KEY, fetchImpl = globalThis.fetch, layers = DEFAULT_LAYERS, timeoutMs = 12000 } = {}) {
+export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = process.env.LINZ_BASEMAPS_KEY, fetchImpl = globalThis.fetch, layers = DEFAULT_LAYERS, timeoutMs = 12000, heightConcurrency = 4 } = {}) {
   const configured = () => !!apiKey
   async function get(url, { accept = 'application/json', asBuffer = false } = {}) {
     const ctl = new AbortController()
@@ -96,11 +98,10 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
   /** Building height profile: DSM minus DEM at several points inside the footprint. */
   async function heightProfile(ring) {
     const pts = samplePoints(ring, 7)
-    const out = []
-    for (const p of pts) {
-      const [dsm, dem] = await Promise.all([elevation(layers.dsm, p.lat, p.lng), elevation(layers.dem, p.lat, p.lng)])
-      if (dsm != null && dem != null) out.push({ ...p, dsm, dem, height: dsm - dem })
-    }
+    // 14 raster reads for 7 points: run them together, at most `heightConcurrency` in flight.
+    const limit = createLimiter(heightConcurrency)
+    const rows = await Promise.all(pts.map((p) => Promise.all([limit(() => elevation(layers.dsm, p.lat, p.lng)), limit(() => elevation(layers.dem, p.lat, p.lng))]).then(([dsm, dem]) => ({ ...p, dsm, dem }))))
+    const out = rows.filter((x) => x.dsm != null && x.dem != null).map((x) => ({ ...x, height: x.dsm - x.dem }))
     if (!out.length) return null
     const hs = out.map((o) => o.height).sort((a, b) => a - b)
     return { samples: out, maxHeight: hs.at(-1), medianHeight: hs[Math.floor(hs.length / 2)], minHeight: hs[0], coverage: out.length / pts.length }
