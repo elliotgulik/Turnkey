@@ -340,3 +340,32 @@ test('service rates are pooled toward the planning prior when samples are small'
   assert.equal(unpooled.priorWeight, 0)
   assert.ok(unpooled.rates.house_wash > params.rates.house_wash)
 })
+
+test('quote benchmark scores a pricing_config against Nova quotes without customer data', async () => {
+  const { loadBenchmark, scoreConfig } = await import('./pricingBenchmark.js')
+  const bench = loadBenchmark()
+  assert.ok(bench.rows.length > 400)
+  for (const r of bench.rows) {
+    assert.deepEqual(Object.keys(r).filter((k) => !['job', 'outcome', 'date', 'service', 'price', 'perimeterM', 'footprintM2', 'note'].includes(k)), [])
+    assert.ok(['won', 'lost', 'open'].includes(r.outcome))
+    assert.ok(r.price > 0)
+    assert.doesNotMatch(JSON.stringify(r), /@| (road|street|avenue|crescent|place),/i)
+  }
+  const defaults = scoreConfig({})
+  const nova = scoreConfig({
+    rates: { housewash: 3.25, rooftreatment: 0.36 },
+    lineCharges: { housewash: { base: 250, min: 0 }, rooftreatment: { base: 230, min: 280 }, windows: { base: 0, min: 200 } },
+  })
+  // engine defaults price house washes far below and roofs far above Nova's quotes
+  assert.ok(defaults.services.housewash.medianAbsError > 100)
+  assert.ok(defaults.services.rooftreatment.medianAbsError > 100)
+  assert.equal(defaults.services.windows, undefined, 'flat services are not scored without a configured base or minimum')
+  // the agreed per-visit values land within the spread of Nova's own quotes
+  assert.ok(nova.services.housewash.medianAbsError < 80)
+  assert.ok(nova.services.rooftreatment.medianAbsError < 50)
+  assert.ok(nova.services.windows.medianAbsError < 40)
+  assert.equal(nova.services.windows.method, 'flat: configured minimum or base')
+  // date and outcome filters narrow the rows
+  const recent = scoreConfig({}, { since: '2026-10-01', outcomes: ['won'] })
+  assert.ok(recent.rows < defaults.rows && recent.rows > 50)
+})
