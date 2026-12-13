@@ -55,8 +55,9 @@ What this means for Duet AI quoting:
   for house wash is $3-$3.50/m; refitting the base to that gives $250 base +
   $3.25/m (two storey x1.2 on the rate): 60 m -> $445, 90 m -> $543, median
   error $63 on the 71 invoices, about the same fit as the free linear fit.
-  Roof treatment: $230 base + $0.36/m2 with a $280 minimum. Nothing has been
-  set yet; the values are a proposal for the Pricing tab.
+  Roof treatment: $230 base + $0.36/m2 with a $280 minimum. Agreed with
+  Elliot 13 Dec 2026 as the values to enter in the Pricing tab once this
+  branch is deployed; nothing is set in the live config yet.
 
 ## House wash: price vs perimeter (sorted by $/m)
 
