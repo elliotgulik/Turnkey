@@ -17,7 +17,7 @@ function manager() {
   return context.window.TK_NOVA_LEAD_MANAGER;
 }
 
-test('lead manager uses the export grading priorities with safe review for missing data', () => {
+test('lead manager uses the grading priorities with review only for empty data', () => {
   const leadManager = manager();
   assert.equal(leadManager.grade({ urgency: 'ASAP' }).grade, 'A');
   assert.equal(leadManager.grade({ propertyType: 'commercial' }).grade, 'A');
@@ -47,15 +47,16 @@ test('service area preferences are isolated by TurnKey business ID', () => {
 function statusFixture() {
   const host = { innerHTML: '', classList: { contains() { return true; } } };
   const handlers = {};
+  const store = new Map();
   const records = ['new', 'scheduled', 'won', 'completed', 'paid', 'cancelled', 'lost'].map((stage, id) => ({
-    id, stage, name: `Customer ${id}`, source: 'ServiceM8', total: 100,
+    id, stage, createdAt: Date.now(), name: `Customer ${id}`, source: 'ServiceM8', total: 100,
     nextFollowUpAt: new Date(Date.now() - 86400000).toISOString(),
   }));
   const context = {
     records, money: n => '$' + n, currentBusinessId: 'test',
     render() {}, switchView() {}, handleAuthedSession() {}, openMoreSheet() {}, requestAnimationFrame() {},
     document: { activeElement: null, addEventListener(k, fn) { handlers[k] = fn; }, querySelector() { return null; }, getElementById(id) { return id === 'view-leads' ? host : null; } },
-    localStorage: { getItem() { return null; }, setItem() {} },
+    localStorage: { getItem(k) { return store.get(k) ?? null; }, setItem(k,v) { store.set(k,v); } },
     window: { TK_PIPELINE: require('../pipeline-model.js') },
   };
   context.window.TK_LEAD_ANSWERS = require('../lead-answer-utils.js');
@@ -81,6 +82,7 @@ test('lead cards show received date and exact Auckland time from the original su
   f.records[0].requestSubmittedAt = '2026-10-31T23:04:05Z';
   f.records[0].createdAt = '2026-11-01T01:00:00Z';
   f.manager.render();
+  f.scope('all');
   assert.match(f.host.innerHTML, /1 Nov 2026, 12:04:05 pm NZDT/);
   f.records[0].requestSubmittedAt = 'invalid';
   f.manager.render();
@@ -124,8 +126,8 @@ test('new leads older than 72 hours stay under All while contacted leads belong 
   {id:3,name:'Older contacted',stage:'contacted',createdAt:now-10*86400000},
   {id:4,name:'Unknown date',stage:'new'});
  const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1])).sort();
- f.manager.render();assert.deepEqual(ids(),[1,4]);
- f.scope('new');assert.deepEqual(ids(),[1,4]);
+ f.manager.render();assert.deepEqual(ids(),[1]);
+ f.scope('new');assert.deepEqual(ids(),[1]);
  f.scope('all');assert.deepEqual(ids(),[1,2,4]);
  assert.equal(f.records[1].stage,'new');
 });
@@ -258,7 +260,7 @@ test('switching companies clears lead filters and company-specific dialogs befor
   assert.match(f.host.innerHTML, /nlm-area-dialog/);
   f.context.currentBusinessId = 'another-company';
   // Reused local IDs must not reopen a different company's customer drawer.
-  f.records.splice(0, f.records.length, { id: 0, stage: 'new', source: 'Wix', name: 'Company B enquiry' });
+  f.records.splice(0, f.records.length, { id: 0, stage: 'new', source: 'Wix', name: 'Company B enquiry', createdAt: Date.now() });
   f.manager.render();
   assert.match(f.host.innerHTML, /data-nlm-record="0"/);
   assert.doesNotMatch(f.host.innerHTML, /nlm-record-panel|nlm-area-dialog/);
@@ -276,10 +278,123 @@ test('commercial intake answers receive the commercial grade and match its filte
     { formAnswers: [{ label: 'Property Type', answer: 'body_corporate' }] },
     { formAnswers: [{ label: 'Residential or Commercial', answer: 'Commercial' }] },
   ]) assert.equal(m.grade(record).grade, 'A');
-  assert.equal(m.grade({ formAnswers: [{ label: 'Message', answer: 'Call after business hours' }] }).grade, 'Review');
-  assert.equal(m.grade({ formAnswers: [{ label: 'Property Type', answer: 'Residential' }] }).grade, 'Review');
+  assert.equal(m.grade({ formAnswers: [{ label: 'Message', answer: 'Call after business hours' }] }).grade, 'B');
+  assert.equal(m.grade({ formAnswers: [{ label: 'Property Type', answer: 'Residential' }] }).grade, 'B');
   const f = statusFixture();
-  f.records.splice(0, f.records.length, { id: 1, stage: 'new', formAnswers: [{ label: 'Property Type', answer: 'Commercial' }] });
+  f.records.splice(0, f.records.length, { id: 1, stage: 'new', createdAt: Date.now(), formAnswers: [{ label: 'Property Type', answer: 'Commercial' }] });
   f.handlers.change({ target: { matches: s => s === '[data-nlm-filter]', dataset: { nlmFilter: 'grade' }, value: 'A' } });
   assert.match(f.host.innerHTML, /data-nlm-record="1"/);
+});
+
+test('personal dashboard defaults to own assignments and resets on another company member signing in',()=>{
+ const f=statusFixture();
+ f.context.currentUserId='elliot';
+ f.context.window.TK_CURRENT_SESSION={user:{id:'elliot',email:'elliot@example.test',user_metadata:{full_name:'Elliot Gulik'}}};
+ f.context.window.TK_SALES_PLATFORM={salespeople:()=>[
+  {id:'elliot',name:'Elliot Gulik',aliases:['elliot','servicem8:elliot']},
+  {id:'luca',name:'Luca Anderson',aliases:['luca','servicem8:luca']}
+ ]};
+ f.records.splice(0,f.records.length,
+  {id:11,stage:'new',createdAt:Date.now(),name:'Elliot customer',assignedSalespersonId:'servicem8:elliot'},
+  {id:12,stage:'new',createdAt:Date.now(),name:'Luca customer',assignedSalespersonId:'luca'},
+  {id:13,stage:'new',createdAt:Date.now(),name:'Unassigned customer'},
+  {id:14,stage:'new',createdAt:Date.now(),name:'Different person',assignedSalespersonId:'different-elliot',salespersonName:'Elliot Gulik'});
+ const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1]));
+ const owner=key=>f.handlers.click({target:{closest:selector=>selector==='[data-nlm-owner]'?{dataset:{nlmOwner:key}}:null}});
+ f.manager.render();assert.match(f.host.innerHTML,/Elliot’s Leads Dashboard/);assert.deepEqual(ids(),[11]);
+ owner('unassigned');assert.deepEqual(ids(),[13]);
+ owner('');assert.equal(ids().length,4);
+ f.context.currentUserId='luca';
+ f.context.window.TK_CURRENT_SESSION={user:{id:'luca',email:'luca@example.test',user_metadata:{full_name:'Luca Anderson'}}};
+ f.manager.render();assert.match(f.host.innerHTML,/Luca’s Leads Dashboard/);assert.deepEqual(ids(),[12]);
+});
+
+test('recent unread leads are NEW; older unread leads are UNREAD; opened leads hide their badge',()=>{
+ const f=statusFixture();f.records[0].createdAt=Date.now();f.manager.render();
+ assert.match(f.host.innerHTML,/class="nlm-new" >NEW</);
+ f.records[0].createdAt=Date.now()-5*86400000;f.scope('all');
+ assert.match(f.host.innerHTML,/class="nlm-new" >UNREAD</);
+ f.manager.setRead(f.records[0],true);f.manager.render();
+ assert.match(f.host.innerHTML,/class="nlm-new" hidden>UNREAD</);
+ assert.match(require('node:fs').readFileSync('reference-leads.css','utf8'),/\.nlm-new\[hidden\]\s*\{\s*display:\s*none\s*!important/);
+});
+
+
+test('partial enquiries get explained tentative grades without changing intake data', () => {
+  const m=manager();
+  const cases=[
+    [{name:'Customer'},'B',/confirm service area and requested services/],
+    [{email:'customer@example.test'},'B',/tentative/],
+    [{phone:'021123456'},'B',/tentative/],
+    [{notes:'Please call about cleaning'},'B',/tentative/],
+    [{services:['House wash']},'B',/confirm service area/],
+    [{address:'Auckland',services:['House wash','Windows']},'B',/confirm service area/],
+    [{suburb:'Takapuna'},'B',/confirm requested services/],
+    [{suburb:'Manurewa'},'C',/Outside preferred area, tentative: confirm requested services/],
+    [{urgency:'as_soon_as_possible'},'A',/Urgent enquiry, tentative/],
+    [{propertyType:'commercial'},'A',/Commercial property, tentative/],
+    [{suburb:'Manurewa',urgency:'ASAP',services:['Driveway']},'C',/Lower-fit/],
+    [{suburb:'Manurewa',urgency:'ASAP',services:['Driveway','Windows']},'A',/Urgent/],
+    [{suburb:'Takapuna',services:['Windows']},'C',/Lower-fit/],
+    [{id:42,stage:'new',source:'Meta',createdAt:Date.now(),notes:'  ',services:[]},'Review',/No usable enquiry/],
+  ];
+  for(const [record,expected,reason] of cases){
+    const before=JSON.stringify(record),actual=m.grade(record);
+    assert.equal(actual.grade,expected,JSON.stringify(record));assert.match(actual.why,reason);
+    assert.equal(JSON.stringify(record),before);
+  }
+});
+
+test('square grade badges keep readable labels, reasons and manual overrides across surfaces', () => {
+  const f=statusFixture();f.scope('all');
+  const record={id:1,stage:'new',name:'Customer <name>',urgency:'ASAP',novaLeadManager:{gradeOverride:'C'}};
+  f.records.splice(0,f.records.length,record);
+  const before=JSON.stringify(record);f.manager.render();
+  assert.match(f.host.innerHTML,/class="nlm-grade grade-c" role="img" aria-label="Grade C: Manual override" title="Grade C: Manual override">C<\/span>/);
+  assert.match(f.host.innerHTML,/class="nlm-grade-reason">Manual override/);
+  assert.doesNotMatch(f.host.innerHTML,/nlm-fit-|>Grade C</);
+  f.handlers.click({target:{closest:selector=>selector==='[data-nlm]'?{dataset:{nlm:'detail',id:'1'}}:null}});
+  assert.match(f.host.innerHTML,/nlm-detail-grade.*Grade C: Manual override/);
+  assert.equal(JSON.stringify(record),before);
+  record.novaLeadManager.gradeOverride=null;f.manager.render();
+  assert.match(f.host.innerHTML,/aria-label="Grade A: Urgent enquiry, tentative: confirm service area and requested services"/);
+  f.records.splice(0,f.records.length,{id:2,stage:'new'});f.manager.render();
+  assert.match(f.host.innerHTML,/aria-label="Needs review: No usable enquiry details recorded"[^>]*>\?</);
+});
+
+
+test('Recent excludes unknown/future arrivals, responded enquiries and completion evidence without changing saved jobs',()=>{
+ const f=statusFixture(),now=Date.now();f.records.splice(0,f.records.length,
+ {id:1,name:'New',stage:'new',createdAt:now-1000},
+ {id:2,stage:'new',createdAt:now+86400000},
+ {id:3,stage:'new'},
+ {id:4,stage:'new',createdAt:now-1000,completedAt:now-500},
+ {id:5,stage:'new',createdAt:now-1000,jobStatus:'completed'},
+ {id:6,stage:'new',createdAt:now-1000,firstResponseAt:now-500},
+ {id:7,stage:'new',createdAt:now-1000,clientResponded:true});
+ const ids=()=>[...f.host.innerHTML.matchAll(/data-nlm-record="(\d+)"/g)].map(m=>Number(m[1])).sort();
+ f.manager.render();assert.deepEqual(ids(),[1]);
+ f.scope('all');assert.deepEqual(ids(),[1,2,3,6,7]);
+ assert.equal(f.records.length,7);assert.equal(f.records[3].stage,'new');
+});
+
+
+test('archived dashboard entries disappear from recent/all scopes and alerts without deleting records',()=>{
+ const f=statusFixture(),now=Date.now();
+ f.records.splice(0,f.records.length,{id:1,name:'Archived',stage:'new',createdAt:now-1000,leadDashboardArchivedAt:now},
+ {id:2,name:'Fresh lead',stage:'new',createdAt:now-500});
+ f.manager.render();assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);
+ f.scope('all');assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);
+ assert.match(f.host.innerHTML,/data-nlm-record="2"/);assert.equal(f.records.length,2);
+});
+
+
+test('company archive cutoff survives stale record saves and keeps later arrivals',()=>{
+ const f=statusFixture(),now=Date.now();
+ f.context.currentBusinessProfile={id:f.context.currentBusinessId,pricing_config:{leadDashboardArchiveBefore:new Date(now).toISOString()}};
+ f.records.splice(0,f.records.length,{id:1,stage:'new',createdAt:now-1000,databaseCreatedAt:new Date(now-1000).toISOString().replace('Z','')},
+ {id:2,stage:'new',createdAt:now-500,databaseCreatedAt:new Date(now+1000).toISOString()});
+ f.manager.render();f.scope('all');
+ assert.doesNotMatch(f.host.innerHTML,/data-nlm-record="1"/);assert.match(f.host.innerHTML,/data-nlm-record="2"/);
+ f.context.currentBusinessProfile.id='other-business';f.manager.render();assert.match(f.host.innerHTML,/data-nlm-record="1"/);
 });

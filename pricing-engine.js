@@ -14,14 +14,9 @@ window.TK_PRICING = (function(){
   // still a closed polygon) so callers never have to string-match basis
   // values to answer "does this close back to its first point".
   const SERVICES = {
-    // Labels here are customer-facing copy (shown on invoices/quotes and in
-    // the booking widget's service picker, not just internal CRM text), so
-    // they're kept in the polished, title-cased wording the public-facing
-    // pages use — driveway's now explicitly covers patio too (see the
-    // customer picker's merged "Driveway / Patio Cleaning" button below;
-    // patio itself stays defined, just not customer-selectable, so
-    // existing/historical jobs that used it still price and display correctly).
-    driveway: {label:'Driveway / Patio Cleaning', unit:'m²', rate:4,   basis:'area',      shape:'closed', color:'#c2683a', kw:['driveway','concrete','path','mossy','moss','patio']},
+    // Retired service identities stay available for saved records and public
+    // pricing. New quote pickers use selectableServices() below.
+    driveway: {label:'Driveway Cleaning', unit:'m²', rate:4,   basis:'area',      shape:'closed', color:'#c2683a', kw:['driveway','concrete','path','mossy','moss']},
     housewash:{label:'House Wash',            unit:'m',  rate:5,   basis:'perimeter', shape:'closed', color:'#2f7d8f', kw:['house wash','house','wall','exterior','siding','cladding']},
     // Was $9/m² — that priced a typical roof (150-250m² footprint) at
     // $1,350-$2,250, a ~73% margin against the app's own cost model at
@@ -48,10 +43,6 @@ window.TK_PRICING = (function(){
     rooftreatment:{label:'Roof Treatment',    unit:'m²', rate:3.5, basis:'area',      shape:'closed', color:'#9a7fd1', kw:['roof treatment','moss treatment','spray','soft wash roof']},
     gutter:   {label:'Gutter Cleaning',       unit:'m',  rate:3.5, basis:'length',    shape:'open',   color:'#b08a1e', kw:['gutter','gutters','blocked','downpipe']},
     fence:    {label:'Fence Cleaning',        unit:'m',  rate:4,   basis:'length',    shape:'open',   color:'#6b7a3a', kw:['fence','wall','boundary','palings']},
-    // Kept for existing/historical jobs that used the old combined "patio /
-    // deck" concept — no longer offered as its own button in the customer
-    // picker now that deck is its own service below, but still a valid,
-    // fully-priced line the CRM's own quote builder can select.
     patio:    {label:'Patio',                 unit:'m²', rate:6,   basis:'area',      shape:'closed', color:'#0f7d6b', kw:['patio','courtyard','tiles']},
     deck:     {label:'Deck Cleaning',         unit:'m²', rate:6,   basis:'area',      shape:'closed', color:'#8a6f3f', kw:['deck','decking','timber']},
     // Label is the professional, business-side name shown in the normal
@@ -100,12 +91,31 @@ window.TK_PRICING = (function(){
     if(line.svc==='fence'&&line.sides&&FENCE_SIDES[line.sides])return svc.rate*FENCE_SIDES[line.sides].mult;
     return svc.rate;
   }
+  // Per-visit charges layered on the measured rate, both GST-inclusive
+  // dollars and both configurable per service in Settings → Pricing:
+  //   base — added once to every measured line of that service, so a line
+  //          prices as base + qty × rate (a visit/setup charge the metre
+  //          rate alone cannot express: invoiced house washes cluster
+  //          around one price with only a modest size adjustment).
+  //   min  — the lowest a measured line of that service can come to.
+  // Both default to 0, so a service with neither set prices exactly as
+  // before (qty × rate). Neither applies to an unmeasured line (qty 0) or
+  // to an operator fixed price, which still wins outright.
+  function lineCharges(svcKey){
+    const svc=SERVICES[svcKey];
+    const n=v=>{const x=Number(v);return Number.isFinite(x)&&x>0?x:0;};
+    return {base:n(svc&&svc.base),min:n(svc&&svc.min)};
+  }
   // Total for one line: a fixed price wins outright (set by the operator to
-  // override area/rate math entirely), otherwise qty × effective rate.
+  // override area/rate math entirely), otherwise base + qty × effective
+  // rate, floored at the service minimum.
   function lineTotal(line){
     if(!line)return 0;
     if(line.fixedPrice!=null)return parseFloat(line.fixedPrice)||0;
-    return (parseFloat(line.qty)||0)*effectiveRate(line);
+    const qty=parseFloat(line.qty)||0;
+    if(!(qty>0))return 0;
+    const {base,min}=lineCharges(line.svc);
+    return Math.max(base+qty*effectiveRate(line),min);
   }
   function accessPremiumMult(assumptions){
     if(!assumptions)return 1;
@@ -141,15 +151,53 @@ window.TK_PRICING = (function(){
     if(!rates)return;
     Object.entries(rates).forEach(([k,v])=>{if(SERVICES[k]&&typeof v==='number')SERVICES[k].rate=v;});
   }
+  // Applies a business's saved per-visit charges ({svc:{base,min}}, from
+  // pricing_config.lineCharges). Customer-facing like the rates, so public
+  // pages may load it too. Missing or invalid values clear to 0, so a
+  // business that never set a charge keeps plain qty × rate pricing.
+  function applyLineChargeOverrides(charges){
+    if(!charges||typeof charges!=='object')return;
+    Object.entries(charges).forEach(([k,v])=>{
+      if(!SERVICES[k]||!v||typeof v!=='object')return;
+      for(const f of ['base','min']){const n=Number(v[f]);SERVICES[k][f]=Number.isFinite(n)&&n>0?n:0;}
+    });
+  }
+
+  // Picker IDs are distinct from persisted pricing/cost identities. Both
+  // window sides use the existing per-pane windows rate and cost model.
+  // Solar is operator-priced until a measured rate/cost model is configured:
+  // save it as a fixed custom item so unknown costs remain explicitly unknown.
+  function selectableServices(){
+    const items=Object.entries(SERVICES).filter(([id])=>!['windows','roof'].includes(id)).map(([id,s])=>({
+      id,svc:id,name:id==='patio'?'Patio Cleaning':s.label,unit:s.unit,price:s.rate,aliases:s.kw||[]
+    }));
+    for(const [side,name] of [['exterior','Exterior windows'],['interior','Interior windows']]){
+      items.push({id:'windows_'+side,svc:'windows',windowSide:side,name,unit:SERVICES.windows.unit,price:SERVICES.windows.rate,aliases:[side==='exterior'?'outside windows':'inside windows']});
+    }
+    items.push({id:'solar',svc:'custom',pricingMode:'fixed',name:'Solar Panel Cleaning',unit:'item',price:null,aliases:['solar panel','solar panels']});
+    return items;
+  }
+  function selectionId(line){
+    if(line?.svc==='windows'&&['exterior','interior'].includes(line.windowSide))return 'windows_'+line.windowSide;
+    if(line?.svc==='custom'&&line.serviceSelection==='solar')return 'solar';
+    return line?.svc;
+  }
+  function lineFromSelection(id,values={}){
+    const selected=selectableServices().find(s=>s.id===id);
+    if(!selected)return null; // Retired IDs cannot create a new selection.
+    return {...values,svc:selected.svc,label:values.label||selected.name,
+      ...(selected.windowSide?{windowSide:selected.windowSide}:{}),
+      ...(selected.pricingMode?{pricingMode:selected.pricingMode,serviceSelection:id,unit:selected.unit,customCost:values.customCost??null}:{})};
+  }
 
   // Per-quote wording only; service identity and pricing stay unchanged.
   function lineLabel(line){
     const custom=typeof line?.label==='string'?line.label.replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,120):'';
-    return custom||SERVICES[line?.svc]?.label||'Service';
+    return custom||(line?.svc==='windows'&&line.windowSide==='exterior'?'Exterior windows':line?.svc==='windows'&&line.windowSide==='interior'?'Interior windows':SERVICES[line?.svc]?.label)||'Service';
   }
   return {
-    SERVICES, ROOF_TYPES, STOREY_TYPES, FENCE_SIDES, ACCESS_OPTS, PREMIUM_MULT, lineLabel,
-    effectiveRate, lineTotal, linesBaseTotal, accessPremiumMult, quoteTotal, applyRateOverrides, gstFromInclusive
+    SERVICES, ROOF_TYPES, STOREY_TYPES, FENCE_SIDES, ACCESS_OPTS, PREMIUM_MULT, lineLabel, selectableServices, selectionId, lineFromSelection,
+    effectiveRate, lineCharges, lineTotal, linesBaseTotal, accessPremiumMult, quoteTotal, applyRateOverrides, applyLineChargeOverrides, gstFromInclusive
   };
 })();
 

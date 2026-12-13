@@ -24,6 +24,16 @@
   return changed;
  }
 
+ function receivedTime(r){
+  for(const value of [r.requestSubmittedAt,r.createdAt]){
+   if(value==null||value==='')continue;
+   const n=typeof value==='number'?value:Date.parse(value);
+   if(Number.isFinite(n))return n;
+  }
+  return null;
+ }
+ function newestFirst(a,b){return (receivedTime(b)??-Infinity)-(receivedTime(a)??-Infinity)||String(a.id||'').localeCompare(String(b.id||''));}
+ function recent(r,now=Date.now()){const at=receivedTime(r);return at===null||at>=now-7*86400000;}
  function next(r){const s=key(r);return s==='new'?'contact':s==='contacted'||s==='quoting'?'quote':s==='quoted'?'contact':'detail';}
- return {stages,key,visible,next,applyEvent};
+ return {stages,key,visible,next,applyEvent,receivedTime,newestFirst,recent};
 });

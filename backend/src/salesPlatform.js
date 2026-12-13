@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
+import { claimHandoffTask } from "./handoffQueue.js";
+import {completeHandoffLanes} from "./handoffParallel.js";
+import {quoteJobDescription, applyLeadBadges} from "./handoffPresentation.js";
+import { uploadQuoteAttachment } from "./handoffAttachment.js";
 import * as gmailProvider from "./providers/gmail.js";
 import { createMailboxSync } from "./emailSync.js";
-import { syncHandoffContacts } from "./handoffContacts.js";
+import { syncHandoffContacts, fullAddress } from "./handoffContacts.js";
 import { createRequire } from "node:module";
 import { encryptToken, decryptToken } from "./crypto.js";
 import * as SM from "./salesTransfer.js";
@@ -168,7 +172,7 @@ const contentFingerprint = (s) => {
     details: {
       ...pick(d, ["gstRegistered", "publicTerms", "jobNotes", "salesNotes"]),
       services: (d.services || []).map(line => pick(line, ["svc", "label", "qty", "priceSnapshot",
-        "roofType", "storeys", "sides", "customRate", "fixedPrice"])),
+        "roofType", "storeys", "sides", "customRate", "fixedPrice", "pricingMode", "unit", "unitPrice"])),
       areaPolys: (d.areaPolys || []).map(area => ({
         ...pick(area, ["service", "svc"]),
         geoPts: area?.geoPts?.map(point => pick(point, ["lat", "lng"])),
@@ -184,6 +188,9 @@ const contentFingerprint = (s) => {
 // Property address and customer identity remain part of the immutable boundary.
 const handoffContentBasis = snapshot => contentFingerprint({ ...snapshot,
   customer: pick(snapshot.customer, ["id", "business_id", "address"]) });
+// Explicit public allowlist: never spread service rows containing internal costs.
+const publicQuoteServices = services => (Array.isArray(services)?services:[]).map(line =>
+  pick(line,["svc","label","qty","roofType","storeys","sides","customRate","priceSnapshot","fixedPrice","pricingMode","unit","unitPrice"]));
 const publicVersion = (v) => {
   const s = v.snapshot || {}, d = s.details || {};
   return { id: v.id, fingerprint: v.fingerprint, createdAt: v.created_at,
@@ -191,8 +198,7 @@ const publicVersion = (v) => {
       customer: { name: s.customer?.name, address: s.customer?.address },
       business: { name: s.business?.name },
       details: { gstRegistered: d.gstRegistered, publicTerms: d.publicTerms, jobNotes: d.jobNotes,
-        services: (Array.isArray(d.services) ? d.services : []).map(l => ({ svc: l.svc, label: l.label,
-          qty: l.qty, priceSnapshot: l.priceSnapshot })) } } };
+        services: publicQuoteServices(d.services) } } };
 };
 export async function allRows(db, table, businessId, columns = "*", orderBy = "id") {
   let rows = [];
@@ -509,18 +515,27 @@ export function installSalesPlatform(
       synced_at: snapshot.checkedAt }, { onConflict: "business_id,connection_generation,object_type,local_id" }));
     return snapshot;
   }
-  async function enqueue(businessId, kind, key, payload) {
+  async function enqueue(businessId, kind, key, payload, { retryFailed = false } = {}) {
     const { error } = await db
       .from("integration_tasks")
       .insert({ business_id: businessId, kind, dedupe_key: key, payload });
     if (error && error.code !== "23505") throw error;
+    // An explicit resend of the SAME revision used to report "queued" while
+    // leaving its exhausted task failed forever. Re-arm only that failed task;
+    // never reset a running/succeeded task or replace its immutable payload.
+    if (error?.code === "23505" && retryFailed) {
+      await unwrap(db.from("integration_tasks").update({ state: "pending", attempts: 0,
+        lease_until: null, lease_token: null, last_error: null, completed_at: null,
+        next_attempt_at: new Date().toISOString() })
+        .eq("business_id", businessId).eq("kind", kind).eq("dedupe_key", key).eq("state", "failed"));
+    }
     // Wake the worker immediately rather than waiting up to 15s for its next
     // poll — fire-and-forget so an explicit transfer/save request never
     // blocks on (or fails because of) the delivery itself; the task row
     // just queued is the actual durable record of "queued," not this call.
     // Bulk seeds wait for the background poll, keeping import IO out of the
     // calendar request even when provider mocks or adapters resolve immediately.
-    if (kind !== "dispatch_seed") tick().catch((e) => console.error("[Sales handoff] immediate wake failed", e.code || e.name));
+    if (kind !== "dispatch_seed") tick(kind === "handoff").catch((e) => console.error("[Sales handoff] immediate wake failed", e.code || e.name));
   }
   const fullImportState = c => unwrap(db.from("external_object_mappings").select("snapshot")
     .eq("business_id", c.business_id).eq("connection_generation", c.generation)
@@ -840,104 +855,170 @@ export function installSalesPlatform(
         lastError: updated.last_error || null });
     }),
   );
+  // Business-scoped handoff service. The admin route and Duet AI's automatic
+  // quoting share it, so a background transfer runs the same snapshot, quote,
+  // contact and connection checks as the "Send quote to ServiceM8" button.
+  // Callers establish authorisation: the route checks the admin role; the Duet
+  // worker only ever passes the business that owns the journey it is running.
+  async function queueHandoff(businessId, { jobId, mode = "approved", reviewLegacy = false, gstRegistered, userId = null } = {}) {
+    if (!SM.uuid(jobId))
+      throw fail("Invalid opportunity reference.");
+    const job = await unwrap(
+      db
+        .from("jobs")
+        .select("*")
+        .eq("business_id", businessId)
+        .eq("id", jobId)
+        .maybeSingle(),
+    );
+    if (!job) throw fail("Opportunity not found.", 404);
+    if (!["quote", "approved"].includes(mode)) throw fail("Invalid handoff mode.");
+    if (mode === "approved" && !["won", "scheduled", "completed", "paid"].includes(job.status))
+      throw fail("Only won sales can be transferred.");
+    if (mode === "quote" && ["cancelled", "completed", "paid"].includes(job.status))
+      throw fail("This job cannot be transferred as a quote.");
+    const c = await conn(businessId);
+    if (!c) throw fail("Connect ServiceM8 first.", 409);
+    const health = connectionHealth(c);
+    if (!health.serverConfigured || !health.credentialsReady || health.reconnectRequired)
+      throw fail("Check ServiceM8 configuration and reconnect before transferring.", 409);
+    // Pre-quote-tracking legacy jobs (won/completed with no quotes row at
+    // all) can only reach "approved" mode here, and only via an explicit
+    // human review — never silently fabricated during a background sync.
+    // The review captures the job's existing recorded amount/details as a
+    // durable quote + snapshot; nothing about the historical price changes.
+    if (!job.quote_id) {
+      if (mode !== "approved" || !["won", "scheduled", "completed", "paid"].includes(job.status))
+        throw fail("Save a quote before transferring.", 409);
+      if (reviewLegacy !== true) {
+        const amount = Number(job.details?.total);
+        throw Object.assign(fail(
+          "This opportunity predates quote tracking and has no saved quote. Review its recorded amount and services, then retry with reviewLegacy: true.", 409),
+          { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: [
+            ...(Number.isFinite(amount) && amount > 0 ? [] : ["amount"]),
+            ...(typeof job.details?.gstRegistered !== "boolean" ? ["gstRegistered"] : []),
+          ] });
+      }
+      const amount = Number(job.details?.total);
+      if (!Number.isFinite(amount) || amount <= 0)
+        throw fail("This legacy opportunity has no recorded amount to transfer. Enter and save a quote total first.", 409);
+      const created = await unwrap(db.from("quotes").insert({
+        business_id: businessId, lead_id: job.customer_id, amount, status: "accepted",
+      }).select("id,status,amount").single());
+      await unwrap(db.from("jobs").update({ quote_id: created.id })
+        .eq("id", job.id).eq("business_id", businessId));
+      job.quote_id = created.id;
+    }
+    const q = await unwrap(db.from("quotes").select("id,status,amount")
+      .eq("business_id", businessId).eq("id", job.quote_id).maybeSingle());
+    if (!q) throw fail("Quote not found.", 404);
+    if (mode === "quote" && q.status === "accepted") throw fail("Use approved mode for an accepted quote.", 409);
+    if (mode === "approved" && q.status !== "accepted") throw fail("The quote is not approved.", 409);
+    let query = db.from("quote_versions").select("*")
+      .eq("business_id", businessId).eq("quote_id", q.id);
+    if (mode === "approved") query = query.eq("snapshot->>accepted", "true");
+    const versions = await unwrap(query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1));
+    let version = versions[0], legacy = false;
+    if (!version && mode === "approved" && reviewLegacy === true) {
+      const customer = await unwrap(db.from("customers").select("*").eq("business_id", businessId)
+        .eq("id", job.customer_id).maybeSingle());
+      const business = await unwrap(db.from("businesses").select("*").eq("id", businessId).maybeSingle());
+      if (!customer?.name || !business?.name) throw fail("Review requires a saved customer and business.", 409);
+      const savedGst = typeof job.details?.gstRegistered === "boolean";
+      const snapshot = { provenance: "legacy-reviewed", quoteId: q.id, reviewedBy: userId,
+        reviewedAt: new Date().toISOString(), gstProvenance: savedGst ? "saved-quote" : "explicit-review",
+        amount: q.amount, details: { ...job.details,
+          gstRegistered: savedGst ? job.details.gstRegistered : gstRegistered }, customer, business };
+      if (typeof snapshot.details?.gstRegistered !== "boolean")
+        throw Object.assign(fail("Legacy quote GST treatment is missing. Explicitly review GST and resend reviewLegacy: true with boolean gstRegistered; current business settings cannot substitute for it.", 409),
+          { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: ["gstRegistered"] });
+      version = { snapshot, fingerprint: contentFingerprint(snapshot) };
+      legacy = true;
+    }
+    if (!version && mode === "approved") throw Object.assign(fail(
+      "No immutable approved quote snapshot exists. Review the current quote amount and services, then retry with reviewLegacy: true.", 409),
+      { publicCode: "LEGACY_REVIEW_REQUIRED",
+        ...(typeof job.details?.gstRegistered !== "boolean" ? { missingFields: ["gstRegistered"] } : {}) });
+    if (!version) throw fail("Save the quote to create a version before transferring.", 409);
+    // Intake reminders, first-open/response evidence and internal cost caches
+    // are not quote content. Compare the same delivered-content allowlist used
+    // by the worker, retaining price, service, GST, terms and outline checks.
+    if (mode === "quote" && contentFingerprint({ ...version.snapshot, amount: Number(version.snapshot.amount) }) !==
+        contentFingerprint({ ...version.snapshot, amount: Number(q.amount), details: job.details }))
+      throw fail("Saved quote version is out of date. Save the quote again.", 409);
+    try { SM.approvedLines(version.snapshot, { mode }); }
+    catch (error) { throw fail(error.message, 409); }
+    const contact = await unwrap(db.from("customers").select("id,name,email,phone,address,suburb")
+      .eq("business_id", businessId).eq("id", job.customer_id).maybeSingle());
+    if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
+    const contactFingerprint = SM.hash(canonical(contact));
+    const handoffKey = [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":");
+    await enqueue(businessId, "handoff", handoffKey,
+      { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
+        fingerprint: version.fingerprint, snapshot: version.snapshot,
+        ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) },
+      { retryFailed: true });
+    return { handoffKey };
+  }
   app.post(
     "/api/sales/servicem8/handoff",
     requireBusiness,
     admin,
     wrap(async (req, res) => {
-      if (!SM.uuid(req.body.jobId))
-        throw fail("Invalid opportunity reference.");
-      const job = await unwrap(
-        db
-          .from("jobs")
-          .select("*")
-          .eq("business_id", req.businessId)
-          .eq("id", req.body.jobId)
-          .maybeSingle(),
-      );
-      if (!job) throw fail("Opportunity not found.", 404);
-      const mode = req.body.mode ?? "approved";
-      if (!["quote", "approved"].includes(mode)) throw fail("Invalid handoff mode.");
-      if (mode === "approved" && !["won", "scheduled", "completed", "paid"].includes(job.status))
-        throw fail("Only won sales can be transferred.");
-      if (mode === "quote" && ["cancelled", "completed", "paid"].includes(job.status))
-        throw fail("This opportunity cannot be sent as a draft quote.");
-      const c = await conn(req.businessId);
-      if (!c) throw fail("Connect ServiceM8 first.", 409);
-      const health = connectionHealth(c);
-      if (!health.serverConfigured || !health.credentialsReady || health.reconnectRequired)
-        throw fail("Check ServiceM8 configuration and reconnect before transferring.", 409);
-      // Pre-quote-tracking legacy jobs (won/completed with no quotes row at
-      // all) can only reach "approved" mode here, and only via an explicit
-      // human review — never silently fabricated during a background sync.
-      // The review captures the job's existing recorded amount/details as a
-      // durable quote + snapshot; nothing about the historical price changes.
-      if (!job.quote_id) {
-        if (mode !== "approved" || !["won", "scheduled", "completed", "paid"].includes(job.status))
-          throw fail("Save a quote before transferring.", 409);
-        if (req.body.reviewLegacy !== true) {
-          const amount = Number(job.details?.total);
-          throw Object.assign(fail(
-            "This opportunity predates quote tracking and has no saved quote. Review its recorded amount and services, then retry with reviewLegacy: true.", 409),
-            { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: [
-              ...(Number.isFinite(amount) && amount > 0 ? [] : ["amount"]),
-              ...(typeof job.details?.gstRegistered !== "boolean" ? ["gstRegistered"] : []),
-            ] });
+      const { handoffKey } = await queueHandoff(req.businessId, {
+        jobId: req.body.jobId, mode: req.body.mode ?? "approved", reviewLegacy: req.body.reviewLegacy === true,
+        gstRegistered: req.body.gstRegistered, userId: req.userId });
+      res.status(202).json({ queued: true, handoffKey });
+    }),
+  );
+  // Completion means the worker finished every step (company, contacts, lines,
+  // PDF). A 202 from queueHandoff is only an acceptance; poll this for the result.
+  async function handoffStatus(businessId, rawKey) {
+    const key=String(rawKey||'');
+    if(!key||key.length>600)throw fail('Choose a saved transfer.',400);
+    const [task,c]=await Promise.all([
+      unwrap(db.from('integration_tasks').select('state,payload,last_error,created_at').eq('business_id',businessId).eq('kind','handoff').eq('dedupe_key',key).maybeSingle()),
+      unwrap(db.from('servicem8_connections').select('generation').eq('business_id',businessId).maybeSingle()),
+    ]);
+    if(!task)throw fail('Transfer not found.',404);
+    if(!c||c.generation!==task.payload.generation)throw fail('ServiceM8 connection changed. Reopen this customer.',409);
+    const attachmentId=task.payload.mode==='quote'?task.payload.quoteId+':quote:'+contentFingerprint(task.payload.snapshot):task.payload.quoteId;
+    const [map,attachment]=await Promise.all([
+      unwrap(db.from('external_object_mappings').select('external_uuid').eq('business_id',businessId).eq('connection_generation',c.generation).eq('object_type','job').eq('local_id',task.payload.jobId).maybeSingle()),
+      task.state==='succeeded'?null:unwrap(db.from('external_object_mappings').select('synced_at').eq('business_id',businessId).eq('connection_generation',c.generation).eq('object_type','attachment').eq('local_id',attachmentId).maybeSingle()),
+    ]);
+    const ready=task.state==='succeeded'||(!!attachment?.synced_at&&Number.isFinite(Date.parse(task.created_at))&&Date.parse(attachment.synced_at)>=Date.parse(task.created_at));
+    const url=ready&&map&&SM.uuid(map.external_uuid)?'https://go.servicem8.com/OpenJob/'+map.external_uuid:null;
+    return {state:task.state,url,ready:ready&&!!url,message:task.state==='failed'?(/contact has a different parent\/type|contact.*inactive/.test(task.last_error||'')?'The saved ServiceM8 contact does not match this customer or is inactive. Review the customer’s contacts in ServiceM8 before retrying. Your prices are saved.':(/attachment/.test(task.last_error||'')?'ServiceM8 could not upload the quote PDF. Your quote is saved; retry the transfer.':'ServiceM8 could not finish this transfer. Your quote is saved. Check Connections for the transfer issue, then retry.')):null};
+  }
+  app.get('/api/sales/servicem8/handoff-status', requireBusiness, admin, wrap(async (req,res)=>{
+    res.json(await handoffStatus(req.businessId, req.query.key));
+  }));
+  app.get(
+    "/api/public/quotes/:token/services",
+    wrap(async (req,res) => {
+      if(!SM.uuid(req.params.token))throw fail("Quote not found.",404);
+      const quote=await unwrap(db.from("quotes").select("id,business_id,amount,status")
+        .eq("public_token",req.params.token).maybeSingle());
+      if(!quote)throw fail("Quote not found.",404);
+      let details;
+      if(quote.status==="accepted"){
+        const versions=await unwrap(db.from("quote_versions").select("snapshot").eq("quote_id",quote.id)
+          .eq("business_id",quote.business_id).eq("snapshot->>accepted","true").order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1));
+        details=versions?.[0]?.snapshot?.details;
+        if(!details){
+          const latest=await unwrap(db.from("quote_versions").select("snapshot").eq("quote_id",quote.id)
+            .eq("business_id",quote.business_id).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1));
+          details=latest?.[0]?.snapshot?.details;
         }
-        const amount = Number(job.details?.total);
-        if (!Number.isFinite(amount) || amount <= 0)
-          throw fail("This legacy opportunity has no recorded amount to transfer. Enter and save a quote total first.", 409);
-        const created = await unwrap(db.from("quotes").insert({
-          business_id: req.businessId, lead_id: job.customer_id, amount, status: "accepted",
-        }).select("id,status,amount").single());
-        await unwrap(db.from("jobs").update({ quote_id: created.id })
-          .eq("id", job.id).eq("business_id", req.businessId));
-        job.quote_id = created.id;
       }
-      const q = await unwrap(db.from("quotes").select("id,status,amount")
-        .eq("business_id", req.businessId).eq("id", job.quote_id).maybeSingle());
-      if (!q) throw fail("Quote not found.", 404);
-      if (mode === "quote" && q.status === "accepted") throw fail("Use approved mode for an accepted quote.", 409);
-      if (mode === "approved" && q.status !== "accepted") throw fail("The quote is not approved.", 409);
-      let query = db.from("quote_versions").select("*")
-        .eq("business_id", req.businessId).eq("quote_id", q.id);
-      if (mode === "approved") query = query.eq("snapshot->>accepted", "true");
-      const versions = await unwrap(query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1));
-      let version = versions[0], legacy = false;
-      if (!version && mode === "approved" && req.body.reviewLegacy === true) {
-        const customer = await unwrap(db.from("customers").select("*").eq("business_id", req.businessId)
-          .eq("id", job.customer_id).maybeSingle());
-        const business = await unwrap(db.from("businesses").select("*").eq("id", req.businessId).maybeSingle());
-        if (!customer?.name || !business?.name) throw fail("Review requires a saved customer and business.", 409);
-        const savedGst = typeof job.details?.gstRegistered === "boolean";
-        const snapshot = { provenance: "legacy-reviewed", quoteId: q.id, reviewedBy: req.userId,
-          reviewedAt: new Date().toISOString(), gstProvenance: savedGst ? "saved-quote" : "explicit-review",
-          amount: q.amount, details: { ...job.details,
-            gstRegistered: savedGst ? job.details.gstRegistered : req.body.gstRegistered }, customer, business };
-        if (typeof snapshot.details?.gstRegistered !== "boolean")
-          throw Object.assign(fail("Legacy quote GST treatment is missing. Explicitly review GST and resend reviewLegacy: true with boolean gstRegistered; current business settings cannot substitute for it.", 409),
-            { publicCode: "LEGACY_REVIEW_REQUIRED", missingFields: ["gstRegistered"] });
-        version = { snapshot, fingerprint: contentFingerprint(snapshot) };
-        legacy = true;
+      if(!details){
+        const jobs=await unwrap(db.from("jobs").select("details").eq("quote_id",quote.id)
+          .eq("business_id",quote.business_id).order("id").limit(1));
+        details=jobs?.[0]?.details;
       }
-      if (!version && mode === "approved") throw Object.assign(fail(
-        "No immutable approved quote snapshot exists. Review the current quote amount and services, then retry with reviewLegacy: true.", 409),
-        { publicCode: "LEGACY_REVIEW_REQUIRED",
-          ...(typeof job.details?.gstRegistered !== "boolean" ? { missingFields: ["gstRegistered"] } : {}) });
-      if (!version) throw fail("Save the quote to create a version before transferring.", 409);
-      if (mode === "quote" && (Number(version.snapshot.amount) !== Number(q.amount) ||
-          canonical(quoteDetails(version.snapshot.details)) !== canonical(quoteDetails(job.details))))
-        throw fail("Saved quote version is out of date. Save the quote again.", 409);
-      SM.approvedLines(version.snapshot, { mode });
-      const contact = await unwrap(db.from("customers").select("id,name,email,phone,address,suburb")
-        .eq("business_id", req.businessId).eq("id", job.customer_id).maybeSingle());
-      if (!contact?.name) throw fail("Save the customer's contact information before transferring.", 409);
-      const contactFingerprint = SM.hash(canonical(contact));
-      await enqueue(req.businessId, "handoff", [job.id, c.generation, mode, version.fingerprint, contactFingerprint].join(":"),
-        { jobId: job.id, mode, generation: c.generation, quoteId: q.id, versionId: version.id,
-          fingerprint: version.fingerprint, snapshot: version.snapshot,
-          ...(legacy ? { reviewLegacy: true, snapshotHash: SM.hash(canonical(version.snapshot)) } : {}) });
-      res.status(202).json({ queued: true });
+      res.set("Cache-Control","no-store");
+      res.json({quoteId:quote.id,amount:quote.amount,status:quote.status,services:publicQuoteServices(details?.services)});
     }),
   );
   app.get(
@@ -1247,7 +1328,7 @@ export function installSalesPlatform(
         canonical(version.snapshot) !== canonical(task.payload.snapshot)))
       throw fail("Queued quote snapshot does not match its saved version.", 409);
     if (mode === "quote" && (!version.snapshot.customer?.id || !version.snapshot.customer?.name || !version.snapshot.business?.name))
-      throw fail("Saved draft is missing customer or business information. Save the quote again.", 409);
+      throw fail("This quote needs saved customer and business details before transfer.", 409);
     const snapshot = version.snapshot,
       customer = snapshot.customer || await unwrap(
         db
@@ -1311,21 +1392,62 @@ export function installSalesPlatform(
           " tax rate in ServiceM8, then retry.",
       );
     const reference = "Q-" + q.id.slice(-6).toUpperCase();
-    const description = [
-      "TurnKey " + (mode === "quote" ? "draft" : "approved") + " quote " + reference,
-      ...(snapshot.details.services || []).map((x) => `${x.svc}: ${x.qty}`),
+    const legacyDescription = [
+      "Quote " + reference,
+      ...(snapshot.details.services || []).map((x) => `${x.label || x.svc}: ${x.qty}${x.svc === "custom" && x.pricingMode === "fixed" ? " " + (["item","hour","day"].includes(x.unit) ? x.unit : "item") : ""}`),
       snapshot.details.jobNotes || "",
       snapshot.details.salesNotes || "",
     ]
       .filter(Boolean)
       .join("\n");
+    const description = quoteJobDescription(snapshot, lines);
+    // ServiceM8 refuses a second active client with an existing name (400 on
+    // POST /company.json). A customer who is already a ServiceM8 client, or who
+    // was created there by hand, is adopted into the mapping instead of failing
+    // the transfer; an ambiguous name is reported for a person to merge.
+    const adoptCompanyByName = async (name) => {
+      const filter = `name eq '${String(name).replace(/'/g, "''")}'`;
+      let rows;
+      try { rows = (await call(task.business_id, `/company.json?$filter=${encodeURIComponent(filter)}`, { generation: c.generation })).data; }
+      catch (error) { if (error.status === 404) return null; throw error; }
+      const wanted = String(name).trim().toLowerCase();
+      const active = (Array.isArray(rows) ? rows : []).filter(r => r && SM.uuid(r.uuid) &&
+        ![0, "0", false].includes(r.active) && String(r.name || "").trim().toLowerCase() === wanted);
+      if (!active.length) return null;
+      let match = active;
+      if (match.length > 1) {
+        const site = fullAddress(contactCustomer).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+        const sameSite = active.filter(r => site && String(r.address || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === site);
+        match = sameSite.length ? sameSite : active;
+      }
+      if (match.length > 1) throw fail(`ServiceM8 has ${match.length} active clients named "${name}". Merge or rename them in ServiceM8, then retry.`, 409);
+      await unwrap(db.from("external_object_mappings").update({ external_uuid: match[0].uuid, synced_at: new Date().toISOString() })
+        .eq("business_id", task.business_id).eq("connection_generation", c.generation)
+        .eq("object_type", "company").eq("local_id", String(customer.id)));
+      return match[0].uuid;
+    };
     const companyCreator = async (args) => {
-      const m = await ensure(c, "company", customer.id, {
-        name: args.name.slice(0, 100),
-        address: args.address || "",
-        billing_address: args.address || "",
-      });
-      return { recordUuid: m.external_uuid };
+      // New companies get the full property address (street and suburb), the
+      // same value the contact sync maintains; a billing address that already
+      // differs on an existing company is preserved by syncHandoffContacts.
+      const address = fullAddress(contactCustomer) || args.address || "";
+      const name = args.name.slice(0, 100);
+      const map = await mapping(c, "company", customer.id);
+      if (!map.synced_at) {
+        const adopted = await adoptCompanyByName(name);
+        if (adopted) return { recordUuid: adopted };
+      }
+      try {
+        const m = await ensure(c, "company", customer.id, { name, address, billing_address: address });
+        return { recordUuid: m.external_uuid };
+      } catch (error) {
+        // Created between the lookup and the POST, or a name match ServiceM8
+        // applies more loosely than ours: adopt rather than fail.
+        if (error.status !== 400) throw error;
+        const adopted = await adoptCompanyByName(name);
+        if (!adopted) throw error;
+        return { recordUuid: adopted };
+      }
     };
     const jobCreator = async (args) => {
       const company = await mapping(c, "company", customer.id);
@@ -1334,7 +1456,6 @@ export function installSalesPlatform(
         company_uuid: company.external_uuid,
         job_address: args.jobAddress || "",
         job_description: args.description,
-        purchase_order_number: reference,
       });
       return { recordUuid: m.external_uuid };
     };
@@ -1348,8 +1469,8 @@ export function installSalesPlatform(
     const core = await performServiceM8Handoff({
       businessId: task.business_id,
       jobId: job.id,
-      customer,
-      job: { address: customer.address, description },
+      customer: contactCustomer,
+      job: { address: fullAddress(contactCustomer), description },
       materials: [],
       deps: {
         // Generation-scoped mappings establish identity; legacy handoffs may refer to another account.
@@ -1405,7 +1526,13 @@ export function installSalesPlatform(
       await call(task.business_id, remotePath, { generation: c.generation, method: "POST", body: { status: "Work Order" } });
     else if (mode === "quote" && remoteJob.status !== "Quote")
       throw fail("ServiceM8 job has progressed beyond Quote. Review it in ServiceM8.", 409);
-    await syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
+    if(remoteJob.company_uuid!==core.companyUuid) throw fail('ServiceM8 job belongs to a different customer. Review its mapping before retrying.',409);
+    if(remoteJob.job_description===legacyDescription)
+      await call(task.business_id,remotePath,{generation:c.generation,method:'POST',body:{job_description:description}});
+    // Refresh OAuth once before overlapping lanes; each request still verifies generation.
+    await credentials(task.business_id);
+    await completeHandoffLanes([
+    () => syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
       request: (path, options = {}) => call(task.business_id, path, { ...options, generation: c.generation }),
       mapping: (type, localId) => mapping(c, type, localId),
       adopt: (type, localId, externalUuid) => unwrap(db.from("external_object_mappings")
@@ -1414,13 +1541,21 @@ export function installSalesPlatform(
       markSynced: (type, localId) => unwrap(db.from("external_object_mappings")
         .update({ synced_at: new Date().toISOString() }).eq("business_id", task.business_id)
         .eq("connection_generation", c.generation).eq("object_type", type).eq("local_id", String(localId)))
-    });
-    for (let i = 0; i < lines.length; i++)
+    }),
+    async () => { for (let i = 0; i < lines.length; i++)
       await ensure(c, "jobmaterial", q.id + ":" + i, {
         ...lines[i],
         job_uuid: remote.external_uuid,
         tax_rate_uuid: tax.uuid,
       });
+    },
+    () => applyLeadBadges({
+      request:(path,opts={})=>call(task.business_id,path,{...opts,generation:c.generation}),
+      listBadges:()=>listRemote(task.business_id,'/badge.json',c.generation),
+      jobUuid:core.jobUuid,generation:c.generation,
+      source:job.details?.source||contactCustomer.source,
+    }),
+    ]);
     const attachmentId = mode === "quote" ? q.id + ":quote:" + fingerprint : q.id;
     const attachment = await mapping(c, "attachment", attachmentId);
     if (!attachment.synced_at) {
@@ -1432,56 +1567,19 @@ export function installSalesPlatform(
           .single(),
       );
       const pdf = SM.quotePdf({ reference, business, customer, snapshot, mode });
-      const form = new FormData();
-      form.set("uuid", attachment.external_uuid);
-      form.set("related_object", "job");
-      form.set("file_type", ".pdf");
-      form.set("attachment_source", "QUOTE");
-      form.set("related_object_uuid", remote.external_uuid);
-      form.set("attachment_name", reference + (mode === "quote" ? "-draft.pdf" : "-approved.pdf"));
-      form.set(
-        "file",
-        new Blob([pdf], { type: "application/pdf" }),
-        reference + (mode === "quote" ? "-draft.pdf" : "-approved.pdf"),
-      );
-      try {
-        let exists = false;
-        try {
-          const saved = (
-            await call(
-              task.business_id,
-              "/attachment/" + attachment.external_uuid + ".json",
-              { generation: c.generation },
-            )
-          ).data;
-          if (!Number(saved.active))
-            throw fail(
-              "ServiceM8 PDF upload is pending. Review the attachment before retrying.",
-            );
-          exists = true;
-        } catch (e) {
-          if (e.status !== 404) throw e;
-        }
-        if (!exists)
-          await call(task.business_id, "/attachment.json", {
-            method: "POST",
-            generation: c.generation,
-            body: form,
-          });
-      } catch (e) {
-        if (e.status !== 409) throw e;
-        const saved = (
-          await call(
-            task.business_id,
-            "/attachment/" + attachment.external_uuid + ".json",
-            { generation: c.generation },
-          )
-        ).data;
-        if (!Number(saved.active))
-          throw fail(
-            "ServiceM8 PDF upload is pending. Review the attachment in ServiceM8 before retrying.",
-          );
-      }
+      await uploadQuoteAttachment({
+        request: (path, opts = {}) => call(task.business_id, path, { ...opts, generation: c.generation }),
+        uuid: attachment.external_uuid, jobUuid: remote.external_uuid,
+        filename: reference + ".pdf", pdf,
+      });
+    }
+    // A delivered ServiceM8 quote leaves the incoming-lead queue. This is a
+    // pipeline milestone, not proof that ServiceM8 emailed the customer: do not
+    // fabricate quoteSentAt or start TurnKey's customer-email follow-ups.
+    if (mode === "quote") await unwrap(db.from("jobs").update({ status: "quoted" })
+      .eq("business_id", task.business_id).eq("id", job.id)
+      .in("status", ["new", "contacted", "qualified", "quoting", "followup", "quoted"]));
+    // Renew delivery confirmation even when an unchanged PDF is reused.
       await unwrap(
         db
           .from("external_object_mappings")
@@ -1491,8 +1589,8 @@ export function installSalesPlatform(
           .eq("object_type", "attachment")
           .eq("local_id", attachmentId),
       );
-    }
     await refreshRemote(task.business_id, remote.external_uuid);
+
   }
   // Resource lists are fetched once per seed (plus pagination), never once per event.
   async function seedDispatch(task) {
@@ -2270,13 +2368,14 @@ export function installSalesPlatform(
     }
   }
   async function customerFollowupsAllowed(businessId,job){if(!job?.customer_id)return true;const customer=await unwrap(db.from('customers').select('id,followups_disabled').eq('business_id',businessId).eq('id',job.customer_id).maybeSingle());return !!customer&&customer.followups_disabled!==true;}
-  let running = false;
-  async function tick() {
-    if (running) return;
-    running = true;
+  const runningLanes = new Set();
+  async function tick(handoffsOnly = false) {
+    const lane = handoffsOnly ? "quotes" : "background";
+    if (runningLanes.has(lane)) return;
+    runningLanes.add(lane);
     try {
       for (let i = 0; i < 5; i++) {
-        const tasks = await unwrap(db.rpc("claim_integration_task"));
+        const tasks = handoffsOnly ? await claimHandoffTask(db) : await unwrap(db.rpc("claim_integration_task"));
         const task = tasks?.[0];
         if (!task) break;
         try {
@@ -2395,7 +2494,7 @@ export function installSalesPlatform(
       if (e.code !== "PGRST202" && e.code !== "42P01")
         console.error("[ServiceM8 worker]", e.code || e.name);
     } finally {
-      running = false;
+      runningLanes.delete(lane);
     }
   }
   let reminderRunning = false;
@@ -2445,128 +2544,132 @@ export function installSalesPlatform(
   reconciliationStartup.unref();
   const reconciliationTimer = setInterval(scheduleReconciliation, 60000);
   reconciliationTimer.unref();
-  const timer = setInterval(tick, 15000);
+  const timer = setInterval(() => { void tick(true); void tick(); }, 15000);
   timer.unref();
   const reminderTimer = setInterval(reminders, 60000);
   reminderTimer.unref();
+  // Shared with company-scoped callers; the caller supplies the authorized business ID.
+  async function getMetrics(businessId, { start, end, bucket }) {
+    start = Number(start);
+    end = Number(end);
+    if (
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      start >= end ||
+      end - start > 3660 * 86400000
+    )
+      throw fail("Choose a reporting range shorter than ten years.");
+    const [jobs, customers, quotes, spend] = await Promise.all([
+      allRows(db, "jobs", businessId),
+      allRows(db, "customers", businessId),
+      allRows(db, "quotes", businessId),
+      allRows(db, "sales_spend", businessId),
+    ]);
+    const cs = new Map(customers.map((c) => [c.id, c])),
+      qs = new Map(quotes.map((q) => [q.id, q]));
+    const c = await conn(businessId);
+    const maps = c ? await unwrap(db.from("external_object_mappings").select("local_id,external_uuid,snapshot")
+      .eq("business_id", businessId).eq("connection_generation", c.generation).eq("object_type", "job")) : [];
+    const priceCoverage = { source: "Current ServiceM8 snapshots for linked jobs; saved quote/job totals for other jobs",
+      taxLabel: "Tax basis not specified", linked: 0, currentTotals: 0, unknownTotals: 0 };
+    let records = jobs.filter(j=>!j.details?.testLeadArchivedAt).map((j) => {
+      const c = cs.get(j.customer_id) || {},
+        q = qs.get(j.quote_id);
+      const links = maps.filter(m => m.local_id === j.id);
+      const link = links.length === 1 ? links[0] : null;
+      const latest = link && [j.details?.serviceM8Pricing, link.snapshot?.pricing, link.snapshot?.profile?.pricing]
+        .filter(snapshot => snapshot?.jobUuid === link.external_uuid)
+        .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
+      const pricing = latest && serviceM8Number(latest.total) !== null ? latest : null;
+      if (links.length) {
+        priceCoverage.linked++;
+        if (pricing) priceCoverage.currentTotals++; else priceCoverage.unknownTotals++;
+      }
+      return {
+        ...j.details,
+        jobId: j.id,
+        databaseCreatedAt: j.created_at,
+        quoteId: j.quote_id || j.details?.quoteId || null,
+        serviceM8JobUuid: link?.external_uuid || j.details?.serviceM8JobUuid || null,
+        stage: link?.snapshot?.status === "Unsuccessful" ? "lost" : j.status,
+        name: c.name,
+        source: c.source,
+        total: links.length ? (pricing ? serviceM8Number(pricing.total) : null) : q?.amount ?? j.details?.total ?? 0,
+        // Once a job is unlinked or its snapshot fails the uuid/generation/
+        // tenant check above, only the verified `pricing` (or nothing) may be
+        // read as the current ServiceM8 total downstream (by sales-metrics.js)
+        // — the raw, unverified details.serviceM8Pricing from the initial
+        // spread must never reach it, or a wrong-tenant/stale/mismatched or
+        // no-longer-linked price could be reported as this job's booked
+        // revenue.
+        serviceM8Pricing: pricing || undefined,
+        // A snapshot's tax basis is unknown; historical costs/GST cannot imply
+        // a current margin. These are report-only overrides, never stored edits.
+        ...(links.length ? { opportunityValue: pricing ? serviceM8Number(pricing.total) : 0,
+          gstRegistered: undefined, estimatedMarginPct: undefined } : {}),
+        // Imported rows are inserted today even when their original arrival
+        // date is unknown. A saved quote date is usable; import time is not.
+        createdAt: j.details?.createdAt || (j.details?.importedFrom === "servicem8" ? q?.created_at || null : j.created_at),
+      };
+    });
+    records = LEAD_IDENTITY.selectRepresentatives(records,businessId);
+    const settings = await unwrap(
+      db
+        .from("sales_settings")
+        .select("probabilities")
+        .eq("business_id", businessId)
+        .maybeSingle(),
+    );
+    const report = METRICS.comparison(records, {
+      range: { start, end },
+      bucket: ["day", "week", "month"].includes(bucket)
+        ? bucket
+        : "day",
+      spend,
+      probabilities: settings?.probabilities || {},
+    });
+    report.pricing = priceCoverage;
+    const importedRecords = records.filter(record => record.importedFrom === "servicem8");
+    report.dateCoverage = {
+      unknownLeadDates: importedRecords.filter(record => METRICS.leadTime(record) == null).length,
+      unknownQuoteDates: importedRecords.filter(record => ["quoted", "followup"].includes(record.stage) && METRICS.quoteTime(record) == null).length,
+      note: "Imported records without original arrival dates are excluded from lead cohorts. Imported quote stages without sent dates are excluded from date-based quote counts. Import time is not an original arrival, quote or win date.",
+    };
+    if (c) {
+      const wins = records.filter(
+        (r) =>
+          METRICS.won(r) &&
+          METRICS.winTime(r) >= start &&
+          METRICS.winTime(r) < end,
+      );
+      const linked = wins
+        .map((r) => maps.find((m) => m.local_id === r.jobId)?.snapshot)
+        .filter(Boolean);
+      report.invoicedRevenue =
+        linked.length === wins.length &&
+        linked.length > 0 &&
+        linked.every((x) => x.invoicedTotal != null)
+          ? linked.reduce((s, x) => s + x.invoicedTotal, 0)
+          : null;
+      report.collectedRevenue =
+        linked.length === wins.length &&
+        linked.length > 0 &&
+        linked.every((x) => x.collectedTotal != null)
+          ? linked.reduce((s, x) => s + x.collectedTotal, 0)
+          : null;
+      report.financialCoverage =
+        linked.length +
+        " of " +
+        wins.length +
+        " sales have linked ServiceM8 snapshots";
+    }
+    return report;
+  }
   app.get(
     "/api/sales/metrics",
     requireBusiness,
     wrap(async (req, res) => {
-      const start = Number(req.query.start),
-        end = Number(req.query.end);
-      if (
-        !Number.isFinite(start) ||
-        !Number.isFinite(end) ||
-        start >= end ||
-        end - start > 3660 * 86400000
-      )
-        throw fail("Choose a reporting range shorter than ten years.");
-      const [jobs, customers, quotes, spend] = await Promise.all([
-        allRows(db, "jobs", req.businessId),
-        allRows(db, "customers", req.businessId),
-        allRows(db, "quotes", req.businessId),
-        allRows(db, "sales_spend", req.businessId),
-      ]);
-      const cs = new Map(customers.map((c) => [c.id, c])),
-        qs = new Map(quotes.map((q) => [q.id, q]));
-      const c = await conn(req.businessId);
-      const maps = c ? await unwrap(db.from("external_object_mappings").select("local_id,external_uuid,snapshot")
-        .eq("business_id", req.businessId).eq("connection_generation", c.generation).eq("object_type", "job")) : [];
-      const priceCoverage = { source: "Current ServiceM8 snapshots for linked jobs; saved quote/job totals for other jobs",
-        taxLabel: "Tax basis not specified", linked: 0, currentTotals: 0, unknownTotals: 0 };
-      let records = jobs.filter(j=>!j.details?.testLeadArchivedAt).map((j) => {
-        const c = cs.get(j.customer_id) || {},
-          q = qs.get(j.quote_id);
-        const links = maps.filter(m => m.local_id === j.id);
-        const link = links.length === 1 ? links[0] : null;
-        const latest = link && [j.details?.serviceM8Pricing, link.snapshot?.pricing, link.snapshot?.profile?.pricing]
-          .filter(snapshot => snapshot?.jobUuid === link.external_uuid)
-          .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))[0];
-        const pricing = latest && serviceM8Number(latest.total) !== null ? latest : null;
-        if (links.length) {
-          priceCoverage.linked++;
-          if (pricing) priceCoverage.currentTotals++; else priceCoverage.unknownTotals++;
-        }
-        return {
-          ...j.details,
-          jobId: j.id,
-          databaseCreatedAt: j.created_at,
-          quoteId: j.quote_id || j.details?.quoteId || null,
-          serviceM8JobUuid: link?.external_uuid || j.details?.serviceM8JobUuid || null,
-          stage: link?.snapshot?.status === "Unsuccessful" ? "lost" : j.status,
-          name: c.name,
-          source: c.source,
-          total: links.length ? (pricing ? serviceM8Number(pricing.total) : null) : q?.amount ?? j.details?.total ?? 0,
-          // Once a job is unlinked or its snapshot fails the uuid/generation/
-          // tenant check above, only the verified `pricing` (or nothing) may be
-          // read as the current ServiceM8 total downstream (by sales-metrics.js)
-          // — the raw, unverified details.serviceM8Pricing from the initial
-          // spread must never reach it, or a wrong-tenant/stale/mismatched or
-          // no-longer-linked price could be reported as this job's booked
-          // revenue.
-          serviceM8Pricing: pricing || undefined,
-          // A snapshot's tax basis is unknown; historical costs/GST cannot imply
-          // a current margin. These are report-only overrides, never stored edits.
-          ...(links.length ? { opportunityValue: pricing ? serviceM8Number(pricing.total) : 0,
-            gstRegistered: undefined, estimatedMarginPct: undefined } : {}),
-          // Imported rows are inserted today even when their original arrival
-          // date is unknown. A saved quote date is usable; import time is not.
-          createdAt: j.details?.createdAt || (j.details?.importedFrom === "servicem8" ? q?.created_at || null : j.created_at),
-        };
-      });
-      records = LEAD_IDENTITY.selectRepresentatives(records,req.businessId);
-      const settings = await unwrap(
-        db
-          .from("sales_settings")
-          .select("probabilities")
-          .eq("business_id", req.businessId)
-          .maybeSingle(),
-      );
-      const report = METRICS.comparison(records, {
-        range: { start, end },
-        bucket: ["day", "week", "month"].includes(req.query.bucket)
-          ? req.query.bucket
-          : "day",
-        spend,
-        probabilities: settings?.probabilities || {},
-      });
-      report.pricing = priceCoverage;
-      const importedRecords = records.filter(record => record.importedFrom === "servicem8");
-      report.dateCoverage = {
-        unknownLeadDates: importedRecords.filter(record => METRICS.leadTime(record) == null).length,
-        unknownQuoteDates: importedRecords.filter(record => ["quoted", "followup"].includes(record.stage) && METRICS.quoteTime(record) == null).length,
-        note: "Imported records without original arrival dates are excluded from lead cohorts. Imported quote stages without sent dates are excluded from date-based quote counts. Import time is not an original arrival, quote or win date.",
-      };
-      if (c) {
-        const wins = records.filter(
-          (r) =>
-            METRICS.won(r) &&
-            METRICS.winTime(r) >= start &&
-            METRICS.winTime(r) < end,
-        );
-        const linked = wins
-          .map((r) => maps.find((m) => m.local_id === r.jobId)?.snapshot)
-          .filter(Boolean);
-        report.invoicedRevenue =
-          linked.length === wins.length &&
-          linked.length > 0 &&
-          linked.every((x) => x.invoicedTotal != null)
-            ? linked.reduce((s, x) => s + x.invoicedTotal, 0)
-            : null;
-        report.collectedRevenue =
-          linked.length === wins.length &&
-          linked.length > 0 &&
-          linked.every((x) => x.collectedTotal != null)
-            ? linked.reduce((s, x) => s + x.collectedTotal, 0)
-            : null;
-        report.financialCoverage =
-          linked.length +
-          " of " +
-          wins.length +
-          " sales have linked ServiceM8 snapshots";
-      }
-      res.json(report);
+      res.json(await getMetrics(req.businessId, req.query));
     }),
   );
   // Mounted before the legacy router: connection writes must use the tenant-safe adapter.
@@ -2576,6 +2679,7 @@ export function installSalesPlatform(
       .json({ error: "Use the sales Connections integration endpoints." }),
   );
   return {
+    getMetrics,
     tick,
     reminders,
     scheduleAutomaticFollowups,
@@ -2588,5 +2692,13 @@ export function installSalesPlatform(
     },
     transfer,
     refreshRemote,
+    // Business-scoped handoff service shared with Duet AI's automatic quoting.
+    queueHandoff,
+    handoffStatus,
+    // Read-only paged ServiceM8 list for the AI historical import (GET only).
+    readList: (businessId, path) => listRemote(businessId, path),
+    // Authenticated ServiceM8 call for Duet AI's booking writer (jobactivity only; see ai/sm8Booking.js).
+    request: (businessId, path, opts = {}) => call(businessId, path, opts),
+    connection: (businessId) => conn(businessId),
   };
 }

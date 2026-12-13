@@ -82,3 +82,5 @@
 .cp-conversation-mode>.cp-stats,.cp-conversation-mode>.cp-quick-actions{display:none}
 .cp-conversation-mode #cp-conversations{border:0;padding:0;border-radius:0;background:transparent}
 .cp-conversation-mode>.cp-hero{margin-bottom:14px}
+
+.cch-compose-actions{display:flex;flex-wrap:wrap;gap:8px;min-width:0}.cch-compose-actions button{white-space:normal;overflow-wrap:anywhere;min-height:44px}

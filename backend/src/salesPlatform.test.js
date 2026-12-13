@@ -41,6 +41,7 @@ function database(tables = {}) {
           filters.push((r) => r[k] !== v);
           return q;
         },
+        lt(k, v) { filters.push(r => r[k] < v); return q; },
         gt(k, v) {
           filters.push((r) => r[k] > v);
           return q;
@@ -423,6 +424,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   };
   const { worker } = setup(db, async (url, opts) => {
     const path = url.slice(SM.API.length);
+    if(path.startsWith("/badge.json")&&opts.method==="GET")return response([]);
     if (path === "/taxrate.json")
       return response([{ uuid: id(14), active: 1, amount: 15 }]);
     if (/^\/(companycontact|jobcontact)\.json\?/.test(path)) return response([]);
@@ -430,7 +432,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
     if (opts.method === "POST") {
       const body =
         opts.body instanceof FormData
-          ? { uuid: opts.body.get("uuid"), active: 1 }
+          ? { uuid: opts.body.get("uuid"), active: 1, related_object: 'job', related_object_uuid: opts.body.get('related_object_uuid') }
           : JSON.parse(opts.body);
       if (/^\/(company|companycontact|jobcontact|job)\/.+\.json$/.test(path)) {
         assert.ok(objects.has(path), "update must reference an existing remote record");
@@ -454,8 +456,8 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   await worker.transfer(task);
   assert.deepEqual(created.sort(), [
     "/attachment.json",
+    "/badge.json",
     "/company.json",
-    "/companycontact.json",
     "/companycontact.json",
     "/job.json",
     "/jobcontact.json",
@@ -464,7 +466,7 @@ test("complete transfer resumes after attachment DB failure without duplicate re
   ]);
   assert.equal(
     db.tables.external_object_mappings.filter((r) => r.synced_at).length,
-    8,
+    7,
   );
 });
 test("legacy integration routes are blocked before unsafe handlers", async () => {
@@ -1038,9 +1040,17 @@ function quoteHandoffFixture() {
     jobs:[{id:jobId,business_id:'A',quote_id:quoteId,customer_id:customerId,status:'followup',details:structuredClone(snapshot.details)}],
     quotes:[{id:quoteId,business_id:'A',status:'sent',amount:115}],quote_versions:[version],
     customers:[structuredClone(snapshot.customer)],businesses:[structuredClone(snapshot.business)]});
-  const objects=new Map(), calls=[], pdfs=[];
+  const objects=new Map(), calls=[], pdfs=[]; const f={};
   const fetchImpl=async(url,opts)=>{
-    const path=url.slice(SM.API.length); calls.push({path,method:opts.method});
+    const path=url.slice(SM.API.length); if(path.startsWith('/badge.json')&&opts.method==='GET')return response([]); calls.push({path,method:opts.method});
+    if(path.startsWith('/company.json?$filter=')&&opts.method==='GET'){
+      const wanted=decodeURIComponent(path.split('$filter=')[1]).match(/^name eq '(.*)'$/)[1].replace(/''/g,"'");
+      return response([...objects.entries()].filter(([p,v])=>/^\/company\/[^/]+\.json$/.test(p)&&v.name===wanted).map(([,v])=>v));
+    }
+    if(path==='/company.json'&&opts.method==='POST'&&f.rejectDuplicateCompany){
+      const body=JSON.parse(opts.body);
+      if([...objects.entries()].some(([p,v])=>/^\/company\//.test(p)&&v.name===body.name&&v.active!==0))return response({},400);
+    }
     if(path==='/taxrate.json')return response([{uuid:id(104),active:1,amount:15}]);
     if(/^\/(companycontact|jobcontact)\.json\?/.test(path))return response([]);
     if(path.startsWith('/jobpayment.json?') || path.startsWith('/jobactivity.json?'))return response([]);
@@ -1048,7 +1058,7 @@ function quoteHandoffFixture() {
       if(opts.body instanceof FormData){
         pdfs.push(await opts.body.get('file').text());
         const key='/attachment/'+opts.body.get('uuid')+'.json';
-        assert.ok(!objects.has(key)); objects.set(key,{active:1}); return response({});
+        assert.ok(!objects.has(key)); objects.set(key,{active:1,related_object:'job',related_object_uuid:opts.body.get('related_object_uuid')}); return response({});
       }
       const body=JSON.parse(opts.body);
       if(/^\/(company|companycontact|jobcontact|job)\/.+\.json$/.test(path)){
@@ -1059,26 +1069,27 @@ function quoteHandoffFixture() {
     }
     return objects.has(path)?response(objects.get(path)):response({},404);
   };
-  return {db,jobId,quoteId,version,snapshot,objects,calls,pdfs,...setup(db,fetchImpl)};
+  return Object.assign(f,{db,jobId,quoteId,version,snapshot,objects,calls,pdfs,...setup(db,fetchImpl)});
 }
 const commercialState = value => JSON.stringify(value,(key,item)=>key==='serviceM8Pricing'?undefined:item);
 const handoffRequest=(jobId,extra={})=>({...owner,body:{jobId,...extra}});
 
 test('queueing a handoff wakes the worker immediately instead of waiting for its poll, without blocking the request',async()=>{
   const f=quoteHandoffFixture();
-  // Mimics what the real claim_integration_task() SQL function does atomically
-  // (assign id/lease_token, flip to running) — the JS fixture's generic insert()
-  // mock does not simulate Postgres column defaults.
-  let claimed=false;f.db.rpc=async()=>{
-    if(claimed)return {data:[]};
-    claimed=true;const task=f.db.tables.integration_tasks[0];
-    Object.assign(task,{id:id(900),state:'running',lease_token:id(901),attempts:1});
-    return {data:[task]};
-  };
+  // Supply Postgres defaults in this test; other fixtures exercise transfer directly.
+  const from=f.db.from.bind(f.db);
+  f.db.from=table=>{const q=from(table);if(table==='integration_tasks'){
+    const insert=q.insert;q.insert=value=>insert({...value,id:id(900),state:'pending',attempts:0,
+      next_attempt_at:new Date(0).toISOString(),lease_token:null,lease_until:null});
+  }return q;};
+  // The normal worker is stuck in unrelated work. Quote enqueue must bypass it.
+  let release;f.db.rpc=name=>name==='claim_integration_task'?new Promise(resolve=>{release=()=>resolve({data:[]});}):Promise.resolve({data:[]});
+  const background=f.worker.tick();
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202,'The request itself resolves without waiting for delivery');
   for(let i=0;i<50 && f.db.tables.integration_tasks[0]?.state!=='succeeded';i++)await new Promise(r=>setTimeout(r,5));
-  assert.equal(f.db.tables.integration_tasks[0].state,'succeeded','Enqueue must wake the worker without an explicit tick() call');
+  assert.equal(f.db.tables.integration_tasks[0].state,'succeeded','Enqueue must bypass the busy calendar worker');
+  release();await background;
 });
 
 test('explicit quote mode queues an immutable saved version, delivers Quote lines/PDF and repeats without duplicates',async()=>{
@@ -1091,11 +1102,14 @@ test('explicit quote mode queues an immutable saved version, delivers Quote line
   res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);assert.equal(f.db.tables.integration_tasks.length,1);
   const remoteJob=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
-  assert.equal(remoteJob.status,'Quote');assert.match(remoteJob.job_description,/draft quote/);
+  assert.equal(remoteJob.status,'Quote');assert.equal(remoteJob.job_description,'Wash');
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
   assert.equal(f.calls.filter(c=>c.path==='/jobmaterial.json'&&c.method==='POST').length,1);
-  assert.equal(f.pdfs.length,1);assert.match(f.pdfs[0],/DRAFT QUOTE/);assert.doesNotMatch(f.pdfs[0],/APPROVED|Approved/);
-  assert.equal(commercialState([f.db.tables.jobs,f.db.tables.quotes]),before);
+  assert.equal(f.pdfs.length,1);assert.match(f.pdfs[0],/QUOTE/);assert.doesNotMatch(f.pdfs[0],/APPROVED|Approved/);
+  assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
+  const expected=JSON.parse(before);expected[0][0].status='quoted';
+  assert.equal(commercialState([f.db.tables.jobs,f.db.tables.quotes]),JSON.stringify(expected));
 });
 
 test('approved handoff promotes SAME draft job and preserves Completed on repeated delivery',async()=>{
@@ -1112,7 +1126,7 @@ test('approved handoff promotes SAME draft job and preserves Completed on repeat
   assert.equal(job.status,'Work Order');assert.equal(f.pdfs.length,2);assert.match(f.pdfs[1],/APPROVED QUOTE/);
   job.status='Completed';await f.worker.transfer(task);assert.equal(f.objects.get(path).status,'Completed');
   assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
-  assert.equal(f.calls.filter(c=>c.path===path&&c.method==='POST').length,1);
+  assert.equal(f.calls.filter(c=>c.path===path&&c.method==='POST').length,2); // badge plus status promotion
   assert.equal(f.db.tables.jobs[0].status,'scheduled');
 });
 
@@ -1262,7 +1276,7 @@ test('quote mode accepts draft quote and quoting opportunity without inventing s
   const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
-  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoting');
+  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoted');
   assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
   const remote=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
   assert.equal(remote.status,'Quote');assert.equal(remote.quote_sent,undefined);
@@ -1322,6 +1336,9 @@ test('draft-to-approved metadata changes preserve commercial fingerprint and pro
 test('draft-to-approved commercial, terms, geometry and public identity changes remain fenced before provider calls',async()=>{
   const changes={
     service:s=>{s.details.services[0].svc='roof';},
+    customUnit:s=>{s.details.services[0].unit='hour';},
+    customUnitPrice:s=>{s.details.services[0].unitPrice=115;},
+    customPricingMode:s=>{s.details.services[0].pricingMode='fixed';},
     price:s=>{s.details.services[0].priceSnapshot=230;},
     amount:s=>{s.amount=230;},
     gst:s=>{s.details.gstRegistered=false;},
@@ -1929,6 +1946,56 @@ test('full import: database failures never stamp completion and retries preserve
 });
 
 const metricsRange={start:Date.parse('2026-10-01T00:00:00Z'),end:Date.parse('2026-11-01T00:00:00Z')};
+test('metrics helper scopes every input to the business and route retains business middleware',async()=>{
+  const tables={jobs:[],customers:[],quotes:[],sales_spend:[],sales_settings:[],servicem8_connections:[],external_object_mappings:[]};
+  for(const [business_id,total,generation] of [['A',120,id(2)],['B',980,id(3)]]){
+    // Deliberately shared local IDs expose any unscoped joins or settings reads.
+    const pricing=serviceM8PricingSnapshot({uuid:id(9004),total_invoice_amount:String(total)},[]);
+    tables.jobs.push({id:id(9001),business_id,customer_id:id(9002),quote_id:id(9003),status:'won',
+      created_at:'2026-10-02T00:00:00Z',details:{acceptedAt:'2026-10-05T00:00:00Z'}});
+    tables.customers.push({id:id(9002),business_id,name:business_id,source:business_id});
+    tables.quotes.push({id:id(9003),business_id,amount:total+50});
+    tables.sales_spend.push({id:id(9005),business_id,source:business_id,amount:total/10,spent_at:'2026-10-03T00:00:00Z'});
+    tables.sales_settings.push({business_id,probabilities:{quoted:total/1000}});
+    tables.servicem8_connections.push({business_id,generation});
+    tables.external_object_mappings.push({business_id,connection_generation:generation,object_type:'job',
+      local_id:id(9001),external_uuid:id(9004),snapshot:{pricing,invoicedTotal:total+1,collectedTotal:total-1}});
+  }
+  let middlewareCalls=0;
+  const {worker,route}=setup(database(tables),undefined,{requireBusiness:(req,res,next)=>{
+    middlewareCalls++;req.businessId='A';return next();
+  }});
+  for(const businessId of ['A','B']){
+    const isolated=Object.fromEntries(Object.entries(tables).map(([table,rows])=>
+      [table,rows.filter(row=>row.business_id===businessId)]));
+    const expected=await setup(database(isolated)).worker.getMetrics(businessId,{...metricsRange,bucket:'week'});
+    const actual=await worker.getMetrics(businessId,{...metricsRange,bucket:'week'});
+    assert.deepEqual(actual,expected);
+    assert.equal(actual.bookedSales,businessId==='A'?120:980);
+  }
+  const query={start:String(metricsRange.start),end:String(metricsRange.end),bucket:'week',businessId:'B'};
+  const res=await route('GET','/api/sales/metrics',{query});
+  assert.equal(middlewareCalls,1);
+  assert.equal(res.statusCode,200);
+  assert.deepEqual(res.body,await worker.getMetrics('A',query));
+});
+
+test('metrics helper preserves range validation and bucket fallback before database reads',async()=>{
+  let reads=0;
+  const db=database(),from=db.from;
+  db.from=table=>{reads++;return from(table);};
+  const {worker,route}=setup(db);
+  for(const query of [{},{start:'invalid',end:metricsRange.end},{start:1,end:1},
+    {start:2,end:1},{start:0,end:3660*86400000+1}]){
+    await assert.rejects(worker.getMetrics('A',query),{status:400,publicMessage:'Choose a reporting range shorter than ten years.'});
+    const res=await route('GET','/api/sales/metrics',{businessId:'A',query});
+    assert.equal(res.statusCode,400);
+  }
+  assert.equal(reads,0);
+  assert.deepEqual(await worker.getMetrics('A',{...metricsRange,bucket:'unsupported'}),
+    await worker.getMetrics('A',{...metricsRange,bucket:'day'}));
+});
+
 test('analytics coalesces repeated intake without collapsing separate customer jobs',async()=>{
   const details={externalSource:'wix',externalId:'same-submission',createdAt:'2026-10-03T00:00:00Z'};
   const jobs=[{id:id(4501),business_id:'A',customer_id:id(4500),status:'new',details:{...details,total:0}},
@@ -1936,8 +2003,9 @@ test('analytics coalesces repeated intake without collapsing separate customer j
     {id:id(4503),business_id:'A',customer_id:id(4500),quote_id:id(4505),status:'quoted',details:{...details,externalId:'different-submission',total:300}}];
   const db=database({jobs,customers:[{id:id(4500),business_id:'A',name:'One Customer',source:'Wix'}],
     quotes:[{id:id(4504),business_id:'A',amount:465},{id:id(4505),business_id:'A',amount:300}]});
-  const before=structuredClone(jobs),{route}=setup(db);
+  const before=structuredClone(jobs),{route,worker}=setup(db);
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);
   assert.equal(res.body.leads,2);
   assert.deepEqual(jobs,before);
@@ -1953,8 +2021,9 @@ test('full import: analytics uses verified current prices including zero without
       customers:[{id:id(4403),business_id:'A',source:'Wix'}],external_object_mappings:[{
         business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4401),snapshot:{profile:{pricing:snapshot}}}]});
     const before=structuredClone({job,quote});
-    const {route}=setup(db);
+    const {route,worker}=setup(db);
     const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
     assert.equal(res.statusCode,200);assert.equal(res.body.bookedSales,total);
     assert.equal(res.body.source[0].revenue,total);
     assert.equal(res.body.estimatedProfit,null);assert.equal(res.body.costCoverage.known,0);
@@ -1972,15 +2041,18 @@ test('full import: analytics rejects wrong UUID/generation/tenant snapshots and 
     {business_id:'A',connection_generation:id(999),object_type:'job',local_id:job.id,external_uuid:id(4501),snapshot:{profile:{pricing:snapshot}}},
     {business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4503),snapshot:{profile:{pricing:snapshot}}},
   ]});
-  const {route}=setup(db);
+  const {route,worker}=setup(db);
   let res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.cohortWonValue,0);
   assert.equal(res.body.unknownWinDates,1);assert.equal(res.body.pricing.unknownTotals,1);
   db.tables.external_object_mappings.pop();
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.cohortWonValue,123,'unlinked saved total remains available');assert.equal(res.body.pricing.linked,0);
   db.fail=(table,op)=>table==='external_object_mappings'&&op==='select';
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,503);assert.equal(res.body.bookedSales,undefined);
 });
 
@@ -1992,11 +2064,13 @@ test('full import: analytics prefers the newest verified snapshot and never fall
   const mapping={business_id:'A',connection_generation:id(2),object_type:'job',local_id:job.id,external_uuid:id(4601),
     snapshot:{profile:{pricing:old},pricing:current}};
   const db=database({servicem8_connections:[privateConnection()],jobs:[job],external_object_mappings:[mapping]});
-  const {route}=setup(db);
+  const {route,worker}=setup(db);
   let res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.pricing.currentTotals,1);
   mapping.snapshot.pricing=serviceM8PricingSnapshot({uuid:id(4601)},[],{updatedAt:'2026-10-03T00:00:00Z'});
   res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.body.bookedSales,0);assert.equal(res.body.pricing.unknownTotals,1);
 });
 
@@ -2004,8 +2078,9 @@ test('full import: undated historical imports never become leads or quotes on da
   const jobs=['quoted','won','completed'].map((status,index)=>({id:id(4701+index),business_id:'A',status,
     created_at:'2026-10-15T00:00:00Z',details:{importedFrom:'servicem8',total:100}}));
   const original=structuredClone(jobs);
-  const {route}=setup(database({jobs}));
+  const {route,worker}=setup(database({jobs}));
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);
   assert.equal(res.body.leads,0);assert.equal(res.body.newLeads,0);
   assert.equal(res.body.quotes,0);assert.equal(res.body.bookedSales,0);
@@ -2027,8 +2102,9 @@ test('full import: original arrival and saved quote creation dates remain usable
   ];
   const quotes=[{id:id(4812),business_id:'A',created_at:'2026-09-02T00:00:00Z'},
     {id:id(4813),business_id:'A',created_at:'2026-10-03T00:00:00Z'}];
-  const {route}=setup(database({jobs,quotes}));
+  const {route,worker}=setup(database({jobs,quotes}));
   const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
   assert.equal(res.statusCode,200);assert.equal(res.body.leads,3);assert.equal(res.body.newLeads,2);
   assert.equal(res.body.quotes,1,'only the real sent date counts; quote creation is not a sent date');
   assert.equal(res.body.dateCoverage.unknownLeadDates,0);
@@ -2040,7 +2116,8 @@ test('metrics exclude database-trigger import win dates but retain independently
  const inserted='2026-10-15T00:00:00Z',stamp=Date.parse(inserted);
  const jobs=[{id:id(4991),business_id:'A',status:'completed',created_at:inserted,details:{importedFrom:'servicem8',wonAt:stamp+0.137,total:88000}},
  {id:id(4992),business_id:'A',status:'completed',created_at:inserted,details:{importedFrom:'servicem8',wonAt:stamp,acceptedAt:'2026-10-05T00:00:00Z',total:500}}];
- const {route}=setup(database({jobs}));const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+ const {route,worker}=setup(database({jobs}));const res=await route('GET','/api/sales/metrics',{businessId:'A',query:metricsRange});
+  if(res.statusCode===200) assert.deepEqual(await worker.getMetrics('A',metricsRange),res.body);
  assert.equal(res.statusCode,200);assert.equal(res.body.bookedSales,500);assert.equal(res.body.unknownWinDates,1);
 });
 
@@ -2253,4 +2330,273 @@ test('history reports safe stop reasons without disclosing raw integration error
  const f=historyFixture();f.db.fail=table=>table==='integration_tasks';
  const result=await f.route('GET',followupHistoryPath,{businessId:'A',userId:f.sender});
  assert.equal(result.statusCode,503);assert.doesNotMatch(JSON.stringify(result.body),/secret database detail/);
+});
+
+test('custom public service metadata is token scoped, read only, cost private and frozen after approval',async()=>{
+ const token=id(8001),quoteId=id(8002),line={svc:'custom',pricingMode:'fixed',label:'Move furniture',qty:2,unit:'hour',unitPrice:20.01,fixedPrice:40.02,customCost:98765,estCost:98765,recommendedPrice:88888};
+ const db=database({quotes:[{id:quoteId,business_id:'A',public_token:token,amount:40.02,status:'sent'}],jobs:[{id:id(8003),quote_id:quoteId,business_id:'A',details:{services:[line],costSnapshot:{secret:'PRIVATE'},estimatedCost:98765}},{id:id(1),quote_id:quoteId,business_id:'B',details:{services:[{label:'FOREIGN'}]}}]});
+ const {route}=setup(db),path='/api/public/quotes/:token/services',get=t=>route('GET',path,{params:{token:t}});
+ let res=await get(token);assert.equal(res.statusCode,200);assert.equal(res.body.services[0].label,'Move furniture');assert.equal(res.body.services[0].unit,'hour');assert.equal(res.body.services[0].fixedPrice,40.02);assert.doesNotMatch(JSON.stringify(res.body),/98765|88888|costSnapshot|customCost|estCost|PRIVATE|FOREIGN/);
+ assert.equal((await get('invalid')).statusCode,404);assert.equal((await get(id(9999))).statusCode,404);
+ db.tables.quotes[0].status='accepted';db.tables.quote_versions=[{id:id(8004),quote_id:quoteId,business_id:'A',created_at:'2026-11-10',snapshot:{accepted:true,details:{services:[structuredClone(line)]}}}];db.tables.jobs[0].details.services[0].label='Changed after approval';
+ res=await get(token);assert.equal(res.body.services[0].label,'Move furniture');
+ const history=await route('GET','/api/sales/quotes/:quoteId/history',{...owner,params:{quoteId}});assert.equal(history.body.versions[0].snapshot.details.services[0].unitPrice,20.01);assert.equal(history.body.versions[0].snapshot.details.services[0].fixedPrice,40.02);assert.doesNotMatch(JSON.stringify(history.body),/customCost|98765|estCost/);
+});
+
+test('missing saved GST returns an actionable conflict and never queues or transfers',async()=>{
+ const f=quoteHandoffFixture();delete f.db.tables.jobs[0].details.gstRegistered;delete f.version.snapshot.details.gstRegistered;
+ const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(res.statusCode,409);assert.match(res.body.error,/GST snapshot/);assert.equal(f.calls.length,0);assert.equal(f.db.tables.integration_tasks,undefined);
+});
+
+test('fixed-price intake can queue and deliver despite newer non-quote engagement metadata',async()=>{
+ const f=quoteHandoffFixture();
+ const services=[{svc:'housewash',label:'House Wash',qty:1,fixedPrice:550,priceSnapshot:550},
+  {svc:'custom',pricingMode:'fixed',label:'Patio furniture',qty:2,unit:'hour',unitPrice:20.01,fixedPrice:40.02}];
+ f.version.snapshot.amount=590.02;f.version.snapshot.details.services=structuredClone(services);
+ f.db.tables.quotes[0].amount='590.02';
+ Object.assign(f.db.tables.jobs[0].details,{services,quoteIntake:{updatedAt:'2026-12-01T00:00:00Z',reminder:'Call tomorrow'},
+  firstOpenedAt:123,responseEvents:[{type:'contact_confirmed',at:456}],estimatedCost:10});
+ const result=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(result.statusCode,202,JSON.stringify(result.body));
+ await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
+ const materials=[...f.objects.entries()].filter(([path])=>path.startsWith('/jobmaterial/')).map(([,row])=>row);
+ assert.equal(materials.length,2);assert.deepEqual(materials.map(m=>m.name),['House Wash','Patio furniture']);
+ assert.equal(materials.reduce((sum,m)=>sum+Math.round(Number(m.displayed_amount)*100),0),59002);
+ assert.match(f.pdfs[0],/590.02/);assert.doesNotMatch(f.pdfs[0],/Call tomorrow|estimatedCost/);
+});
+
+test('draft handoff still rejects changed delivered fields before queueing',async()=>{
+ for(const change of [d=>{d.gstRegistered=false},d=>{d.services[0].fixedPrice=50},
+  d=>{d.services[0].label='Different service'},d=>{d.publicTerms='Changed terms'},
+  d=>{d.jobNotes='Different work'},d=>{d.areaPolys=[{service:'driveway',geoPts:[{lat:1,lng:2}]}]}]){
+  const f=quoteHandoffFixture();change(f.db.tables.jobs[0].details);
+  const result=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+  assert.equal(result.statusCode,409);assert.match(result.body.error,/out of date/);
+  assert.equal(f.db.tables.integration_tasks,undefined);assert.equal(f.calls.length,0);
+ }
+});
+
+test('explicit resend re-arms only its failed immutable handoff without duplicating tasks',async()=>{
+ const f=quoteHandoffFixture(),post=()=>f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal((await post()).statusCode,202);
+ const task=f.db.tables.integration_tasks[0],saved=structuredClone(task.payload);
+ Object.assign(task,{state:'failed',attempts:12,last_error:'ServiceM8 request failed (400).',lease_token:'stale',completed_at:'old'});
+ f.db.tables.integration_tasks.push({business_id:'B',kind:'handoff',dedupe_key:task.dedupe_key,state:'failed',attempts:12});
+ assert.equal((await post()).statusCode,202);
+ for(let i=0;i<50 && task.state!=='succeeded';i++)await new Promise(r=>setTimeout(r,5));
+ assert.equal(f.db.tables.integration_tasks.length,2);assert.equal(task.state,'succeeded');assert.equal(task.attempts,1);
+ assert.equal(task.last_error,null);assert.notEqual(task.lease_token,'stale');assert.notEqual(task.completed_at,'old');
+ assert.deepEqual(task.payload,saved);assert.equal(f.db.tables.integration_tasks[1].state,'failed');
+ for(const state of ['running','succeeded']){
+  Object.assign(task,{state,attempts:3,lease_token:'owned'});await post();
+  assert.equal(task.state,state);assert.equal(task.attempts,3);assert.equal(task.lease_token,'owned');
+ }
+ assert.equal(f.calls.filter(c=>c.path==='/job.json'&&c.method==='POST').length,1);
+});
+
+test('handoff status is company scoped and exposes job link only after delivery',async()=>{
+ const f=quoteHandoffFixture();
+ const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ assert.equal(res.statusCode,202);assert.ok(res.body.handoffKey);
+ const task=f.db.tables.integration_tasks[0];task.state='pending';task.created_at='2020-01-01T00:00:00Z';
+ let status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(status.statusCode,200);assert.equal(status.body.url,null);
+ const other=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'B',query:{key:res.body.handoffKey}});
+ assert.ok([403,404].includes(other.statusCode));
+ await f.worker.transfer(structuredClone(task));task.state='running';
+ const ready=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(ready.body.ready,true,'Open delivered quote without waiting for ancillary sync');assert.match(ready.body.url,/OpenJob/);
+ task.state='succeeded';
+ status=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:res.body.handoffKey}});
+ assert.equal(status.body.state,'succeeded');assert.match(status.body.url,/^https:\/\/go.servicem8.com\/OpenJob\//);
+});
+
+test('reused PDF renews ready confirmation without another upload or waiting for refresh',async()=>{
+ const f=quoteHandoffFixture();
+ const queued=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+ const task=f.db.tables.integration_tasks[0];await f.worker.transfer(structuredClone(task));
+ const attachment=f.db.tables.external_object_mappings.find(row=>row.object_type==='attachment');
+ attachment.synced_at='2020-01-01T00:00:00Z';task.created_at=new Date().toISOString();task.state='running';
+ await f.worker.transfer(structuredClone(task));
+ assert.equal(f.pdfs.length,1);
+ const ready=await f.route('GET','/api/sales/servicem8/handoff-status',{...owner,businessId:'A',query:{key:queued.body.handoffKey}});
+ assert.equal(ready.body.ready,true);assert.equal(ready.body.state,'running');
+});
+
+
+test('dedicated handoff claims are atomic across workers and respect retry/lease limits',async()=>{
+ const {claimHandoffTask}=await import('./handoffQueue.js');
+ const now=Date.now(),past=new Date(now-1000).toISOString(),future=new Date(now+60000).toISOString();
+ const row=(n,extra={})=>({id:id(n),business_id:'A',kind:'handoff',state:'pending',attempts:0,
+   next_attempt_at:past,lease_token:null,lease_until:null,...extra});
+ const db=database({integration_tasks:[row(910,{kind:'dispatch_seed'}),row(911),
+   row(912,{state:'failed',next_attempt_at:future}),row(913,{attempts:12}),
+   row(914,{state:'running',lease_token:id(914),lease_until:future})]});
+ const results=await Promise.all([claimHandoffTask(db,now),claimHandoffTask(db,now)]);
+ assert.equal(results.flat().length,1);assert.equal(results.flat()[0].id,id(911));
+ assert.equal(db.tables.integration_tasks.find(r=>r.id===id(911)).attempts,1);
+ db.tables.integration_tasks.find(r=>r.id===id(914)).lease_until=past;
+ const reclaimed=await claimHandoffTask(db,now);assert.equal(reclaimed[0].id,id(914));
+ assert.notEqual(reclaimed[0].lease_token,id(914));
+ assert.equal(db.tables.integration_tasks[0].state,'pending');
+});
+
+// ---------- Duet AI: automatic quotes use the same business-scoped handoff service ----------
+function duetQuoteFixture() {
+  const f = quoteHandoffFixture();
+  // What Duet's quoteRecord.createQuote writes (lines already carry the package discount and sum to the total),
+  // captured by the quote_versions trigger with the customer and business rows.
+  const details = { gstRegistered: true, total: 799,
+    services: [
+      { svc: 'housewash', label: 'House Wash', qty: 62, unit: 'm', priceSnapshot: 405.45, storeys: 1 },
+      { svc: 'roof', label: 'Roof Treatment', qty: 158, unit: 'm2', priceSnapshot: 249.05 },
+      { svc: 'custom', label: 'Interior Windows', qty: 1, pricingMode: 'fixed', fixedPrice: 144.5, priceSnapshot: 144.5 },
+    ],
+    estimatedCost: 310, estimatedMarginPct: 55.4, targetMargin: 0.45, source: 'duet_ai', duetJourneyId: 'j1',
+    jobNotes: 'Gate code 1234', salesNotes: 'Duet AI quote. Measurement: house_wash 62m (measured ±6%). Price uncertainty ±8%',
+    requestedServices: [{ name: 'House Wash' }, { name: 'Roof Treatment' }, { name: 'Interior Windows' }], stage: 'quoted' };
+  const customer = { id: f.snapshot.customer.id, business_id: 'A', name: 'Elliot Test', email: 'lead@example.com', phone: '021 000 0000', address: '40 Eversleigh Road', suburb: 'Belmont' };
+  Object.assign(f.db.tables.customers[0], customer);
+  f.snapshot.details = details; f.snapshot.amount = 799; f.snapshot.customer = structuredClone(customer);
+  f.version.snapshot = f.snapshot;
+  f.db.tables.jobs[0].details = structuredClone(details); f.db.tables.jobs[0].status = 'quoted';
+  f.db.tables.quotes[0].amount = 799;
+  f.remote = (prefix) => [...f.objects.entries()].filter(([p]) => p.startsWith(prefix)).map(([, v]) => v);
+  return f;
+}
+async function runQueued(f, key) {
+  const task = f.db.tables.integration_tasks.find((t) => t.dedupe_key === key);
+  assert.ok(task, 'queueHandoff must have inserted the task');
+  await f.worker.transfer(task); task.state = 'succeeded';
+  return task;
+}
+
+test('Duet: queueHandoff + handoffStatus deliver a complete ServiceM8 Quote (customer, contacts, GST lines to the cent, PDF) and repeat without duplicates', async () => {
+  const f = duetQuoteFixture();
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.match(handoffKey, new RegExp('^' + f.jobId + ':'));
+  let status = await f.worker.handoffStatus('A', handoffKey);
+  assert.equal(status.ready, false, 'a queued transfer is not a finished one');
+  await runQueued(f, handoffKey);
+  status = await f.worker.handoffStatus('A', handoffKey);
+  assert.equal(status.state, 'succeeded'); assert.equal(status.ready, true); assert.match(status.url, /^https:\/\/go\.servicem8\.com\/OpenJob\//);
+  // company + addresses
+  const [company] = f.remote('/company/');
+  assert.equal(company.name, 'Elliot Test'); assert.equal(company.address, '40 Eversleigh Road, Belmont'); assert.equal(company.billing_address, '40 Eversleigh Road, Belmont');
+  // job: Quote status, linked to the company, description without internal notes
+  const [job] = f.remote('/job/');
+  assert.equal(job.status, 'Quote'); assert.equal(job.company_uuid, company.uuid); assert.equal(job.job_address, '40 Eversleigh Road, Belmont');
+  assert.equal(job.job_description, 'House Wash\nRoof Treatment\nInterior Windows\nGate code 1234');
+  assert.doesNotMatch(JSON.stringify([...f.objects.values()]), /Measurement|uncertainty|estimatedCost|margin/i, 'internal measurement, cost and margin never reach ServiceM8');
+  // contacts: company BILLING (primary), job JOB and BILLING, with names, email, phone and mobile
+  const [cc] = f.remote('/companycontact/'); const jc = f.remote('/jobcontact/');
+  assert.equal(cc.type, 'BILLING'); assert.equal(cc.is_primary_contact, '1'); assert.equal(cc.company_uuid, company.uuid);
+  assert.deepEqual(jc.map((c) => c.type).sort(), ['BILLING', 'JOB']);
+  for (const c of [cc, ...jc]) { assert.equal(c.first, 'Elliot'); assert.equal(c.last, 'Test'); assert.equal(c.email, 'lead@example.com'); assert.equal(c.phone, '021 000 0000'); assert.equal(c.mobile, '021 000 0000'); }
+  for (const c of jc) assert.equal(c.job_uuid, job.uuid);
+  // billing lines: every service, in order, quantity 1, saved price, GST inclusive, matching tax rate, total to the cent
+  const lines = f.remote('/jobmaterial/').sort((a, b) => Number(a.sort_order) - Number(b.sort_order));
+  assert.deepEqual(lines.map((l) => [l.name, l.quantity, l.displayed_amount, l.displayed_amount_is_tax_inclusive, l.tax_rate_uuid, l.job_uuid]),
+    [['House Wash', '1', '405.45', '1', id(104), job.uuid], ['Roof Treatment', '1', '249.05', '1', id(104), job.uuid], ['Interior Windows', '1', '144.50', '1', id(104), job.uuid]]);
+  assert.equal(lines.reduce((t, l) => t + Number(l.displayed_amount), 0).toFixed(2), '799.00');
+  assert.equal(lines[0].price, (405.45 / 1.15).toFixed(6), 'price is ex GST once, never GST on GST');
+  // PDF
+  assert.equal(f.pdfs.length, 1); assert.match(f.pdfs[0], /QUOTE Q-/); assert.match(f.pdfs[0], /Quoted customer total: NZ\$799\.00/); assert.match(f.pdfs[0], /Includes GST/); assert.doesNotMatch(f.pdfs[0], /APPROVED|Measurement|margin/i);
+  // the TurnKey side is untouched commercially
+  assert.equal(f.db.tables.quotes[0].status, 'sent'); assert.equal(f.db.tables.quotes[0].amount, 799); assert.equal(f.db.tables.jobs[0].status, 'quoted');
+  // retry: same key, worker reruns, nothing duplicated
+  const again = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.equal(again.handoffKey, handoffKey); assert.equal(f.db.tables.integration_tasks.length, 1);
+  const creates = () => f.calls.filter((c) => c.method === 'POST' && /^\/(company|job|companycontact|jobcontact|jobmaterial|attachment)\.json$/.test(c.path)).length;
+  const before = creates();
+  await f.worker.transfer(f.db.tables.integration_tasks[0]);
+  assert.equal(creates(), before, 'a retried transfer creates no second company, job, contact, line or attachment');
+  assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1);
+});
+
+test('Duet: an existing ServiceM8 customer keeps a distinct billing address; corrected contact details update the same contacts', async () => {
+  const f = duetQuoteFixture();
+  const generation = f.db.tables.servicem8_connections[0].generation;
+  const companyUuid = SM.stableUuid('turnkey', generation, 'company', f.snapshot.customer.id);
+  f.objects.set('/company/' + companyUuid + '.json', { uuid: companyUuid, name: 'E Test', address: 'Old address', billing_address: 'PO Box 12, Takapuna', active: 1 });
+  f.db.tables.external_object_mappings = [{ business_id: 'A', connection_generation: generation, object_type: 'company', local_id: String(f.snapshot.customer.id), external_uuid: companyUuid, synced_at: '2026-10-01T00:00:00Z' }];
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  await runQueued(f, handoffKey);
+  const company = f.objects.get('/company/' + companyUuid + '.json');
+  assert.equal(company.name, 'Elliot Test'); assert.equal(company.address, '40 Eversleigh Road, Belmont');
+  assert.equal(company.billing_address, 'PO Box 12, Takapuna', 'a different billing address the customer never changed is preserved');
+  assert.equal(f.calls.filter((c) => c.path === '/company.json' && c.method === 'POST').length, 0, 'the existing company is reused, not recreated');
+  // staff correct the email and phone in TurnKey: a new transfer key, the same three contacts updated in place
+  Object.assign(f.db.tables.customers[0], { email: 'elliot@example.com', phone: '022 091 1825' });
+  const second = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  assert.notEqual(second.handoffKey, handoffKey);
+  await runQueued(f, second.handoffKey);
+  const contacts = [...f.remote('/companycontact/'), ...f.remote('/jobcontact/')];
+  assert.equal(contacts.length, 3);
+  for (const c of contacts) { assert.equal(c.email, 'elliot@example.com'); assert.equal(c.phone, '022 091 1825'); }
+  assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1, 'unchanged quote content: the PDF is not re-uploaded');
+  assert.equal(f.db.tables.quotes[0].amount, 799, 'a contact correction never reprices the quote');
+});
+
+test('Duet: after a recorded acceptance the approved transfer promotes the same ServiceM8 job to Work Order with the frozen lines', async () => {
+  const f = duetQuoteFixture();
+  const first = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  await runQueued(f, first.handoffKey);
+  // not accepted yet: approved mode is refused, and quote mode is refused once accepted
+  await assert.rejects(f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'approved' }), /Only won sales/);
+  // the public quote page / recordAcceptance path: quote accepted, job won, accepted version frozen by the quotes trigger
+  f.db.tables.quotes[0].status = 'accepted'; f.db.tables.jobs[0].status = 'won';
+  f.db.tables.quote_versions.push({ ...f.version, id: id(777), fingerprint: 'accepted-revision', created_at: '2026-12-16T01:00:00Z', snapshot: { ...structuredClone(f.snapshot), accepted: true, approvedAt: 1765846800000 } });
+  await assert.rejects(f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' }), /Use approved mode/);
+  const approved = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'approved' });
+  await runQueued(f, approved.handoffKey);
+  const status = await f.worker.handoffStatus('A', approved.handoffKey);
+  assert.equal(status.state, 'succeeded'); assert.equal(status.ready, true);
+  const jobs = f.remote('/job/');
+  assert.equal(jobs.length, 1, 'the draft job is promoted, never a second job'); assert.equal(jobs[0].status, 'Work Order');
+  const lines = f.remote('/jobmaterial/');
+  assert.equal(lines.length, 3); assert.equal(lines.reduce((t, l) => t + Number(l.displayed_amount), 0).toFixed(2), '799.00');
+  assert.equal(f.pdfs.length, 2); assert.match(f.pdfs[1], /APPROVED QUOTE/); assert.match(f.pdfs[1], /Approved customer total: NZ\$799\.00/);
+  assert.equal(f.db.tables.jobs[0].status, 'won', 'TurnKey status is left to the acceptance workflow');
+});
+
+test('Duet: an existing ServiceM8 client with the same name is adopted instead of failing the transfer; two of them are reported', async () => {
+  const f = duetQuoteFixture();
+  f.rejectDuplicateCompany = true; // ServiceM8 behaviour observed live: 400 on a second active client with the same name
+  f.objects.set('/company/01a26df5-7cea-7b43-afc0-13eefc884eab.json', { uuid: '01a26df5-7cea-7b43-afc0-13eefc884eab', name: 'Elliot Test', address: '', billing_address: 'PO Box 9', active: 1 });
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  await runQueued(f, handoffKey);
+  assert.equal(f.calls.filter((c) => c.path === '/company.json' && c.method === 'POST').length, 0, 'no create attempted');
+  const company = f.objects.get('/company/01a26df5-7cea-7b43-afc0-13eefc884eab.json');
+  assert.equal(company.address, '40 Eversleigh Road, Belmont'); assert.equal(company.billing_address, 'PO Box 9');
+  const [job] = f.remote('/job/'); assert.equal(job.company_uuid, '01a26df5-7cea-7b43-afc0-13eefc884eab');
+  assert.equal(f.remote('/companycontact/')[0].company_uuid, '01a26df5-7cea-7b43-afc0-13eefc884eab');
+  assert.equal(f.remote('/jobmaterial/').length, 3);
+  const map = f.db.tables.external_object_mappings.find((m) => m.object_type === 'company');
+  assert.equal(map.external_uuid, '01a26df5-7cea-7b43-afc0-13eefc884eab'); assert.ok(map.synced_at);
+  // a second customer with the same name but no matching address: ambiguous, so a person decides
+  const g = duetQuoteFixture();
+  g.objects.set('/company/a.json', { uuid: id(901), name: 'Elliot Test', address: 'Somewhere else', active: 1 });
+  g.objects.set('/company/b.json', { uuid: id(902), name: 'Elliot Test', address: 'Another place', active: 1 });
+  const second = await g.worker.queueHandoff('A', { jobId: g.jobId, mode: 'quote' });
+  await assert.rejects(g.worker.transfer(g.db.tables.integration_tasks.find((t) => t.dedupe_key === second.handoffKey)), /2 active clients named "Elliot Test"/);
+  assert.equal(g.remote('/job/').length, 0, 'nothing created while the client is ambiguous');
+});
+
+test('Duet: when the create itself returns 400 for a duplicate name, the transfer adopts the existing client and completes', async () => {
+  const f = duetQuoteFixture();
+  f.rejectDuplicateCompany = true;
+  const key = '/company/' + id(903) + '.json';
+  f.objects.set(key, { uuid: id(903), name: 'Elliot Test', address: '', active: 1 });
+  const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
+  const task = f.db.tables.integration_tasks.find((t) => t.dedupe_key === handoffKey);
+  // the first lookup misses (ServiceM8 matched the name more loosely than an exact filter), the POST is refused, the fallback lookup finds it
+  const origEntries = f.objects.entries.bind(f.objects); let hide = true;
+  f.objects.entries = function* () { const skip = hide; hide = false; for (const e of origEntries()) { if (skip && e[0] === key) continue; yield e; } };
+  const before = f.calls.length;
+  await f.worker.transfer(task);
+  assert.ok(f.calls.slice(before).some((c) => c.path === '/company.json' && c.method === 'POST'), 'the create was attempted and refused');
+  assert.equal(f.remote('/job/')[0].company_uuid, id(903));
+  assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1);
 });

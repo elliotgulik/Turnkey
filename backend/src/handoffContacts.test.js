@@ -67,11 +67,11 @@ function seed(f, resource, type, uuid, extra = {}) {
   })
 }
 
-test('fresh handoff creates all four contacts with stable keys, both phones, full addresses and no deprecated job field', async () => {
+test('fresh handoff creates company billing and both job contacts with stable keys, both phones, full addresses and no deprecated job field', async () => {
   const f = fixture()
   assert.deepEqual(await f.run(), { companyUuid: 'company-1', jobUuid: 'job-1' })
-  assert.equal(creates(f).length, 4)
-  assert.deepEqual([...f.maps.keys()], ['companycontact/customer-1', 'companycontact/customer-1:billing', 'jobcontact/job-1:job', 'jobcontact/job-1:billing'])
+  assert.equal(creates(f).length, 3)
+  assert.deepEqual([...f.maps.keys()], ['companycontact/customer-1:billing', 'jobcontact/job-1:job', 'jobcontact/job-1:billing'])
   for (const call of creates(f)) {
     assert.equal(call.body.first, 'Jane')
     assert.equal(call.body.last, 'Doe')
@@ -79,12 +79,12 @@ test('fresh handoff creates all four contacts with stable keys, both phones, ful
     assert.equal(call.body.phone, f.args.customer.phone)
     assert.equal(call.body.mobile, f.args.customer.mobile)
     if (call.path === '/jobcontact.json') assert.equal('is_primary_contact' in call.body, false)
-    else assert.equal(call.body.is_primary_contact, call.body.type === 'JOB' ? '1' : '0')
+    else assert.equal(call.body.is_primary_contact, '1')
   }
   assert.equal(f.records.get('company/company-1').address, '1 Test St, Takapuna')
   assert.equal(f.records.get('company/company-1').billing_address, '1 Test St, Takapuna')
   assert.equal(f.records.get('company/company-1').unknown, 'keep')
-  assert.equal(f.stamps.length, 5)
+  assert.equal(f.stamps.length, 4)
   const writeCount = f.calls.filter(c => c.method === 'POST').length
   await f.run()
   assert.equal(f.calls.filter(c => c.method === 'POST').length, writeCount)
@@ -100,9 +100,9 @@ test('adopts auto-cloned JOB and BILLING contacts including documented type alia
   }
   await f.run()
   assert.equal(creates(f).length, 0)
-  assert.equal(f.adoptions.length, 4)
+  assert.equal(f.adoptions.length, 3)
   for (const resource of ['companycontact', 'jobcontact']) {
-    assert.equal(f.records.get(`${resource}/${resource}-job`).type, 'JOB')
+    assert.equal(f.records.get(`${resource}/${resource}-job`).type, resource==='jobcontact'?'JOB':'Job Contact')
     assert.equal(f.records.get(`${resource}/${resource}-billing`).type, 'BILLING')
     assert.equal(f.records.get(`${resource}/${resource}-manager`).email, 'other@example.com')
     assert.equal(f.records.get(`${resource}/${resource}-inactive`).active, '0')
@@ -114,7 +114,7 @@ test('refreshes mapped contacts on customer corrections even when already stampe
   await f.run()
   Object.assign(f.args.customer, { name: 'Janet Smith', email: 'new@example.com', phone: '09999999', mobile: '02888888' })
   await f.run()
-  assert.equal(creates(f).length, 4)
+  assert.equal(creates(f).length, 3)
   for (const [key, row] of f.records) {
     if (key.startsWith('company/')) continue
     assert.equal(row.first, 'Janet')
@@ -168,11 +168,11 @@ test('preserves distinct remote billing address, honors explicit billing and avo
 test('adopts identity match among alternates or sole active contact despite old identity', async () => {
   for (const identity of [{ email: 'JANE@EXAMPLE.COM', phone: '' }, { email: '', mobile: '021-123-4567' }]) {
     const f = fixture()
-    seed(f, 'companycontact', 'JOB', 'intended', identity)
-    seed(f, 'companycontact', 'JOB', 'alternate', { email: 'alternate@example.com', phone: '123' })
+    seed(f, 'companycontact', 'BILLING', 'intended', identity)
+    seed(f, 'companycontact', 'BILLING', 'alternate', { email: 'alternate@example.com', phone: '123' })
     seed(f, 'jobcontact', 'JOB', 'sole-old', { email: 'old@example.com' })
     await f.run()
-    assert.equal(f.maps.get('companycontact/customer-1').external_uuid, 'intended')
+    assert.equal(f.maps.get('companycontact/customer-1:billing').external_uuid, 'intended')
     assert.equal(f.maps.get('jobcontact/job-1:job').external_uuid, 'sole-old')
     assert.equal(f.records.get('companycontact/alternate').email, 'alternate@example.com')
   }
@@ -181,22 +181,22 @@ test('adopts identity match among alternates or sole active contact despite old 
 test('ambiguous matches or multiple unidentified contacts fail with actionable public 409', async () => {
   for (const email of ['jane@example.com', 'unrelated@example.com']) {
     const f = fixture()
-    seed(f, 'companycontact', 'JOB', 'one', { email })
-    seed(f, 'companycontact', 'JOB', 'two', { email })
+    seed(f, 'companycontact', 'BILLING', 'one', { email })
+    seed(f, 'companycontact', 'BILLING', 'two', { email })
     await assert.rejects(f.run(), error => error.status === 409 && error.publicMessage === error.message && /Select\/merge/.test(error.message))
-    assert.equal(creates(f).length, 0)
+    assert.equal(creates(f).filter(c=>c.path==='/companycontact.json').length, 0)
     assert.equal(f.stamps.length, 0)
   }
 })
 
 test('mapped parent, type and inactive mismatches fail before contact updates', async () => {
-  for (const extra of [{ company_uuid: 'other-company' }, { type: 'BILLING' }, { active: 0 }]) {
+  for (const extra of [{ company_uuid: 'other-company' }, { type: 'PropertyManager', email:'other@example.com' }, { active: 0 }]) {
     const f = fixture()
-    seed(f, 'companycontact', 'JOB', 'mapped', extra)
-    f.maps.set('companycontact/customer-1', { external_uuid: 'mapped', synced_at: 'done' })
+    seed(f, 'companycontact', 'BILLING', 'mapped', extra)
+    f.maps.set('companycontact/customer-1:billing', { external_uuid: 'mapped', synced_at: 'done' })
     await assert.rejects(f.run(), error => error.status === 409 && error.publicMessage === error.message)
-    assert.equal(creates(f).length, 0)
-    assert.equal(updates(f).filter(c => c.path.startsWith('/companycontact/')).length, 0)
+    assert.equal(creates(f).filter(c=>c.path==='/companycontact.json').length, 0)
+    assert.equal(updates(f).filter(c => c.path==='/companycontact/mapped.json').length, 0)
     assert.equal(f.stamps.length, 0)
   }
 })
@@ -216,7 +216,7 @@ test('missing previously synced records recreate using the same reserved UUID', 
   const uuid = f.maps.get('jobcontact/job-1:job').external_uuid
   f.records.delete(`jobcontact/${uuid}`)
   await f.run()
-  assert.equal(creates(f).length, 5)
+  assert.equal(creates(f).length, 4)
   assert.equal(creates(f).at(-1).body.uuid, uuid)
 })
 
@@ -248,8 +248,8 @@ test('ambiguous successful POST followed by 409 recovers stable UUID and updates
   }
   await f.run()
   await f.run()
-  assert.equal(creates(f).length, 4)
-  assert.equal(f.records.get(`companycontact/${f.maps.get('companycontact/customer-1').external_uuid}`).first, 'Jane')
+  assert.equal(creates(f).length, 3)
+  assert.equal(f.records.get(`companycontact/${f.maps.get('companycontact/customer-1:billing').external_uuid}`).first, 'Jane')
 })
 
 test('POST collision with wrong parent fails rather than claiming success', async () => {
@@ -281,7 +281,7 @@ test('retry after uncertain POST failure reuses created contact without duplicat
   await assert.rejects(f.run(), { status: 503 })
   assert.equal(f.stamps.length, 0)
   await f.run()
-  assert.equal(creates(f).length, 4)
+  assert.equal(creates(f).length, 3)
 })
 
 test('business selection belongs exclusively to bound callbacks', async () => {
@@ -295,3 +295,38 @@ test('business selection belongs exclusively to bound callbacks', async () => {
   assert.equal(a.adoptions.length, 0)
   assert.equal(b.adoptions.length, 0)
 })
+
+test('stale inactive contact mapping adopts the unique active replacement without reviving it',async()=>{
+ const f=fixture();await f.run();
+ const key='companycontact/customer-1:billing',old=f.maps.get(key).external_uuid;
+ f.records.get('companycontact/'+old).active=0;
+ seed(f,'companycontact','BILLING','replacement');
+ await f.run();
+ assert.equal(f.maps.get(key).external_uuid,'replacement');
+ assert.equal(f.records.get('companycontact/'+old).active,0);
+ assert.equal(f.records.get('companycontact/replacement').phone,f.customer?.phone||f.args.customer.phone);
+});
+
+
+test('first company contact coercion to billing does not poison JOB mappings or retries',async()=>{
+ const f=fixture(),request=f.args.request;
+ f.args.request=async(path,opts)=>{
+  if(path==='/companycontact.json'&&opts.method==='POST'&&![...f.records.keys()].some(k=>k.startsWith('companycontact/')))
+   return request(path,{...opts,body:{...opts.body,type:'BILLING'}});
+  return request(path,opts);
+ };
+ await f.run();await f.run();
+ assert.equal(creates(f).length,3);
+ assert.equal(f.records.get('companycontact/'+f.maps.get('companycontact/customer-1:billing').external_uuid).type,'BILLING');
+});
+
+test('archived redundant company JOB contact never blocks a repeat quote transfer',async()=>{
+ const f=fixture();await f.run();
+ seed(f,'companycontact','JOB','archived',{active:0});
+ f.maps.set('companycontact/customer-1',{external_uuid:'archived',synced_at:'done'});
+ const before=structuredClone(f.records.get('companycontact/archived'));
+ await f.run();await f.run();
+ assert.equal(creates(f).length,3);
+ assert.deepEqual(f.records.get('companycontact/archived'),before);
+ assert.equal(f.records.get('jobcontact/'+f.maps.get('jobcontact/job-1:job').external_uuid).type,'JOB');
+});

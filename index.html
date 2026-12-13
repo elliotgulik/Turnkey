@@ -31,7 +31,8 @@ location.replace('/reset-password.html'+location.search+location.hash);
      unset (initOneSignal() below just never calls OneSignal.init() in that
      case), so this stays a plain unconditional tag like every other CDN
      dependency above rather than something injected at runtime. -->
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer integrity="sha384-2wnYx15rQsmZrVtmmzEUBNLXYS2jTxPuN8lwiPLUeI8nlS64/CZ3ucrOrKx0eD17" crossorigin="anonymous"></script>
+<script>window.OneSignalDeferred=window.OneSignalDeferred||[];</script>
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer crossorigin="anonymous"></script>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2e9486">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1350,7 +1351,9 @@ location.replace('/reset-password.html'+location.search+location.hash);
 
 </style>
 <link rel="stylesheet" href="pricing-learning.css?v=20261101h">
+<link rel="stylesheet" href="ai-dashboard.css?v=20261214a">
 <link rel="stylesheet" href="sales-platform.css?v=20261108history1">
+<link rel="stylesheet" href="lead-welcome.css?v=20261121a">
 <link rel="stylesheet" href="nova-lead-manager.css?v=20261102e">
 <link rel="stylesheet" href="quote-workspace.css?v=20261017a">
 <link rel="stylesheet" href="conversations.css?v=20261102k">
@@ -1358,7 +1361,8 @@ location.replace('/reset-password.html'+location.search+location.hash);
 <link rel="stylesheet" href="marketing-analytics.css?v=20261025b">
 <link rel="stylesheet" href="sales-experience.css?v=20261019a">
 <link rel="stylesheet" href="settings-experience.css?v=20261019a">
-<link rel="stylesheet" href="job-workspace.css?v=20261031.1">
+<link rel="stylesheet" href="post-job-checklist.css?v=20261116picker1">
+<link rel="stylesheet" href="job-workspace.css?v=20261114a">
 <link rel="stylesheet" href="job-calendar.css?v=20261103b">
 <link rel="stylesheet" href="operations-workspace.css?v=20261018c">
 <link rel="stylesheet" href="workspace-experience.css?v=20261022a">
@@ -1368,7 +1372,9 @@ location.replace('/reset-password.html'+location.search+location.hash);
 <link rel="stylesheet" href="redesign.css?v=20261103design1">
 <link rel="stylesheet" href="reference-shell.css?v=20261103pdf1">
 <link rel="stylesheet" href="reference-sales.css?v=20261103workflow1">
-<link rel="stylesheet" href="reference-leads.css?v=20261103answers1">
+<link rel="stylesheet" href="reference-leads.css?v=20261110a">
+<link rel="stylesheet" href="quote-intake.css?v=20261130a">
+<link rel="stylesheet" href="claude-connection.css?v=20261130a">
 </head>
 <body data-session-checking>
 <div id="workspace-loading" class="ux-boot" role="status" aria-live="polite"><img src="icon-192.png" width="48" height="48" alt="TurnKey"><h1>Opening your workspace</h1><p id="workspace-loading-message">Restoring your secure session…</p><button class="btn ghost" id="workspace-retry" hidden onclick="retryWorkspaceSession()">Try again</button></div>
@@ -1435,6 +1441,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <button data-view="goals"><span class="nav-ico" data-icon="goals"></span>Goals</button>
         <button onclick="openConnections()"><span class="nav-ico" data-icon="settings"></span>Connections</button>
         <button data-view="pricing"><span class="nav-ico" data-icon="pricing"></span>Pricing &amp; costs</button>
+        <button data-view="ai"><span class="nav-ico" data-icon="goals"></span>Duet AI</button>
         <button onclick="TK_JOB_WORK.openCalendar()"><span class="nav-ico" data-icon="calendar"></span>Work hours</button>
         <button onclick="TK_JOB_WORK.openEquipment()"><span class="nav-ico" data-icon="jobsflow"></span>Equipment &amp; service</button>
         <button onclick="openImportWizard()"><span class="nav-ico" data-icon="customers"></span>Import records</button>
@@ -1457,6 +1464,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <button onclick="openMoreSheet()"><span class="bn-ico" data-icon="more"></span>More</button>
   </nav>
   <main>
+    <div class="pj-launch-bar"><button type="button" class="btn ghost" data-post-job-picker><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M8 10l2 2 5-5M8 16h8"/></svg>Job checklist</button></div>
     <section class="view" id="view-pipeline"></section>
     <section class="view" id="view-jobsflow"></section>
     <section class="view" id="view-leads"></section>
@@ -1467,6 +1475,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <section class="view" id="view-inbox"></section>
     <section class="view" id="view-ops"></section>
     <section class="view" id="view-pricing"></section>
+    <section class="view" id="view-ai"></section>
     <section class="view" id="view-quote-builder"></section>
     <section class="view active" id="view-dashboard"></section>
     <section class="view" id="view-sales"></section>
@@ -1478,6 +1487,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 <div class="overlay" id="lead-overlay"><div class="modal">
   <div class="modal-head"><div><h3 id="lead-modal-title">New lead</h3><p id="lead-modal-sub">Capture the enquiry — quote comes next.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-overlay')">×</button></div>
   <div class="modal-body">
+    <button type="button" class="btn accent" id="l-door-knocking" onclick="openDoorKnockQuote()">Door knocking — quote first</button>
     <div class="field" id="l-customer-search-field">
       <label>Existing customer?</label>
       <input id="l-customer-search" placeholder="Search by name, phone, email or address" autocomplete="off" oninput="renderLeadCustomerResults(this.value)">
@@ -1488,7 +1498,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <div class="field-row"><div class="field"><label>Phone</label><input id="l-phone" placeholder="021 555 0123" autocomplete="off"></div><div class="field"><label>Email</label><input id="l-email" placeholder="sarah@email.com" autocomplete="off"></div></div>
     <div class="field-row"><div class="field"><label>Suburb</label><input id="l-suburb" placeholder="Takapuna" autocomplete="off"></div><div class="field"><label>Property address</label><input id="l-address" placeholder="12 Hurstmere Road" autocomplete="off"></div></div>
     <div class="field-row">
-      <div class="field"><label>How did they find you?</label><select id="l-source"><option>Google search</option><option>Facebook</option><option>Referral</option><option>Repeat customer</option><option>Flyer / local</option><option>Other</option></select></div>
+      <div class="field"><label>How did they find you?</label><select id="l-source"><option>Google search</option><option>Facebook</option><option>Referral</option><option>Repeat customer</option><option>Flyer / local</option><option>Door knocking</option><option>Other</option></select></div>
       <div class="field"><label>Returning customer?</label><select id="l-repeat"><option value="no">No — new</option><option value="yes">Yes — repeat</option></select></div>
     </div>
     <div class="field"><label>Job notes</label><textarea id="l-notes" aria-describedby="job-notes-visibility" rows="2" placeholder="e.g. Big mossy driveway about 120sqm, plus gutters look blocked"></textarea><small id="job-notes-visibility">Shown to the customer on their quote.</small></div>
@@ -1769,7 +1779,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
   <div class="modal-foot"><button class="btn ghost" onclick="closeModal('payment-overlay')">Cancel</button><button class="btn primary" onclick="confirmRecordPayment()">Record payment</button></div>
 </div></div>
 
-<div class="overlay" id="lead-alert-overlay"><div class="modal"><div class="modal-head"><div><h3>New lead alerts</h3><p>Unresponded enquiries from the last three days. Alerts disappear after contact or three days; customer records are kept.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-alert-overlay')">×</button></div><div class="modal-body" id="lead-alert-list"></div></div></div>
+<div class="overlay" id="lead-alert-overlay"><div class="modal"><div class="modal-head"><div><h3>New lead alerts</h3><p>Unresponded enquiries from the last three days. Alerts disappear after contact or three days; customer records are kept.</p></div><button class="x" aria-label="Close" onclick="closeModal('lead-alert-overlay')">×</button></div><div class="modal-body"><button type="button" class="btn accent" onclick="enablePushNotifications(this)">Enable phone alerts</button><button type="button" class="btn ghost" onclick="sendTestPushNotification(this)">Send test alert</button><p class="muted" style="font-size:13px">iPhone: Share → Add to Home Screen, open TurnKey from its icon, then enable alerts.</p><div id="lead-alert-list"></div></div></div></div>
 <div class="overlay" id="notif-overlay"><div class="modal">
   <div class="modal-head"><div><h3>Notifications</h3><p>New enquiries, quote activity, payments — everything TurnKey has alerted you to.</p></div><button class="x" aria-label="Close" onclick="closeModal('notif-overlay')">×</button></div>
   <div class="modal-body"><div id="notif-list"></div></div>
@@ -2043,7 +2053,30 @@ const SVC_COST=TK_COST.SVC_COST, CHEMICALS=TK_COST.CHEMICALS, COST_INPUTS=TK_COS
 // Thin compatibility wrapper — existing callers (renderEstimate,
 // confirmQuoteSend's duration estimate) get the same shape as before;
 // TK_COST.costBreakdown() is the one real implementation.
-function estimateJob(services,travel,access){return TK_COST.costBreakdown((services||[]).map(s=>({ ...s })),travel,access?{access}:undefined);}
+function isCustomQuoteLine(line){return line?.svc==='custom'&&line.pricingMode==='fixed';}
+function quoteService(line){
+  return isCustomQuoteLine(line)?{label:TK_PRICING.lineLabel(line),unit:['item','hour','day'].includes(line.unit)?line.unit:'item'}:SERVICES[line.svc]||{label:TK_PRICING.lineLabel(line),unit:''};
+}
+function normalizeCustomQuoteLine(line){
+  if(!isCustomQuoteLine(line))return line;
+  const label=typeof line.label==='string'?line.label.trim():'',qty=line.qty===undefined?1:Number(line.qty);
+  if(!label||label.length>120)throw Error('Enter a custom service name of 1–120 characters.');
+  if(!Number.isFinite(qty)||qty<=0||qty>1e8)throw Error('Enter a positive custom quantity.');
+  if(!['item','hour','day'].includes(line.unit||'item'))throw Error('Choose item, hour or day.');
+  if(!Number.isFinite(line.unitPrice)||line.unitPrice<0||qty*line.unitPrice>1e8)throw Error('Enter a valid GST-inclusive custom unit price.');
+  if(line.customCost!=null&&(!Number.isFinite(line.customCost)||line.customCost<0||line.customCost>1e8))throw Error('Enter a valid custom cost or leave it blank.');
+  return {...line,label,qty,unit:line.unit||'item',customCost:line.customCost??null,fixedPrice:Math.round(qty*line.unitPrice*100)/100};
+}
+function quoteCostBreakdown(lines,travel,options){
+  const custom=lines.filter(isCustomQuoteLine);
+  if(!custom.length)return TK_COST.costBreakdown(lines,travel,options);
+  const measured=lines.filter(l=>!isCustomQuoteLine(l));
+  const bd=measured.length?TK_COST.costBreakdown(measured,travel,options):{lines:[],labourMin:0,labourHrs:0,wageCost:0,chem:0,litres:0,fuelCost:0,equipmentCost:0,consumablesCost:0,overheadCost:0,travelKm:0,travelMins:null,totalTimeMin:0,costUnrounded:0,recommended:0};
+  const complete=custom.every(l=>Number.isFinite(l.customCost)&&l.customCost>=0);
+  const knownCost=(bd.costUnrounded??bd.cost)+custom.reduce((sum,l)=>sum+(Number.isFinite(l.customCost)?l.customCost:0),0);
+  return {...bd,knownCost,costComplete:complete,cost:complete?knownCost:null,costUnrounded:complete?knownCost:null,recommended:Math.round((bd.recommended+custom.reduce((sum,l)=>sum+TK_PRICING.lineTotal(l),0))*100)/100,customLines:custom.map(l=>({lineKey:l.lineKey,cost:l.customCost??null}))};
+}
+function estimateJob(services,travel,access){return quoteCostBreakdown((services||[]).map(s=>({ ...s })),travel,access?{access}:undefined);}
 function fmtDur(min){const h=Math.floor(min/60),m=Math.round(min%60);return h?`${escapeHtmlSafe(h)}h ${m?m+'m':''}`.trim():`${m}m`}
 const DAY_START_MIN = 8*60; // crews start at 8:00am
 function fmtTime(mins){let h=Math.floor(mins/60),m=Math.round(mins%60);const ap=h>=12?'pm':'am';let h12=h%12;if(h12===0)h12=12;return `${h12}:${String(m).padStart(2,'0')}${ap}`;}
@@ -2356,8 +2389,8 @@ async function loadEmailTemplates(){
 function emailTemplateVars(r,mode){
   const addr=TK_FORMAT.address(r,{fallback:'—'});
   const servicesList=(r.services||[]).map(s=>{
-    const v=SERVICES[s.svc];
-    return v?v.label+(s.qty?' ('+s.qty+' '+v.unit+')':''):s.svc;
+    const v=quoteService(s);
+    return v?TK_PRICING.lineLabel(s):s.svc;
   }).join(', ')||'—';
   return {
     customer_name:(r.name||'').split(' ')[0]||r.name||'there',
@@ -2445,8 +2478,9 @@ async function sendLifecycleEmail(r,key){
    team_member_joined has no natural per-event "quiet it down" case (it's
    rare and always relevant to an owner) — both still fire, just without a
    dedicated Settings toggle. */
-const ACTIONABLE_NOTIFICATION_TYPES=new Set(['customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid']);
+const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid','job_checklist_completed']);
 const NOTIFICATION_EVENTS=[
+  {key:'new_lead',label:'New leads'},
   {key:'customer_question',label:'Quote questions'},
   {key:'quote_accepted',label:'Quote accepted'},
   {key:'payment_received',label:'Payment received'}
@@ -2563,13 +2597,13 @@ function initOneSignal(){
         console.log('[Push] calling OneSignal.init({appId, serviceWorkerPath:"sw.js", serviceWorkerParam:{scope:"/"}})…');
         await OneSignal.init({appId,serviceWorkerPath:'sw.js',serviceWorkerParam:{scope:'/'}});
         console.log('[Push] OneSignal.init() resolved OK. Current subscription id:',OneSignal.User.PushSubscription.id||'(none yet)','optedIn:',OneSignal.User.PushSubscription.optedIn);
-        pushSubscribed=!!(OneSignal.User.PushSubscription.id);
-        if(pushSubscribed)syncPushSubscription(OneSignal.User.PushSubscription.id);
+        pushSubscribed=!!OneSignal.User.PushSubscription.id&&OneSignal.User.PushSubscription.optedIn===true;
+        if(OneSignal.User.PushSubscription.id)syncPushSubscription(OneSignal.User.PushSubscription.id,pushSubscribed);
         OneSignal.User.PushSubscription.addEventListener('change',(event)=>{
           const id=event&&event.current&&event.current.id;
           console.log('[Push] PushSubscription "change" event — id:',id||'(none)','optedIn:',event&&event.current&&event.current.optedIn);
-          pushSubscribed=!!id;
-          if(id)syncPushSubscription(id);
+          pushSubscribed=!!id&&event.current.optedIn===true;
+          if(id)syncPushSubscription(id,pushSubscribed);
           // The id is often still null right when enablePushNotifications()'s
           // own optIn() call resolves (OneSignal assigns it asynchronously,
           // after this listener already exists) — if Settings is still open
@@ -2619,14 +2653,14 @@ function waitForPushSubscriptionId(timeoutMs){
 // silently reporting success) depend on knowing whether this actually wrote.
 // Logs the full Supabase error (code/message/hint) since an RLS policy
 // blocking this write is otherwise indistinguishable from any other failure.
-async function syncPushSubscription(subscriptionId){
+async function syncPushSubscription(subscriptionId,enabled=true){
   if(!sb||!currentBusinessId||!currentUserId||!subscriptionId){
     console.warn('[Push] syncPushSubscription() skipped — missing a prerequisite:',{hasSupabaseClient:!!sb,currentBusinessId,currentUserId,subscriptionId});
     return false;
   }
   const {error}=await sb.from('notification_subscriptions').upsert({
     business_id:currentBusinessId,user_id:currentUserId,onesignal_subscription_id:subscriptionId,
-    device_type:'web',enabled:true,updated_at:new Date().toISOString()
+    device_type:'web',enabled:enabled===true,updated_at:new Date().toISOString()
   },{onConflict:'onesignal_subscription_id'});
   if(error){console.error('[Push] Supabase upsert to notification_subscriptions FAILED — if this is a permission/policy error, the RLS policy on that table needs to allow an authenticated user to write their own row:',error);return false;}
   console.log('[Push] Supabase upsert to notification_subscriptions OK — subscription id',subscriptionId,'business',currentBusinessId,'user',currentUserId);
@@ -2704,6 +2738,18 @@ async function enablePushNotifications(btn){
     openSettings();
   }
 }
+async function sendTestPushNotification(btn){
+  if(!currentBusinessId||!currentUserId){toast('Sign in before sending a test alert.');return;}
+  const label=btn?.textContent;if(btn){btn.disabled=true;btn.textContent='Sending…';}
+  try{
+    if(!window.TK_SALES_PLATFORM?.request)throw Error('Reload TurnKey and try again.');
+    const result=await TK_SALES_PLATFORM.request('/api/notifications/send',{method:'POST',body:JSON.stringify({type:'new_lead',title:'TurnKey test notification',message:'Phone alerts are connected. This is a test, not a new lead.',url:'/index.html?open=leads',user_id:currentUserId})});
+    if(result.skipped)throw Error(result.skipped==='onesignal_not_configured'?'Push delivery is not configured on the backend.':result.skipped==='no_subscriptions'?'Enable phone alerts on your phone first.':result.skipped==='push_disabled_for_event'?'Enable New leads push in notification settings.':'The test notification was not sent.');
+    if(!result.ok)throw Error(result.error||'The push provider did not accept the test.');
+    toast('Test alert submitted. Check your phone.',6000);
+  }catch(error){toast(error.message||'Could not send the test alert.',6000);}
+  finally{if(btn?.isConnected){btn.disabled=false;btn.textContent=label;}}
+}
 /* ===== In-app notification centre (Phase 5) — reads the `notifications`
    table sendNotification() (backend) writes to on every event, independent
    of whether push itself is enabled/permitted, so this is always a
@@ -2745,6 +2791,7 @@ function subscribeNotificationsRealtime(){
 // without building a new one, so this is the honest, currently-achievable
 // scope: the right page, not (yet) the right record within it.
 function notificationTypeToView(type){
+  if(type==='new_lead')return 'leads';
   if(['customer_reply','email_received'].includes(type))return 'inbox';
   if(type==='job_booked')return 'calendar';
   return 'pipeline';
@@ -2770,6 +2817,7 @@ async function clickNotification(id){
     if(document.getElementById('view-dashboard').classList.contains('active'))renderDashboard();
   }
   closeModal('notif-overlay');
+  if(n.type==='job_checklist_completed'){const r=records.find(r=>r.jobId===n.data?.jobId);if(r){openDetail(r.id);document.getElementById('post-job-card')?.scrollIntoView({block:'start'});return;}switchView('calendar');toast('Checklist completed. Find the job in Calendar to view its saved photos and checklist.');return;}
   if(n.type==='sales_followup_due'){window.TK_SALES_PLATFORM?.openFollowups();return;}
   switchView(notificationTypeToView(n.type));
 }
@@ -2891,7 +2939,7 @@ function sendFollowNow(id,fid){
 }
 function buildFollowBody(r,f){
   const first=(r.name||'').split(' ')[0]||'there';
-  const svcs=r.services.map(s=>SERVICES[s.svc].label.split(' ')[0].toLowerCase()).join(' and ');
+  const svcs=r.services.map(s=>TK_PRICING.lineLabel(s).split(' ')[0].toLowerCase()).join(' and ');
   return `Hi ${first},\n\n${f.label}${svcs?`\n\n(Re: your ${svcs} quote for ${r.total?money(r.total):''})`:''}\n\nCheers,\n${docBizName()}${docTemplate.phone?'\n'+docTemplate.phone:''}`;
 }
 
@@ -2903,7 +2951,7 @@ function resetAll(){
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 document.getElementById('bottom-nav').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 function switchView(v){
-  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
+  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers','ai'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
   document.querySelectorAll('nav.tabs button[data-view], .bottom-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.remove('active'));
   document.getElementById('view-'+v).classList.add('active');
@@ -2920,6 +2968,7 @@ function switchView(v){
   if(v==='goals')renderGoals();
   if(v==='customers')renderCustomers();
   if(v==='operations')window.TK_OPERATIONS?.refresh();
+  if(v==='ai')window.TK_AI_DASHBOARD?.render();
   window.scrollTo({top:0,behavior:'smooth'});
 }
 const MODULE_ACCENT={
@@ -2931,6 +2980,7 @@ const MODULE_ACCENT={
   inbox:['--m-money','--m-money-wash'],
   ops:['--m-ops','--m-ops-wash'],
   pricing:['--m-pricing','--m-pricing-wash'],
+  ai:['--m-dash','--m-dash-wash'],
   dashboard:['--m-dash','--m-dash-wash'], goals:['--m-goal','--m-goal-wash'],
   detail:['--m-sales','--m-sales-wash']
 };
@@ -2945,6 +2995,30 @@ function setAccent(v){
 
 /* ---------- A. SALES: lead capture ---------- */
 let pendingNewJobCustomerId=null; // set by openNewJobModal() — reuses the same form to add a job to an EXISTING customer instead of creating a new one
+function openDoorKnockQuote(){
+  if(!businessStateReady||!currentBusinessId){toast('Wait for your company to load.');return;}
+  const session=[currentBusinessId,currentUserId,businessSessionVersion].join(':');
+  leadModalSchedulingMode=false;document.getElementById('l-schedule-fields').style.display='none';
+  closeModal('lead-overlay');
+  TK_DOOR_QUOTE.open({
+    scope:()=>[currentBusinessId,currentUserId,businessSessionVersion].join(':'),
+    draftScope:()=>[currentBusinessId,currentUserId].join(':'),
+    gstRegistered:COST_INPUTS.gstRegistered===true,
+    clearCustomer:()=>{pendingNewJobCustomerId=null;document.getElementById('l-picked-customer').style.display='none';document.getElementById('l-customer-search-field').style.display='';document.getElementById('l-customer-results').replaceChildren();document.getElementById('l-customer-search').value='';},
+    customerId:()=>pendingNewJobCustomerId,
+    selectCustomer:selectLeadCustomer,
+    create:data=>newRecord({assignedStaffId:currentUserId,...data}),
+    save:async r=>{if([currentBusinessId,currentUserId,businessSessionVersion].join(':')!==session)throw Error('Your company session changed.');recordBusinesses.set(r,currentBusinessId);await syncRecordToSupabase(r);},
+    complete:(r,continueQuote)=>{
+      const existing=records.find(x=>x.jobId&&x.jobId===r.jobId);
+      if(existing)Object.assign(existing,r);else records.push(r);
+      recordBusinesses.set(existing||r,currentBusinessId);pendingNewJobCustomerId=null;
+      render();renderAll();toast('Door-knocking lead and quote saved. Nothing has been sent.');
+      if(continueQuote)TK_QUOTE_INTAKE.open((existing||r).id);
+    },
+    closed:()=>openModal('lead-overlay')
+  });
+}
 function openLeadModal(){
   pendingNewJobCustomerId=null;
   leadModalSchedulingMode=false;
@@ -4132,22 +4206,24 @@ document.addEventListener('keydown',function(e){
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){if(qe.selectedId){e.preventDefault();qeDuplicateArea(qe.selectedId);}return;}
 });
 function reviewQuote(){
-  const lines=draftLines.filter(l=>(parseFloat(l.qty)||0)>0);
+  let normalized;
+  try{normalized=draftLines.map(normalizeCustomQuoteLine);}catch(error){toast(error.message);return;}
+  const lines=normalized.filter(l=>(parseFloat(l.qty)||0)>0);
   if(!lines.length){toast('Add at least one service with a quantity');return}
   const r=records.find(x=>x.id===activeLeadId);
   const e=estimateJob(lines.map(l=>({...l,qty:parseFloat(l.qty)||0})),quoteTravelInfo,quoteAssumptions.access);
   const total=quoteTotal();
-  const margin=Math.round(TK_COST.marginPct(total,e.cost));
+  const margin=e.cost===null?null:Math.round(TK_COST.marginPct(total,e.cost));
   const a=quoteAssumptions;
   const marginTone=margin>=50?'good':margin>=40?'ok':'low';
   document.getElementById('review-body').innerHTML=`
     <div class="rv-line"><span>Client</span><b>${escapeHtmlSafe(r.name)}</b></div>
-    <div class="rv-line"><span>Services</span><b>${lines.map(l=>escapeHtmlSafe(TK_PRICING.lineLabel(l))+' '+l.qty+SERVICES[l.svc].unit).join(', ')}</b></div>
+    <div class="rv-line"><span>Services</span><b>${lines.map(l=>escapeHtmlSafe(TK_PRICING.lineLabel(l))+' '+l.qty+quoteService(l).unit).join(', ')}</b></div>
     <div class="rv-line"><span>Access</span><b>${ACCESS_OPTS[a.access].label}</b></div>
     <div class="rv-line"><span>Premium surface</span><b>${a.premium?'Yes (+12%)':'No'}</b></div>
-    <div class="rv-line"><span>Cost to deliver</span><b>${money(e.cost)}</b></div>
-    <div class="rv-line rv-total"><span>Quote total</span><b>${money(total)}</b></div>
-    <div class="rv-margin ${marginTone}">${margin}% margin ${margin>=50?'✓ healthy':margin>=40?'· a bit tight':'below target — consider raising'}</div>
+    <div class="rv-line"><span>Cost to deliver</span><b>${e.cost===null?'Unknown':money(e.cost)}</b></div>
+    <div class="rv-line rv-total"><span>Quote total</span><b>${docMoney(total)}</b></div>
+    <div class="rv-margin ${marginTone}">${margin===null?'Unknown':margin+'%'} margin ${margin===null?'· custom delivery cost unknown':margin>=50?'✓ healthy':margin>=40?'· a bit tight':'below target — consider raising'}</div>
   `;
   closeModal('quote-overlay');
   openModal('review-overlay');
@@ -4188,9 +4264,14 @@ function priceCompareHtml(sub,rec,i){
 }
 function renderSvcLines(){
   const wrap=document.getElementById('svc-builder');wrap.innerHTML='';
-  const costBd=TK_COST.costBreakdown(draftLines,undefined,{access:quoteAssumptions.access});
+  const costBd=quoteCostBreakdown(draftLines,undefined,{access:quoteAssumptions.access});
   draftLines.forEach((line,i)=>{
-    const svc=SERVICES[line.svc];const sub=lineSubtotal(line);
+    if(isCustomQuoteLine(line)){
+      const el=document.createElement('div');el.className='svc-line';
+      el.innerHTML=`<label class="sl-service">Custom service<input aria-label="Custom service name" maxlength="120" value="${escapeHtmlSafe(line.label||'')}" oninput="draftLines[${i}].label=this.value"></label><input aria-label="Custom quantity" type="number" min="0.01" step="any" value="${escapeHtmlSafe(line.qty??1)}" oninput="updateCustomService(${i},'qty',this.value)"><select aria-label="Custom unit" onchange="updateCustomService(${i},'unit',this.value)">${['item','hour','day'].map(unit=>`<option ${line.unit===unit?'selected':''}>${unit}</option>`).join('')}</select><label>Unit price (GST inclusive)<input class="price-input fixed" aria-label="Custom unit price" type="number" min="0" step="0.01" value="${escapeHtmlSafe(line.unitPrice??'')}" oninput="updateCustomService(${i},'unitPrice',this.value)"></label><label>Total delivery cost (ex GST, optional)<input aria-label="Custom delivery cost" type="number" min="0" step="0.01" placeholder="Unknown" value="${escapeHtmlSafe(line.customCost??'')}" oninput="updateCustomService(${i},'customCost',this.value)"></label><span class="sub" data-sub="${i}">${docMoney(lineSubtotal(line))}</span><button class="rm" onclick="rmSvcLine(${i})" aria-label="Remove custom item">×</button>`;
+      wrap.appendChild(el);return;
+    }
+    const svc=quoteService(line);const sub=lineSubtotal(line);
     const rec=costBd.lines.find(b=>b.line===line);
     const displayRate=line.customRate!=null?parseFloat(line.customRate):TK_PRICING.effectiveRate(line);
     let extraRow='';
@@ -4238,8 +4319,15 @@ function renderSvcLines(){
   // updateQuoteTotal() directly, not this), just every structural change.
   if(typeof renderRequestedServicesZone==='function')renderRequestedServicesZone();
 }
+function updateCustomService(i,field,value){
+  const line=draftLines[i];if(!isCustomQuoteLine(line))return;
+  line[field]=field==='unit'?value:value===''?null:Number(value);
+  line.fixedPrice=Number.isFinite(line.qty)&&Number.isFinite(line.unitPrice)?Math.round(line.qty*line.unitPrice*100)/100:0;
+  delete line.priceSnapshot;quoteTotalOverride=null;updateQuoteTotal();
+}
 function toggleFixedPrice(i){
   const line=draftLines[i];
+  if(isCustomQuoteLine(line))return;
   if(line.fixedPrice!=null){
     // switch back to per-unit
     line.fixedPrice=null;line.customRate=null;
@@ -4258,7 +4346,7 @@ let quoteTotalOverride = null; // null = use calculated
 function onQuoteTotalInput(val){
   const n = parseFloat(val);
   quoteTotalOverride = (!val || isNaN(n)) ? null : n;
-  const calc = Math.round(baseQuoteTotal() * assumptionsMult());
+  const calc = calculatedQuoteTotal();
   const note = document.getElementById('qt-override-note');
   const calcEl = document.getElementById('q-calc');
   if(quoteTotalOverride !== null && quoteTotalOverride !== calc){
@@ -4273,7 +4361,7 @@ function onQuoteTotalInput(val){
 }
 function clearQuoteTotalOverride(){
   quoteTotalOverride = null;
-  const calc = Math.round(baseQuoteTotal() * assumptionsMult());
+  const calc = calculatedQuoteTotal();
   const el = document.getElementById('q-total');
   if(el) el.value = calc || '';
   const note = document.getElementById('qt-override-note');
@@ -4282,13 +4370,17 @@ function clearQuoteTotalOverride(){
   if(calcEl) calcEl.textContent = '';
   renderAssumptions(); renderEstimate();
 }
+function calculatedQuoteTotal(){
+  if(!draftLines.some(isCustomQuoteLine))return Math.round(baseQuoteTotal()*assumptionsMult());
+  return draftLines.reduce((sum,line)=>sum+Math.round(lineSubtotal(line)*(line.fixedPrice!=null?1:assumptionsMult())*100),0)/100;
+}
 function quoteTotal(){
-  const calc = Math.round(baseQuoteTotal() * assumptionsMult());
-  return quoteTotalOverride !== null ? Math.round(quoteTotalOverride) : calc;
+  const custom=draftLines.some(isCustomQuoteLine);
+  return quoteTotalOverride!==null?(custom?Math.round(quoteTotalOverride*100)/100:Math.round(quoteTotalOverride)):calculatedQuoteTotal();
 }
 function updateQuoteTotal(){
-  draftLines.forEach((l,i)=>{const el=document.querySelector(`[data-sub="${i}"]`);if(el)el.textContent=money(lineSubtotal(l));});
-  const calc = Math.round(baseQuoteTotal() * assumptionsMult());
+  draftLines.forEach((l,i)=>{const el=document.querySelector(`[data-sub="${i}"]`);if(el)el.textContent=isCustomQuoteLine(l)?docMoney(lineSubtotal(l)):money(lineSubtotal(l));});
+  const calc = calculatedQuoteTotal();
   const el = document.getElementById('q-total');
   if(el && document.activeElement !== el){
     el.value = quoteTotalOverride !== null ? quoteTotalOverride : (calc || '');
@@ -4359,7 +4451,7 @@ function resetLineToRecommended(i){
 function roundAllPrices(){
   let n=0;
   draftLines.forEach(line=>{
-    if(!((parseFloat(line.qty)||0)>0))return;
+    if(isCustomQuoteLine(line)||!((parseFloat(line.qty)||0)>0))return;
     line.fixedPrice=Math.round(lineSubtotal(line)/10)*10;line.customRate=null;n++;
   });
   if(!n){toast('Add a service with a quantity first');return;}
@@ -4373,7 +4465,7 @@ function bulkAdjustPrices(sign){
   const mult=1+sign*(pct/100);
   let n=0;
   draftLines.forEach(line=>{
-    if(!((parseFloat(line.qty)||0)>0))return;
+    if(isCustomQuoteLine(line)||!((parseFloat(line.qty)||0)>0))return;
     line.fixedPrice=Math.max(0,Math.round(lineSubtotal(line)*mult));line.customRate=null;n++;
   });
   if(!n){toast('Add a service with a quantity first');return;}
@@ -4386,6 +4478,11 @@ function renderEstimate(){
   if(!lines.length){zone.innerHTML='';return;}
   const e=estimateJob(lines.map(l=>({ ...l, qty:parseFloat(l.qty)||0 })),quoteTravelInfo,quoteAssumptions.access);
   const finalTotal=quoteTotal();
+  if(lines.some(isCustomQuoteLine)){
+    const complete=e.cost!==null;
+    zone.innerHTML=`<div class="est-box"><h3>Delivery estimate</h3><p>Known costs: ${money(e.knownCost)}. Custom delivery costs cover the entire item, excluding GST.</p><p>Total cost: ${complete?money(e.cost):'Unknown — custom delivery cost not entered'}</p><p>Estimated profit: ${complete?money(TK_COST.profit(finalTotal,e.cost)):'Unknown'}</p><p>Estimated margin: ${complete?TK_COST.marginPct(finalTotal,e.cost).toFixed(1)+'%':'Unknown'}</p><p>Customer total: ${docMoney(finalTotal)}</p></div>`;
+    return;
+  }
   const profit=TK_COST.profit(finalTotal,e.cost);
   const marginPct=TK_COST.marginPct(finalTotal,e.cost);
   const gstNote=COST_INPUTS.gstRegistered?' (ex-GST)':'';
@@ -4418,7 +4515,7 @@ function renderEstimate(){
         <div class="est-rec-amt">${money(e.recommended)}</div>
       </div>
       <div class="est-rec-detail">
-        <span>Estimated Costs <b>${money(e.cost)}</b></span>
+        <span>Estimated Costs <b>${e.cost===null?'Unknown':money(e.cost)}</b></span>
         <span>Estimated Profit${gstNote} <b>${money(TK_COST.profit(e.recommended,e.cost))}</b></span>
         <span>Estimated Margin <b>${targetPct}%</b></span>
       </div>
@@ -4444,7 +4541,9 @@ function renderEstimate(){
     </div>`;
 }
 function confirmQuoteSend(){
-  const lines=draftLines.filter(l=>(parseFloat(l.qty)||0)>0);
+  let normalized;
+  try{normalized=draftLines.map(normalizeCustomQuoteLine);}catch(error){toast(error.message);return;}
+  const lines=normalized.filter(l=>(parseFloat(l.qty)||0)>0);
   if(!lines.length){toast('Add at least one service with a quantity');return}
   const r=records.find(x=>x.id===activeLeadId);
   if(!r||isWon(r)||r.quoteStatus==='accepted'){toast('Approved quote is locked.');return;}
@@ -4466,11 +4565,12 @@ function confirmQuoteSend(){
   // margin actually was at the time, not get silently recalculated against
   // today's rates every time someone reopens it (Reporting needs this to
   // stay historically accurate, not just the live Quote Builder).
-  const costBd=TK_COST.costBreakdown(lines,quoteTravelInfo,{access:quoteAssumptions.access});
+  const costBd=quoteCostBreakdown(lines,quoteTravelInfo,{access:quoteAssumptions.access});
   r.travelKm=costBd.travelKm;
   r.travelMins=costBd.travelMins;
   r.travelSource=quoteTravelInfo?quoteTravelInfo.source:'default';
   r.services=lines.map(l=>{
+    if(isCustomQuoteLine(l))return {...l,priceSnapshot:l.fixedPrice,manual:true};
     const o={svc:l.svc,qty:parseFloat(l.qty)};
     if(typeof l.label==='string'&&l.label.trim())o.label=TK_PRICING.lineLabel(l);
     if(l.manual===true)o.manual=true;
@@ -4488,11 +4588,12 @@ function confirmQuoteSend(){
   r.total=quoteTotal();
   r.recommendedTotal=costBd.recommended;
   r.estimatedCost=costBd.cost;
-  r.estimatedMarginPct=Math.round(TK_COST.marginPct(r.total,costBd.cost)*10)/10;
+  r.estimatedMarginPct=costBd.cost===null?null:Math.round(TK_COST.marginPct(r.total,costBd.cost)*10)/10;
+  if(lines.some(isCustomQuoteLine))r.costSnapshot={...costBd,price:r.total};
   // Rounded on-site time only — never the $ cost/wage/margin behind it —
   // so the customer-facing "Estimated duration" on the public quote page
   // has something real to show without exposing internal cost-model data.
-  r.estimatedDurationMin=estimateJob(r.services,quoteTravelInfo).labourMin;
+  r.estimatedDurationMin=r.services.every(isCustomQuoteLine)?null:estimateJob(r.services,quoteTravelInfo).labourMin;
   // Fire-and-forget — starts fetching the map snapshot now so it's likely
   // already cached by the time the operator actually hits Send, without
   // making quote-confirmation wait on a network round trip.
@@ -4720,7 +4821,7 @@ function hexToRgb(hex){
 
 // Public document amounts: use frozen line prices and explain any difference
 // between the itemised lines and the agreed total (access, discount, rounding).
-function docMoney(value){return TK_FORMAT.money(value);}
+function docMoney(value){return 'NZ$'+Number(value||0).toLocaleString('en-NZ',{minimumFractionDigits:2,maximumFractionDigits:2});}
 function docFinancials(r){
   const cents=n=>Math.round((Number(n)||0)*100)/100;
   const lines=(r.services||[]).map(l=>cents(l.priceSnapshot??TK_PRICING.lineTotal(l)));
@@ -4810,7 +4911,7 @@ function buildDocPDF(mode,r,outputType){
   doc.setTextColor(30,40,50);
   r.services.forEach(function(s,index){
     if(y>245){doc.addPage();y=24;}
-    var v=SERVICES[s.svc]||{label:s.svc||'Service',unit:''};
+    var v=quoteService(s);
     var rate=TK_PRICING.effectiveRate(s);
     var lineAmt=financials.lines[index];
     var note=lineVariantNote(s);
@@ -4821,7 +4922,7 @@ function buildDocPDF(mode,r,outputType){
     y+=4.5*Math.max(1,serviceNameLines.length);
     doc.setFont('helvetica','normal');doc.setFontSize(8);
     doc.setTextColor(100,110,120);
-    var sub=s.svc==='windows'?'Service total':s.priceSnapshot!=null||s.fixedPrice!=null?(s.qty+' '+v.unit+' \u00b7 agreed price'):(s.qty+' '+v.unit+' \u00d7 '+TK_FORMAT.money(rate)+'/'+v.unit+(note?' \u00b7 '+note:''));
+    var sub='Service total';
     doc.text(sub,ML,y);
     doc.setTextColor(30,40,50);
     y+=7;
@@ -4844,21 +4945,7 @@ function buildDocPDF(mode,r,outputType){
   doc.text(docMoney(mode==='invoice'?financials.balance:r.total),MR,y,{align:'right'});
   y+=12;
 
-  // Compressed image includes measured outlines and their quantity legend. A labelled
-  // diagram remains available without aerial imagery; use the returned
-  // dimensions so the legend is neither cropped nor stretched in the PDF.
-  if(r._mapSnapshotDataUrl){
-    const snapshotRatio=(r._mapSnapshotHeight>0&&r._mapSnapshotWidth>0)?r._mapSnapshotHeight/r._mapSnapshotWidth:400/640;
-    const imgW=Math.min(TW,120,78/snapshotRatio),imgH=imgW*snapshotRatio;
-    if(y+imgH+4>265){doc.addPage();y=20;}
-    try{
-      doc.setFont('helvetica','bold');doc.setFontSize(7);doc.setTextColor(120,130,140);
-      doc.text('PROPERTY AREA',ML,y);y+=4;
-      const mfmt=/data:image\/(\w+)/.exec(r._mapSnapshotDataUrl);
-      doc.addImage(r._mapSnapshotDataUrl,(mfmt&&mfmt[1]?mfmt[1]:'PNG').toUpperCase(),ML,y,imgW,imgH);
-      y+=imgH+8;
-    }catch(e){console.warn('Map snapshot image failed in PDF',e);}
-  }
+  // Internal measurements and imagery are intentionally omitted from customer documents.
 
   // terms box
   var terms=mode==='quote'?t.quoteTerms:t.invoiceTerms;
@@ -4890,12 +4977,12 @@ function buildDocEmailBody(mode,r){
   var allSvcs=r.services.slice();
   if(r.windows&&r.windows.panes>0)allSvcs.push({svc:'windows',qty:r.windows.panes,_price:r.windows.price});
   var lines=allSvcs.map(function(s){
-    var v=SERVICES[s.svc];
+    var v=quoteService(s);
     var rate=TK_PRICING.effectiveRate(s);
-    var amt=s._price!=null?s._price:Math.round(TK_PRICING.lineTotal(s));
+    var amt=s._price!=null?s._price:s.priceSnapshot??TK_PRICING.lineTotal(s);
     var note=lineVariantNote(s);
-    var desc=s.svc==='windows'?TK_PRICING.lineLabel(s):s._price!=null?TK_PRICING.lineLabel(s)+' ('+s.qty+' panes)':s.fixedPrice!=null?TK_PRICING.lineLabel(s)+' (fixed price)':TK_PRICING.lineLabel(s)+': '+s.qty+' '+v.unit+' × '+TK_FORMAT.money(rate)+'/'+v.unit+(note?' · '+note:'');
-    return '  · '+desc+' = '+money(amt);
+    var desc=TK_PRICING.lineLabel(s);
+    return '  · '+desc+' = '+docMoney(amt);
   }).join('\n');
   var gst=TK_PRICING.gstFromInclusive(r.total).gst;
   var terms=mode==='quote'?t.quoteTerms:t.invoiceTerms;
@@ -4906,7 +4993,7 @@ function buildDocEmailBody(mode,r){
   // still carry the online approval link \u2014 otherwise a customer sent this
   // way has no way to reach the approve/decline page at all.
   var quoteLinkBlock=(mode==='quote'&&r.quotePublicToken)?('\nView and approve online:\n'+location.origin+location.pathname.replace(/index\.html$/,'')+'quote.html?t='+r.quotePublicToken+'\n'):'';
-  return 'Hi '+first+',\n\n'+heading+'\n\n'+docNumber(mode,r)+'    \u00b7    '+new Date().toLocaleDateString('en-NZ',{day:'numeric',month:'long',year:'numeric'})+'\n\n'+lines+'\n\nSubtotal (excl. GST):  '+money(r.total-gst)+'\nGST 15%:               '+money(gst)+'\n'+(mode==='quote'?'Quote total':'Amount due')+':            '+money(r.total)+'\n'+quoteLinkBlock+'\n'+terms+'\n\nAny questions, just reply to this email.\n\nCheers,\n'+bizName+(signOffContact?'\n'+signOffContact:'');
+  return 'Hi '+first+',\n\n'+heading+'\n\n'+docNumber(mode,r)+'    \u00b7    '+new Date().toLocaleDateString('en-NZ',{day:'numeric',month:'long',year:'numeric'})+'\n\n'+lines+'\n\nSubtotal (excl. GST):  '+docMoney(r.total-gst)+'\nGST 15%:               '+docMoney(gst)+'\n'+(mode==='quote'?'Quote total':'Amount due')+':            '+docMoney(r.total)+'\n'+quoteLinkBlock+'\n'+terms+'\n\nAny questions, just reply to this email.\n\nCheers,\n'+bizName+(signOffContact?'\n'+signOffContact:'');
 }
 
 /* ===== ServiceM8-style quote/invoice document ===== */
@@ -4917,25 +5004,16 @@ function docNumber(mode,r){
 // Shared by both quote and invoice documents — the preview uses the same
 // public geometry as the PDF. Prefer a current rendered snapshot; show an
 // immediate measured diagram otherwise.
-function docMapSectionHtml(r){
-  if(!window.TK_MAP_SNAPSHOT)return '';
-  const mapsKey=(window.TURNKEY_CONFIG&&window.TURNKEY_CONFIG.mapsKey)||'';
-  const hasOutline=TK_MAP_SNAPSHOT.getAreas(r.areaPolys).length>0;
-  const cached=mapSnapshotLoads.get(r);
-  const image=cached&&cached.key===mapSnapshotKey(r)&&cached.result;
-  const url=(image&&image.dataUrl)||TK_MAP_SNAPSHOT.buildSvgUrl(r.areaPolys)||TK_MAP_SNAPSHOT.buildUrl(null,mapsKey,{size:'640x400',scale:2,fallbackAddress:TK_FORMAT.address(r)});
-  if(!url)return '';
-  return `<div class="doc-map"><div class="dp-label">${hasOutline?'Property area':'Property'}</div><img src="${url}" alt="${hasOutline?'Property outline and measurements':'Property photo'}" loading="lazy"></div>`;
-}
+function docMapSectionHtml(r){return ''; /* Measurements stay in the internal quote editor. */}
 
 function renderDocHTML(mode,r){
   const t=docTemplate,f=docFinancials(r),esc=escapeHtmlSafe;
   const accent=/^#[0-9a-f]{6}$/i.test(t.accent||'')?t.accent:'#138a72';
   const today=new Date().toLocaleDateString('en-NZ',{day:'numeric',month:'short',year:'numeric'});
   const rows=(r.services||[]).map((s,i)=>{
-    const v=SERVICES[s.svc]||{label:s.svc||'Service',unit:''};
+    const v=quoteService(s);
     const note=lineVariantNote(s),fixed=s.priceSnapshot!=null||s.fixedPrice!=null;
-    return `<tr><td><div class="di-name">${esc(TK_PRICING.lineLabel(s))}</div><div class="di-sub">${esc(s.svc==='windows'?'Service total':s.qty+' '+v.unit+(fixed?' · agreed price':' @ '+docMoney(TK_PRICING.effectiveRate(s))+'/'+v.unit)+(note?' · '+note:''))}</div></td><td class="di-amt">${docMoney(f.lines[i])}</td></tr>`;
+    return `<tr><td><div class="di-name">${esc(TK_PRICING.lineLabel(s))}</div></td><td class="di-amt">${docMoney(f.lines[i])}</td></tr>`;
   }).join('');
   const terms=mode==='quote'?t.quoteTerms:t.invoiceTerms;
   const title=mode==='quote'?'QUOTE':f.taxed?'TAX INVOICE':'INVOICE';
@@ -5376,7 +5454,7 @@ function openDetail(id){
   const photosOk=workflowConfig.requirePhotos?(r.photoBefore&&r.photoAfter):true;
   const allDone=checklistOk&&photosOk;
   const approved=lastIdx>=0&&r.sop[lastIdx];
-  const svcRows=r.services.map(s=>{const svc=SERVICES[s.svc];const note=lineVariantNote(s);return `<div class="kv"><span class="k">${escapeHtmlSafe(TK_PRICING.lineLabel(s))} · ${s.qty}${svc.unit}${note?' · '+note:''}</span><span class="v">${money(lineSubtotal(s))}</span></div>`}).join('')||'<div class="kv"><span class="k">No services yet</span><span class="v">—</span></div>';
+  const svcRows=r.services.map(s=>{const svc=quoteService(s);const note=lineVariantNote(s);return `<div class="kv"><span class="k">${escapeHtmlSafe(TK_PRICING.lineLabel(s))} · ${s.qty}${svc.unit}${note?' · '+note:''}</span><span class="v">${money(lineSubtotal(s))}</span></div>`}).join('')||'<div class="kv"><span class="k">No services yet</span><span class="v">—</span></div>';
   const sopHtml=checklist.steps.map((step,i)=>{const checked=r.sop[i];const locked=i===lastIdx&&!allDone;return `<div class="sop-step ${checked?'checked':''} ${locked?'locked':''}"><button class="sop-check" onclick="toggleSop(${id},${i})" ${locked?'disabled':''}>${checked?'✓':''}</button><span class="sop-num">${i+1}</span><span class="sop-label">${escapeHtmlSafe(step.t)}${step.s?`<small>${escapeHtmlSafe(step.s)}</small>`:''}</span></div>`}).join('');
   let approvalHtml;
   const lockedReasons=[];
@@ -5564,6 +5642,11 @@ function resumeJob(id){
 // below) both route through here so there's only one completion code path,
 // not two that could drift apart.
 async function completeJob(id,skipConfirm){
+  const record=records.find(x=>x.id===id);if(!record)return;
+  if(!window.TK_POST_JOB){toast('The job checklist is still loading. Refresh before completing this job.');return;}
+  // Only a server-confirmed disabled setting can enter the legacy flow.
+  return window.TK_POST_JOB.open(id,{whenDisabled:completeWithoutPostJobChecklist});
+  async function completeWithoutPostJobChecklist(){
   const r=records.find(x=>x.id===id);if(!r)return;
   if(!skipConfirm&&!confirm('Mark this job as completed for '+r.name+'?'))return;
   const finishedAt=Date.now();
@@ -5584,6 +5667,8 @@ async function completeJob(id,skipConfirm){
   if(workflowConfig.requireSignoff&&confirm("Get the customer's signature now? (optional)"))openSignaturePad(id);
   if(emailAccount&&r.email&&confirm('Send the completion email to '+r.name+' now?'))sendLifecycleEmail(r,'job_completed');
   if(confirm('Create the invoice now?'))previewInvoice(id);
+
+  }
 }
 // SOPs are useful but not every business/job needs them — this just hides
 // the step list for this one job (before/after photos and sign-off still
@@ -5823,7 +5908,7 @@ function renderCustomers(){
     </div>`;
 }
 function cardHtml(r){
-  const tags=r.services.map(s=>`<span class="tag">${SERVICES[s.svc].label.split(' ')[0]}</span>`).join('');
+  const tags=r.services.map(s=>`<span class="tag">${escapeHtmlSafe(TK_PRICING.lineLabel(s).split(' ')[0])}</span>`).join('');
   const flag=cardFlag(r);
   // "Invoiced" is a secondary badge, not a Pipeline stage — the invoice has
   // its own payment status (draft/sent/viewed/approved/paid/overdue)
@@ -6426,6 +6511,8 @@ function renderPricing(){
         <div class="rate-tiers">
           ${v.usesRoofType?Object.entries(ROOF_TYPES).map(([rk,rv])=>`<div class="rate-tier"><label>${rv.label}</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} — ${escapeHtmlSafe(rv.label)} rate" type="number" value="${(v.rate*rv.mult).toFixed(0)}" onchange="setRoofRate('${k}','${rk}',this.value)"><span>/${v.unit}</span></div></div>`).join('')
           :`<div class="rate-tier"><label>Standard rate</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} standard rate" type="number" value="${v.rate}" onchange="setRate('${k}',this.value)"><span>/${v.unit}</span></div></div>`}
+          <div class="rate-tier"><label>Per-visit base</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} per-visit base charge" type="number" min="0" value="${TK_PRICING.lineCharges(k).base||''}" placeholder="0" onchange="setLineCharge('${k}','base',this.value)"><span>added to every measured ${escapeHtmlSafe(v.label)} line</span></div></div>
+          <div class="rate-tier"><label>Minimum</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} minimum line price" type="number" min="0" value="${TK_PRICING.lineCharges(k).min||''}" placeholder="0" onchange="setLineCharge('${k}','min',this.value)"><span>lowest this line can come to</span></div></div>
         </div>
       </div>`).join('')}
     <div class="panel" style="margin-top:8px"><h4>Chemical costs <span class="demo-tag">per litre</span></h4>
@@ -6546,6 +6633,14 @@ function renderPricingStats(){
   </div>`;
 }
 function setRate(k,val){SERVICES[k].rate=parseFloat(val)||0;saveState();savePricingConfig();toast(SERVICES[k].label+' rate updated')}
+// Per-visit base charge / minimum per service (GST inclusive). Blank or 0
+// clears it, so the line goes back to plain qty × rate.
+function setLineCharge(k,field,val){
+  const n=String(val).trim()===''?0:Number(val);
+  if(!Number.isFinite(n)||n<0){toast('Enter a dollar amount of zero or more');renderPricing();return;}
+  TK_PRICING.applyLineChargeOverrides({[k]:{...TK_PRICING.lineCharges(k),[field]:n}});
+  saveState();savePricingConfig();toast(SERVICES[k].label+(field==='base'?' base charge':' minimum')+' updated');
+}
 function setRoofRate(k,rk,val){const base=parseFloat(val)/ROOF_TYPES[rk].mult;SERVICES[k].rate=base;savePricingConfig();toast(SERVICES[k].label+' rate updated')}
 function setChemPrice(ck,val){
   const n=val.trim()===''?null:Number(val);
@@ -6562,6 +6657,7 @@ async function savePricingConfig(){
   const scope=captureAccountScope();
   const config={
     rates:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,v.rate])),
+    lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
     chemicals:Object.fromEntries(Object.entries(CHEMICALS).map(([k,v])=>[k,v.perL])),
     costInputs:Object.assign({},COST_INPUTS),
     overheads:Object.fromEntries(Object.entries(TK_COST.OVERHEADS).map(([k,v])=>[k,v.perMonth])),
@@ -6592,6 +6688,7 @@ function applyPricingConfig(config){
   if(typeof window!=='undefined')window.TK_NOVA_LEAD_MANAGER?.setConfig?.(config?.novaLeadManager);
   if(!config)return;
   if(config.rates)Object.entries(config.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v;});
+  if(config.lineCharges)Object.entries(config.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
   if(config.costInputs)Object.assign(COST_INPUTS,config.costInputs);
   if(config.overheads)Object.entries(config.overheads).forEach(([k,v])=>{if(TK_COST.OVERHEADS[k]&&typeof v==='number')TK_COST.OVERHEADS[k].perMonth=v;});
   if(config.sourceSpend&&typeof config.sourceSpend==='object')salesSourceSpend=Object.assign({},config.sourceSpend);
@@ -6977,7 +7074,7 @@ function renderJobsFlow(){
   // per-step detail + the single next action
   const stepDetail=(i)=>{
     if(i===0)return `Enquiry from ${r.source||'—'}. ${r.jobNotes?('“'+r.jobNotes+'”'):''}`;
-    if(i===1)return r.services.length?`${r.services.map(s=>SERVICES[s.svc].label.split(' ')[0]+' '+s.qty+SERVICES[s.svc].unit).join(', ')} · ${money(r.total)}`:'No quote built yet.';
+    if(i===1)return r.services.length?`${r.services.map(s=>escapeHtmlSafe(TK_PRICING.lineLabel(s).split(' ')[0])+' '+s.qty+quoteService(s).unit).join(', ')} · ${money(r.total)}`:'No quote built yet.';
     if(i===2){const label=r.scheduledDate||isoToLabel(r.scheduledDateISO);return label?`Booked ${label} · ${r.tech}`:(r.stage==='won'?'Won — needs a date.':'Not booked yet.');}
     if(i===3){const done=r.sop.filter(Boolean).length;const total=checklistForRecord(r).steps.length;const checklistBit=r.skipChecklist?'Checklist off':`Checklist ${done}/${total}`;return isJob(r)?`${checklistBit} · ${r.photoBefore?'before ✓':'before ·'} ${r.photoAfter?'after ✓':'after ·'}`:'Starts once booked.';}
     if(i===4)return r.stage==='paid'?`Paid ${r.paidAt?timeAgo(r.paidAt):''}`:(r.stage==='completed'?'Job done — send the invoice.':'After the job is completed.');
@@ -7335,7 +7432,7 @@ function renderJobTimeline(r){
    Profile/Pipeline) needs to treat a manual change any differently. ===== */
 function canEditJobStatus(r){
   if(currentUserRole==='owner'||currentUserRole==='manager')return true;
-  if(currentUserRole==='technician')return r.assignedStaffId===currentUserId;
+  if(currentUserRole==='technician')return window.TK_POST_JOB?.isAssigned(r)??(r.assignedStaffId===currentUserId||(r.assignedStaffIds||[]).includes(currentUserId));
   return false;
 }
 const MANUAL_STATUS_MAP={
@@ -7354,6 +7451,7 @@ async function setManualStatus(id,key){
   const r=records.find(x=>x.id===id);if(!r)return;
   if(!canEditJobStatus(r)){toast('You can only change the status of your own assigned jobs');return;}
   if(key==='quote_accepted'){if(await markWon(id))openDetail(id);return;}
+  if(key==='completed'){await completeJob(id);return;}
   const target=MANUAL_STATUS_MAP[key];
   if(!target){toast('That status follows automatically — nothing to set manually');return;}
   r.stage=target.stage;r.jobStatus=target.jobStatus;
@@ -8360,6 +8458,7 @@ function openSettings(){
   const calConnected=hasGoogleCal||icalConns.length>0;
   document.getElementById('settings-body').innerHTML=`
     <div class="settings-search"><label for="settings-search-input">Find a setting</label><input id="settings-search-input" type="search" placeholder="Search pricing, team, calendar…" oninput="filterSettings(this.value)"></div>
+    ${canEditBusiness?settingsGroup('Job close-out',settingsRow('Post-job checklist','Google review QR code and employee completion checks','TK_POST_JOB.settings()')+settingsRow('Employee portal','Assigned jobs, photos, work hours and site checks',"location.href='employee.html'")):''}
     ${canEditBusiness?settingsGroup('Account security',`<div class="conn-card"><div class="conn-name">Two-factor sign-in</div><p>Manage your authenticator for this account.</p><button class="btn ghost" onclick="TK_MFA.settings()">Manage two-factor sign-in</button></div>`):''}
     ${settingsGroup('Business',`
     <div class="conn-card ${biz.name?'live':''}">
@@ -8982,6 +9081,7 @@ function saveState(){
       v:1,businessId:currentBusinessId,records,seq,goals,goalSeq,followSeq,docTemplate,
       ...TK_COST.chemicalConfig(),
       rates:Object.fromEntries(Object.entries(SERVICES).map(([k,s])=>[k,s.rate])),
+      lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
       costInputs:COST_INPUTS,
       savedAt:Date.now()
     }));
@@ -9171,6 +9271,12 @@ async function handleAuthedSession(session){
     return;
   }
   if(version!==businessSessionVersion||currentUserId!==session.user.id)return;
+  if(profile.role==='technician'){
+    records=[];clearAccountConnections();
+    // The Post Office keeps its separate production workspace.
+    location.replace(profile.businessId==='83c8112c-ad39-468d-b384-de593767e291'?'post-office.html':'employee.html');
+    return;
+  }
   try{if(!await window.TK_MFA.requireFor(session,profile.role))return;}catch(e){if(version===businessSessionVersion){showAuth();setAuthMsg(e.message);}return;}
   if(version!==businessSessionVersion||currentUserId!==session.user.id)return;
   if(currentBusinessId!==profile.businessId){
@@ -10447,6 +10553,9 @@ async function loadFromSupabase(){
     for(const invoice of invoices||[]){
       if(invoice?.job_id&&!invoiceByJobId.has(invoice.job_id))invoiceByJobId.set(invoice.job_id,invoice);
     }
+    // Preserve the in-progress quote and its record identities during live refreshes.
+    const editingQuote=window.TK_QUOTE_INTAKE?.getActive();
+    if(editingQuote&&editingQuote.scope.biz===biz&&editingQuote.scope.version===version&&editingQuote.scope.user===currentUserId)return true;
     records=(jobs||[]).filter(j=>!j.details?.testLeadArchivedAt).map(j=>{
       const linked=j.customer;
       if(linked?.business_id&&linked.business_id!==biz)throw Error('Customer business does not match job');
@@ -10548,7 +10657,7 @@ async function handleServiceM8JobRealtimeEvent(payload){
   if(!row.details?.serviceM8SyncedAt)return;
   const current=records.find(r=>r.jobId===row.id);
   if(current&&current.serviceM8SyncedAt===row.details.serviceM8SyncedAt)return;
-  const hadOverlay=!!document.querySelector('.overlay.open');
+  const hadOverlay=!!document.querySelector('.overlay.open,.qi-page');
   if(!hadOverlay){
     await loadFromSupabase();
     const updated=records.find(r=>r.jobId===row.id);
@@ -10587,7 +10696,7 @@ async function handleActivityRealtimeEvent(payload){
   // A silent reload mid-edit would be worse than a one-cycle delay — if
   // anything is open right now, the next natural reload/sync picks this up
   // instead of yanking the operator's in-progress work out from under them.
-  if(!document.querySelector('.overlay.open'))await loadFromSupabase();
+  if(!document.querySelector('.overlay.open,.qi-page'))await loadFromSupabase();
 }
 async function syncAllToSupabase(){
   const biz=currentBusinessId,version=businessSessionVersion;
@@ -10673,6 +10782,8 @@ async function persistRecordToSupabase(r){
   r.legacyQuoteMissing=!!(isWon(r)&&!r.quoteId&&r.jobId);
   if(isWon(r)&&!r.jobId)throw new Error('Save a sent quote on this opportunity before marking it won.');
   if(!acceptedDetails&&r.total>0&&r.services?.length&&!r.legacyQuoteMissing){
+    // Freeze tax with the editable quote; accepted snapshots are reconciled above.
+    if(typeof r.gstRegistered!=='boolean')r.gstRegistered=COST_INPUTS.gstRegistered===true;
     const quotePayload={business_id:biz,lead_id:r.customerId,amount:r.total,status:isWon(r)?'accepted':isLost(r)?'declined':r.quoteSentAt?'sent':'draft'};
     if(r.quoteId){
       // The predicate closes the read/update race with public acceptance.
@@ -10826,6 +10937,7 @@ function loadState(){
     if(d.docTemplate)docTemplate=d.docTemplate;
     TK_COST.applyChemicalConfig(d);
     if(d.rates)Object.entries(d.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v});
+    if(d.lineCharges)Object.entries(d.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
     if(d.costInputs)Object.assign(COST_INPUTS,d.costInputs);
     return true;
   }catch(e){return false;}
@@ -11123,10 +11235,12 @@ async function retryPendingPhotos(){
 <script src="lead-request-view.js?v=20261102-wix-answers"></script>
 <script src="servicem8-pricing-view.js?v=20261102d"></script>
 <script src="lead-identity.js?v=20261103b"></script>
-<script src="sales-platform.js?v=20261108history1"></script>
+<script src="sales-platform.js?v=20261212-no-redirect"></script>
+<script src="ai-dashboard.js?v=20261214a"></script>
+<script src="lead-welcome.js?v=20261121a"></script>
 <script type="module" src="measurement-import.js?v=20261017a"></script>
 <script src="pricing-learning-engine.js?v=20261102k"></script>
-<script src="quote-workspace.js?v=20261017a"></script>
+<script src="quote-workspace.js?v=20261110customfixed1"></script>
 <script src="workspace-cache.js?v=20261102j"></script>
 <script src="conversations.js?v=20261103a"></script>
 <script src="customer-conversations.js?v=20261103-preview1"></script>
@@ -11134,18 +11248,28 @@ async function retryPendingPhotos(){
 <script src="servicem8-import.js?v=20261017a"></script>
 <script src="marketing-analytics.js?v=20261102b"></script>
 <footer style="padding:16px;text-align:center;font-size:13px"><a href="privacy.html">Privacy &amp; data deletion</a> · <span id="tk-app-version">v20261103d</span></footer>
-<script src="extension-quote-link.js?v=20261109names1"></script>
-<script src="job-workspace.js?v=20261031a"></script>
+<script src="extension-quote-link.js?v=20261110customfixed1"></script>
+<script src="job-workspace.js?v=20261113a"></script>
 <script src="job-calendar.js?v=20261103bugaudit2"></script>
-<script src="operations-workspace.js?v=20261103bugaudit2"></script>
+<script src="operations-workspace.js?v=20261113a"></script>
 <script src="operations-bridge.js?v=20261018c"></script>
 <script src="workspace-controls.js?v=20261019a"></script>
 <script src="settings-experience.js?v=20261103a"></script>
 <script src="workspace-experience.js?v=20261019b"></script>
-<script src="nova-lead-manager.js?v=20261103bugaudit2"></script>
-<script src="pricing-learning-ui.js?v=20261102k"></script>
+<script src="nova-lead-manager.js?v=20261213-archive"></script>
+<script src="pricing-learning-ui.js?v=20261110customfixed1"></script>
 <script src="mobile-experience.js?v=20261102h"></script>
 <script src="workspace-help.js?v=20261102a"></script>
 <script src="onboarding.js?v=20261103a"></script>
+<script src="post-office-link.js?v=20261109a"></script>
+<script src="assets/vendor/qrcode-generator-2.0.4.js"></script>
+<script src="assets/vendor/qrcode-generator-utf8-2.0.4.js"></script>
+<script src="post-job-checklist.js?v=20261116picker1"></script>
+<script src="quote-intake-model.js?v=20261130a"></script>
+<script src="lead-response-tracking.js?v=20261130a"></script>
+<script src="quote-intake.js?v=20261212-no-redirect"></script>
+<script src="door-knock-quote.js?v=20261209a"></script>
+<script src="claude-connection.js?v=20261130a"></script>
+<script src="lead-engagement.js?v=20261201a"></script>
 </body>
 </html>

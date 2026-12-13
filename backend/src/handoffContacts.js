@@ -3,10 +3,10 @@
 const text = value => typeof value === 'string' ? value.trim() : ''
 const active = row => row.active == null || ![0, '0', false].includes(row.active)
 const conflict = message => Object.assign(new Error(message), { status: 409, publicMessage: message })
-const contactType = value => ({ 'Job Contact': 'JOB', 'Billing Contact': 'BILLING' })[value] || value
+const contactType = value => ({ 'JOB CONTACT': 'JOB', 'BILLING CONTACT': 'BILLING' })[text(value).toUpperCase()] || text(value).toUpperCase()
 const phoneKey = value => text(value).replace(/\D/g, '')
 
-function fullAddress(customer) {
+export function fullAddress(customer) {
   const address = text(customer.address)
   const suburb = text(customer.suburb)
   const words = value => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
@@ -32,7 +32,7 @@ function contactFields(customer) {
 
 function validate(row, parentField, parentUuid, type, resource) {
   if (!row || row[parentField] !== parentUuid || contactType(row.type) !== type || !active(row)) {
-    throw conflict(`ServiceM8 ${resource} ${type} contact has a different parent/type or is inactive. Review its mapping before retrying.`)
+    throw conflict(`ServiceM8 ${resource} ${type} contact has a different parent/type or is inactive. Review its mapping before retrying. (${!row ? 'missing record' : row[parentField] !== parentUuid ? 'parent mismatch' : !active(row) ? 'inactive record' : 'unexpected contact role'})`)
   }
 }
 
@@ -67,7 +67,7 @@ async function updateChanged(request, path, existing, desired) {
 }
 
 /**
- * Sync company details and explicit JOB + BILLING contacts for company and job.
+ * Sync one company billing contact and explicit JOB + BILLING contacts for the job.
  * request(path, {method, body?}) -> {data}; API errors must carry .status.
  * mapping(type, localId) -> {external_uuid, synced_at?} reserves a stable UUID.
  * adopt(type, localId, externalUuid) persists a discovered UUID before writes.
@@ -94,7 +94,10 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
     const parentField = resource === 'companycontact' ? 'company_uuid' : 'job_uuid'
     const parentUuid = resource === 'companycontact' ? companyUuid : jobUuid
     let discovered
-    for (const type of ['JOB', 'BILLING']) {
+    // Company contacts are for future jobs; the current job has its own explicit
+    // JOB and BILLING contacts below. Do not create a redundant company JOB
+    // contact: ServiceM8 can archive it when the identical billing contact exists.
+    for (const type of (resource === 'companycontact' ? ['BILLING'] : ['JOB', 'BILLING'])) {
       const localId = resource === 'companycontact'
         ? `${customer.id}${type === 'JOB' ? '' : ':billing'}`
         : `${jobUuid}:${type === 'JOB' ? 'job' : 'billing'}`
@@ -116,12 +119,25 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
           existing = (await request(recordPath(), { method: 'GET' })).data
         }
       }
+      // Repair a stale role/inactive mapping only through an unambiguous active
+      // contact on the SAME parent. Never mutate or revive the stale contact.
+      if(existing && existing[parentField]===parentUuid && (!active(existing)||contactType(existing.type)!==type)) {
+        const filter = `${parentField} eq '${String(parentUuid).replace(/'/g, "''")}'`;
+        const rows=(await request(`/${resource}.json?$filter=${encodeURIComponent(filter)}`,{method:'GET'})).data;
+        const replacement=selectContact(rows,parentField,parentUuid,type,customer,resource);
+        if(replacement){
+          uuid=replacement.uuid;
+          existing=(await request(recordPath(),{method:'GET'})).data;
+          validate(existing,parentField,parentUuid,type,resource);
+          await adopt(resource,localId,uuid);
+        }
+      }
       const desired = { [parentField]: parentUuid, type, ...contactFields(customer) }
-      if (resource === 'companycontact') desired.is_primary_contact = type === 'JOB' ? '1' : '0'
+      if (resource === 'companycontact') desired.is_primary_contact = '1'
       if (!existing) {
         try {
           await request(`/${resource}.json`, { method: 'POST', body: { uuid, active: 1, ...desired } })
-          existing = desired
+          existing = (await request(recordPath(), { method: 'GET' })).data
         } catch (error) {
           if (error.status !== 409) throw error
           // A previous ambiguous POST may have succeeded. Never pick a new UUID.

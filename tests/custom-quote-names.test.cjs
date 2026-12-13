@@ -1,10 +1,10 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-function setup(){const c=vm.createContext({window:{},escapeHtml:s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])),money:n=>'NZ$'+n});vm.runInContext(fs.readFileSync('pricing-engine.js','utf8'),c);vm.runInContext(fs.readFileSync('format-utils.js','utf8'),c);c.TK_PRICING=c.window.TK_PRICING;c.TK_FORMAT=c.window.TK_FORMAT;return c;}
+function setup(){const c=vm.createContext({window:{},escapeHtml:s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x])),money:n=>'NZ$'+n});vm.runInContext(fs.readFileSync('pricing-engine.js','utf8'),c);vm.runInContext(fs.readFileSync('format-utils.js','utf8'),c);c.TK_PRICING=c.window.TK_PRICING;c.TK_FORMAT=c.window.TK_FORMAT;const html=fs.readFileSync('index.html','utf8');vm.runInContext(html.slice(html.indexOf('function isCustomQuoteLine('),html.indexOf('function fmtDur(',html.indexOf('function isCustomQuoteLine('))),c);return c;}
 function fn(html,name){const a=html.indexOf('function '+name+'(');return html.slice(a,html.indexOf('\n}',a)+2);}
 test('per-quote names are trimmed, bounded, fall back to service name and never change pricing',()=>{
  const c=setup(),p=c.TK_PRICING,line={svc:'driveway',qty:23,customRate:5},before=p.lineTotal(line);
- line.label='  Front steps & garden path  ';assert.equal(p.lineLabel(line),'Front steps & garden path');assert.equal(p.lineTotal(line),before);assert.equal(p.SERVICES.driveway.label,'Driveway / Patio Cleaning');
- line.label=' ';assert.equal(p.lineLabel(line),'Driveway / Patio Cleaning');line.label='x'.repeat(200);assert.equal(p.lineLabel(line).length,120);
+ line.label='  Front steps & garden path  ';assert.equal(p.lineLabel(line),'Front steps & garden path');assert.equal(p.lineTotal(line),before);assert.equal(p.SERVICES.driveway.label,'Driveway Cleaning');
+ line.label=' ';assert.equal(p.lineLabel(line),'Driveway Cleaning');line.label='x'.repeat(200);assert.equal(p.lineLabel(line).length,120);
 });
 test('public quote displays the saved custom line name escaped without changing totals',()=>{
  const c=setup(),html=fs.readFileSync('quote.html','utf8');for(const name of ['pubPropertySummary','pubPriceBreakdown','pubMapLegend'])vm.runInContext(fn(html,name),c);

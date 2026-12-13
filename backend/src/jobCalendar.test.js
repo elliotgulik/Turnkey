@@ -680,3 +680,52 @@ test('GET /staff uses named ServiceM8 staff, merges local logins, excludes apps 
  assert.ok(!result.body.staff.some(u=>['Zapier','Other Business'].includes(u.name)));
  const technician=await h.run('get','/api/job-calendar/staff',{userId:tech});assert.deepEqual(technician.body.staff.map(u=>u.id),[tech]);
 });
+
+test('salesperson directory includes unnamed company owners and excludes other companies',async()=>{
+ const h=setup();
+ h.tables.users.find(x=>x.id===manager).name=null;
+ h.tables.servicem8_connections=[{business_id:BIZ,generation:'current'}];
+ h.tables.external_object_mappings=[{business_id:BIZ,connection_generation:'current',object_type:'staff',local_id:'servicem8:remote',external_uuid:'remote',snapshot:{name:'ServiceM8 Person'}}];
+ const result=await h.run('get','/api/job-calendar/staff',{userId:manager});
+ assert.equal(result.statusCode,200);
+ assert.ok(result.body.staff.some(x=>x.id===manager));
+ assert.ok(!result.body.staff.some(x=>x.id===foreignUser));
+ const limited=await h.run('get','/api/job-calendar/staff',{userId:tech});
+ assert.deepEqual(limited.body.staff.map(x=>x.id),[tech]);
+});
+
+test('confirmed ServiceM8 identity is shared by salesperson and calendar directories',async()=>{
+ const h=setup(),generation=id(400),remote=id(401);
+ h.tables.users.find(x=>x.id===manager).name=null;
+ h.tables.users.find(x=>x.id===owner).email='shared@example.test';
+ h.tables.servicem8_connections=[{business_id:BIZ,generation}];
+ h.tables.external_object_mappings=[
+  {business_id:BIZ,connection_generation:generation,object_type:'staff',local_id:'servicem8:'+remote,external_uuid:remote,snapshot:{name:'Luca Anderson',email:'shared@example.test'}},
+  {business_id:BIZ,connection_generation:generation,object_type:'staff_identity',local_id:manager,external_uuid:remote},
+  {business_id:OTHER_BIZ,connection_generation:generation,object_type:'staff_identity',local_id:owner,external_uuid:remote}
+ ];
+ const directory=await h.run('get','/api/job-calendar/staff');
+ const calendar=await h.run('get','/api/job-calendar/range',{query:{from:'2026-02-01T00:00:00Z',to:'2026-02-08T00:00:00Z'}});
+ for(const result of [directory,calendar]){
+  assert.equal(result.statusCode,200);
+  assert.ok(result.body.staff.find(x=>x.id===manager)?.aliases.includes('servicem8:'+remote));
+  assert.ok(!result.body.staff.find(x=>x.id===owner)?.aliases.includes('servicem8:'+remote));
+ }
+});
+
+test('technician calendar shows assigned confirmed ServiceM8 alias jobs without granting calendar management', async () => {
+  const h=setup(), generation=id(80), remote=id(81)
+  h.tables.jobs[0].details={assignedStaffIds:['servicem8:'+remote]}
+  h.tables.servicem8_connections=[{business_id:BIZ,generation}]
+  const link={business_id:BIZ,connection_generation:generation,object_type:'staff_identity',local_id:tech,external_uuid:remote}
+  h.tables.external_object_mappings=[link]
+  const read=()=>h.run('get','/api/job-calendar/range',{userId:tech,query:{from:'2026-02-01T00:00:00Z',to:'2026-02-08T00:00:00Z'}})
+  const good=await read()
+  assert.ok(good.body.jobs.some(j=>j.id===job));assert.equal(good.body.canManage,false)
+  assert.deepEqual(good.body.staff.map(s=>s.id),[tech])
+  assert.equal((await h.run('put',`/api/job-calendar/jobs/${job}`,{userId:tech})).statusCode,403)
+  for(const bad of [{connection_generation:id(82)},{business_id:OTHER_BIZ},{object_type:'staff'},{local_id:otherTech}]) {
+    h.tables.external_object_mappings=[{...link,...bad}]
+    assert.ok(!(await read()).body.jobs.some(j=>j.id===job))
+  }
+})

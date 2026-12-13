@@ -37,7 +37,7 @@
     serial = 0,
     activeId = null,
     mappings = [],
-    pipelineScope="all", pipelineSearch="", pipelineDueOnly=false, pipelineFiltersOpen=false, pipelineLayout="list", pipelineSection="", pipelinePage=0, dashboardUrgentOpen=false;
+    pipelineScope="all", pipelineSearch="", pipelineDueOnly=false, pipelineShowOlder=false, pipelineFiltersOpen=false, pipelineLayout="list", pipelineSection="", pipelinePage=0, dashboardUrgentOpen=false;
   const oldRender = render,
     oldAll = renderAll,
     oldConnections = openConnections,
@@ -46,18 +46,33 @@
     originalCustomerProfile = openCustomerProfile;
   let people=[],peopleKey='',peopleLoadedAt=0,peoplePending=null;
   const peopleScope=()=>String(typeof currentBusinessId!=='undefined'?currentBusinessId||'':'')+':'+String(typeof currentUserId!=='undefined'?currentUserId||'':'')+':'+String(typeof businessSessionVersion!=='undefined'?businessSessionVersion:0);
-  function salespeople(){return peopleKey===peopleScope()?people:[];}
+  function salespeople(){
+    const list=peopleKey===peopleScope()?people.map(person=>({...person,aliases:[...(person.aliases||[])]})):[];
+    const local=typeof staff!=='undefined'&&Array.isArray(staff)?staff:[];
+    for(const account of local){
+      if(!account.id||account.business_id!==currentBusinessId)continue;
+      let linked=list.find(person=>person.id===account.id||(person.aliases||[]).includes(account.id));
+      if(!linked&&account.email){
+        const matches=list.filter(person=>person.email?.toLowerCase()===account.email.toLowerCase());
+        if(matches.length===1)linked=matches[0];
+      }
+      if(linked){linked.aliases=[...new Set([...(linked.aliases||[]),account.id])];continue;}
+      const name=String(account.name||account.email?.split('@')[0]?.replace(/[._-]+/g,' ')||'Company member').trim();
+      list.push({...account,name,aliases:[account.id]});
+    }
+    return list;
+  }
   async function loadPeople(force=false){
     if(typeof currentBusinessId==='undefined'||!currentBusinessId||typeof currentUserId==='undefined'||!currentUserId)return [];
     const key=peopleScope();if(peopleKey!==key){peopleKey=key;people=[];peopleLoadedAt=0;peoplePending=null;}
     if(peoplePending)return peoplePending;
-    if(!force&&Date.now()-peopleLoadedAt<300000)return people;
+    if(!force&&Date.now()-peopleLoadedAt<300000)return salespeople();
     peoplePending=(async()=>{try{const data=await api('/api/job-calendar/staff');if(key!==peopleScope()||peopleKey!==key)return [];people=Array.isArray(data.staff)?data.staff:[];peopleLoadedAt=Date.now();render();return people;}
-      catch(e){if(key===peopleScope()){peopleLoadedAt=Date.now();toast('Could not load staff: '+e.message);}return [];}
+      catch(e){if(key===peopleScope()){peopleLoadedAt=Date.now()-285000;toast('Showing saved company staff. Could not refresh staff: '+e.message);}return [];}
       finally{if(peopleKey===key)peoplePending=null;}})();return peoplePending;
   }
   function salespersonOptions(r){const list=salespeople();return options([['','Unassigned'],...list.map(x=>[x.id,x.name]),...(r.assignedSalespersonId&&!list.some(x=>x.id===r.assignedSalespersonId)?[[r.assignedSalespersonId,r.salespersonName||'Previously assigned staff']]:[])],r.assignedSalespersonId||'');}
-  function salespersonControl(r){void loadPeople();const allowed=typeof currentUserRole!=='undefined'&&['owner','manager'].includes(currentUserRole);return `<label class="sale-person-control"><span>Salesperson</span><select data-sale-assignee="${esc(r.id)}" aria-label="Salesperson for ${esc(r.name||'lead')}" ${allowed&&salespeople().length?'':'disabled'}>${salespersonOptions(r)}</select></label>`;}
+  function salespersonControl(r){void loadPeople();const allowed=typeof currentUserRole!=='undefined'&&['owner','manager'].includes(currentUserRole);return `<label class="sale-person-control"><span>Salesperson</span><select data-sale-assignee="${esc(r.id)}" aria-label="Salesperson for ${esc(r.name||'lead')}" ${allowed?'':'disabled'}>${salespersonOptions(r)}</select></label>`;}
   async function assignSalesperson(id,staffId){
     const r=record(id),person=salespeople().find(x=>x.id===staffId),key=peopleScope();
     if(!r||typeof currentUserRole==='undefined'||!['owner','manager'].includes(currentUserRole))throw Error('Only an owner or manager can assign salespeople.');
@@ -300,12 +315,18 @@
               .slice(0, 8)
               .map(
                 (x) =>
-                  `<div class="sale-row"><div><b>${esc(x.record.name)}</b><small>${esc(x.label || x.to || "Updated")} · ${esc(dates(x.at))}</small></div></div>`,
+                  `<div class="sale-row"><div><b>${esc(x.record.name)}</b><small>${esc(x.label || x.to || "Updated")}${(x.label==='Lead received'||x.to==='new')?' · <span class="sale-response-time">'+esc(window.TK_LEAD_RESPONSE?.responseSummary(x.record,typeof staff!=='undefined'?staff:[])||'Not responded to')+'</span>':''} · ${esc(dates(x.at))}</small></div></div>`,
               )
               .join("")
           : empty("Sales activity will appear as opportunities progress.")
       }</section></div><p class="sale-muted">Invoiced revenue and cash received are reported separately in Analytics when ServiceM8 supplies them.</p>`;
   };
+  function teamPerformancePanel(report){
+    if(!window.TK_LEAD_RESPONSE?.teamReport)return '';
+    const data=window.TK_LEAD_RESPONSE.teamReport(records,{people:salespeople(),businessId:currentBusinessId,range:report.range||M.range(period,Date.now(),rangeCustom())});
+    const duration=n=>n==null?'Not recorded':n<1?Math.round(n*60)+' sec':n<60?n.toFixed(1)+' min':(n/60).toFixed(1)+' hr';
+    return `<section class="sale-panel"><h3>Lead response performance</h3><p>First confirmed contact, measured from when each lead arrived. Uses the selected lead-arrival dates and loaded company records. Opening a lead or attempting an unanswered call does not count as a response.</p><div class="sale-kpis">${kpi('Average response',duration(data.timing.average))}${kpi('Median response',duration(data.timing.median))}${kpi('Fastest response',duration(data.timing.fastest))}${kpi('Slowest response',duration(data.timing.slowest))}${kpi('90th percentile',duration(data.timing.p90),'90% of recorded responses were this fast or faster')}${kpi('Within 15 minutes',pct(data.timing.within15))}</div><p class="sale-muted">${data.timing.count} timed responses across ${data.leads} leads · ${data.unresponded} have no confirmed response recorded. ${data.missingDates} records without an arrival date excluded.</p>${table(['Team member','First responses','Average','Median','Fastest','Slowest','90th percentile'],data.members.map(m=>[m.name,m.responses,duration(m.timing.average),duration(m.timing.median),duration(m.timing.fastest),duration(m.timing.slowest),duration(m.timing.p90)]))}<h3>Sales by assigned team member</h3><p class="sale-muted">Sales credit follows the current assigned salesperson; response credit follows who actually made first contact. Conversion is won leads ÷ assigned leads in the selected arrival cohort. ${currentBusinessId==='041e386f-beeb-4dd8-a515-e4293629a921'?'Elliot’s two verified Nova accounts are combined; original records and logins remain separate.':''}</p>${table(['Team member','Assigned leads','Quotes sent','Won jobs','Lead-to-sale'],data.members.filter(m=>m.leads).map(m=>[m.name,m.leads,m.quotes,m.wins,pct(m.conversion)]))}</section>`;
+  }
   renderSales = function () {
     const r = currentReport();
     document.getElementById("view-sales").innerHTML =
@@ -316,7 +337,8 @@
       ) +
       filters() +
       notice(r) +
-      `<div class="sale-kpis">${kpi("Booked sales", money(r.bookedSales))}${kpi("Quoted revenue", money(r.quotedValue))}${kpi("Invoiced revenue", moneySafe(r.invoicedRevenue), "Linked ServiceM8 jobs only; availability stated below")}${kpi("Collected revenue", moneySafe(r.collectedRevenue), "Recorded payments, not quote approvals")}${kpi("Average sale", moneySafe(r.averageSale))}${kpi("Time to first response", r.responseHours == null ? "Unavailable" : r.responseHours.toFixed(1) + " hours")}${kpi("Average days to close", r.closeDays == null ? "Unavailable" : r.closeDays.toFixed(1))}${kpi("Quotes below target", r.belowTarget)}</div><section class="sale-panel"><h3>Sales funnel · lead arrival cohort</h3>${table(
+      teamPerformancePanel(r) +
+      `<div class="sale-kpis">${kpi("Booked sales", money(r.bookedSales))}${kpi("Quoted revenue", money(r.quotedValue))}${kpi("Invoiced revenue", moneySafe(r.invoicedRevenue), "Linked ServiceM8 jobs only; availability stated below")}${kpi("Collected revenue", moneySafe(r.collectedRevenue), "Recorded payments, not quote approvals")}${kpi("Average sale", moneySafe(r.averageSale))}${kpi("Average days to close", r.closeDays == null ? "Unavailable" : r.closeDays.toFixed(1))}${kpi("Quotes below target", r.belowTarget)}</div><section class="sale-panel"><h3>Sales funnel · lead arrival cohort</h3>${table(
         ["Step", "Count", "Share of received leads"],
         [
           ["Received", r.leads, pct(r.leads ? 1 : null)],
@@ -533,7 +555,7 @@
   render = function () {
     if (typeof saveState === "function") saveState();
     document.getElementById("cnt-leads").textContent = window.TK_NOVA_LEAD_MANAGER?.pendingLeads().length || 0;
-    const pipelineRecords = records.filter(r => uiStage(r) !== 'new');
+    const pipelineRecords = records.filter(r => uiStage(r) !== 'new').filter(r => pipelineShowOlder || P.recent(r)).sort(P.newestFirst);
     const scopeStages = uiStages().filter(s => s.key !== 'new').filter(s => (pipelineScope === 'all' ? !['completed','lost'].includes(s.key) : false) || (pipelineScope === 'open' ? !['won', 'lost', 'completed'].includes(s.key) : s.key === pipelineScope));
     let list = pipelineRecords.filter(r => pipelineScope === 'all' ? !['completed','lost'].includes(uiStage(r)) : inScope(r, pipelineScope));
     if (pipelineSearch.trim()) list = list.filter(r => [r.name, r.address, r.email, r.phone, r.source].join(' ').toLowerCase().includes(pipelineSearch.trim().toLowerCase()));
@@ -547,10 +569,10 @@
     const visibleStages=pipelineLayout==='board'?allowed:allowed.filter(stage=>stage.key===pipelineSection);
     const activeTabs=uiStages().filter(stage=>stage.key!=='new'&&!['completed','lost'].includes(stage.key));
     const summaryGroups = [['Preparing quotes', list.filter(r=>P.key(r)==='contacted')], ['Quotes out',list.filter(r=>P.key(r)==='quoted')], ['Accepted, not scheduled',list.filter(r=>r.stage==='won')], ['Scheduled',list.filter(r=>r.stage==='scheduled')]];
-    document.getElementById('view-pipeline').innerHTML = `<div class="ref-pipeline">` + header('Pipeline', list.length + ' opportunities, ' + money(list.reduce((n,r)=>n+(window.TK_SM8_PRICING?.amount(r) ?? window.TK_LEADS.value(r) ?? 0),0)) + ' in this view.', `<div class="ref-view-toggle" role="group" aria-label="Pipeline layout">${button('List','pipeline-layout','list',`aria-pressed="${pipelineLayout==='list'}"`)}${button('Board','pipeline-layout','board',`aria-pressed="${pipelineLayout==='board'}"`)}</div>` + button('New quote', 'quote-home') + `<details class="nlm-tools"><summary>Pipeline tools</summary><div>${button('+ New lead', 'new')}${button('Follow-ups', 'followups')}${button('Activity & replies', 'activity')}${button('Pipeline settings', 'stages')}</div></details>`) +
+    document.getElementById('view-pipeline').innerHTML = `<div class="ref-pipeline">` + header('Pipeline', list.length + ' opportunities, ' + money(list.reduce((n,r)=>n+(window.TK_SM8_PRICING?.amount(r) ?? window.TK_LEADS.value(r) ?? 0),0)) + ' in this view. Newest first · '+(pipelineShowOlder?'all dates':'last 7 days; older leads kept in history'), `<div class="ref-view-toggle" role="group" aria-label="Pipeline layout">${button('List','pipeline-layout','list',`aria-pressed="${pipelineLayout==='list'}"`)}${button('Board','pipeline-layout','board',`aria-pressed="${pipelineLayout==='board'}"`)}</div>` + button('New quote', 'quote-home') + `<details class="nlm-tools"><summary>Pipeline tools</summary><div>${button('+ New lead', 'new')}${button('Follow-ups', 'followups')}${button('Activity & replies', 'activity')}${button('Pipeline settings', 'stages')}</div></details>`) +
       `<div class="ref-kpi-band ref-pipeline-summary">${summaryGroups.map(([label,rs])=>kpi(label,money(rs.reduce((n,r)=>n+(window.TK_SM8_PRICING?.amount(r) ?? window.TK_LEADS.value(r) ?? 0),0)),rs.length+' opportunities in this view')).join('')}</div>` +
-      `<div class="sale-pipeline-toolbar"><button type="button" id="pipeline-filter-toggle" class="btn ghost sale-pipeline-filter-toggle" data-sale-action="pipeline-filters" aria-expanded="${pipelineFiltersOpen}" aria-controls="pipeline-filter-panel">Filters${filterCount ? ` <span class="sale-filter-count" aria-label="${filterCount} active filters">${filterCount}</span>` : ''}</button><div id="pipeline-filter-panel" class="sale-pipeline-filter-panel" data-open="${pipelineFiltersOpen}">${scopeButtons('pipeline-scope', pipelineScope, [['all', 'All active', pipelineRecords.filter(r=>!['completed','lost'].includes(uiStage(r))).length], ['open', 'Open opportunities', pipelineRecords.filter(isOpen).length], ['won', 'Quote confirmed', records.filter(r => uiStage(r) === 'won').length]])}<details class="sale-past-jobs"><summary>${pipelineScope==='completed'?'Completed':pipelineScope==='lost'?'Cancelled':'Past jobs'} <span>${pipelineRecords.filter(r=>['completed','lost'].includes(uiStage(r))).length}</span><span aria-hidden="true">⌄</span></summary><div class="sale-past-menu">${scopeButtons('pipeline-scope',pipelineScope,[['completed','Completed',pipelineRecords.filter(r=>uiStage(r)==='completed').length],['lost','Cancelled',pipelineRecords.filter(r=>uiStage(r)==='lost').length]])}</div></details>
-      ${field('Search pipeline', `<input id="pipeline-search" type="search" value="${esc(pipelineSearch)}" placeholder="Customer, address or source">`)}<label class="sale-check"><input type="checkbox" id="pipeline-due" ${pipelineDueOnly ? 'checked' : ''}> Follow-ups overdue</label></div></div>` +
+      `<div class="sale-pipeline-toolbar"><button type="button" id="pipeline-filter-toggle" class="btn ghost sale-pipeline-filter-toggle" data-sale-action="pipeline-filters" aria-expanded="${pipelineFiltersOpen}" aria-controls="pipeline-filter-panel">Filters${filterCount ? ` <span class="sale-filter-count" aria-label="${filterCount} active filters">${filterCount}</span>` : ''}</button><div id="pipeline-filter-panel" class="sale-pipeline-filter-panel" data-open="${pipelineFiltersOpen}">${scopeButtons('pipeline-scope', pipelineScope, [['all', 'All active', pipelineRecords.filter(r=>!['completed','lost'].includes(uiStage(r))).length], ['open', 'Open opportunities', pipelineRecords.filter(isOpen).length], ['won', 'Quote confirmed', pipelineRecords.filter(r => uiStage(r) === 'won').length]])}<details class="sale-past-jobs"><summary>${pipelineScope==='completed'?'Completed':pipelineScope==='lost'?'Cancelled':'Past jobs'} <span>${pipelineRecords.filter(r=>['completed','lost'].includes(uiStage(r))).length}</span><span aria-hidden="true">⌄</span></summary><div class="sale-past-menu">${scopeButtons('pipeline-scope',pipelineScope,[['completed','Completed',pipelineRecords.filter(r=>uiStage(r)==='completed').length],['lost','Cancelled',pipelineRecords.filter(r=>uiStage(r)==='lost').length]])}</div></details>
+      <label class="sale-check"><input type="checkbox" id="pipeline-older" ${pipelineShowOlder ? 'checked' : ''}> Show leads older than 7 days</label>${field('Search pipeline', `<input id="pipeline-search" type="search" value="${esc(pipelineSearch)}" placeholder="Customer, address or source">`)}<label class="sale-check"><input type="checkbox" id="pipeline-due" ${pipelineDueOnly ? 'checked' : ''}> Follow-ups overdue</label></div></div>` +
       resultBar(pipelineLayout==='list'?sectionRecords.length:list.length, pipelineRecords.length, pipelineScope !== 'all' || pipelineSearch || pipelineDueOnly, 'pipeline-reset', pipelineDueOnly ? 'Overdue follow-ups' : pipelineScope === 'all' ? 'Active stages' : pipelineScope === 'open' ? 'Open opportunities' : uiStages().find(s => s.key === pipelineScope)?.label || pipelineScope) +
       `<div class="pipeline-section-navigation"><div class="pipeline-section-tabs" role="tablist" aria-label="Pipeline sections">${activeTabs.map(stage=>`<button type="button" class="btn ghost" id="pipeline-tab-${esc(stage.key)}" role="tab" aria-selected="${pipelineSection===stage.key}" tabindex="${pipelineSection===stage.key||(!activeTabs.some(active=>active.key===pipelineSection)&&activeTabs[0]?.key===stage.key)?'0':'-1'}" aria-controls="pipeline-stage-panel" data-sale-action="pipeline-section" data-id="${esc(stage.key)}">${esc(stage.label)} <span>${pipelineRecords.filter(r=>uiStage(r)===stage.key).length}</span></button>`).join('')}</div><details class="sale-past-jobs pipeline-archive-tabs"><summary>${['completed','lost'].includes(pipelineSection)?esc(stageLabel({stage:pipelineSection==='lost'?'cancelled':'completed'})):'Past jobs'}</summary><div class="sale-past-menu">${uiStages().filter(stage=>['completed','lost'].includes(stage.key)).map(stage=>button(stage.label+' ('+pipelineRecords.filter(r=>uiStage(r)===stage.key).length+')','pipeline-section',stage.key)).join('')}</div></details></div>` +
       (!list.length ? `<div class="sale-no-results">${empty('No matching opportunities. Reset filters to see your pipeline.')}${button('Reset filters', 'pipeline-reset')}</div>` : '') +
@@ -657,7 +679,7 @@
       `<section class="sale-detail-summary" aria-label="Opportunity overview"><div class="sale-state-row">${stageBadge(r)}${followupLabel(r)}</div><ol class="sale-stage-path" aria-label="Sales stages">${stagePath}</ol><div class="sale-detail-next"><div><span class="sale-eyebrow">${isOpen(r) ? 'NEXT STEP' : 'OUTCOME'}</span><h3>${esc(step.label)}</h3><p>${esc(step.note)}</p></div><div class="sale-actions">${detailNextActions(r)}</div></div></section>
       <nav class="sale-detail-nav" aria-label="Opportunity sections"><a href="#sale-customer">Customer</a><a href="#sale-plan">Sales plan</a><a href="#sale-quote">Quote &amp; handoff</a><a href="#sale-history">Sales history</a></nav>
       <div class="sale-detail-layout"><div>
-      <section class="sale-panel" id="sale-customer">${customerInfo(r)}</section>${window.TK_LEAD_REQUEST?.renderAnswers(r)||''}
+      <section class="sale-panel" id="sale-customer">${customerInfo(r)}<p class="sale-muted">${esc(window.TK_LEAD_RESPONSE?.responseSummary(r,typeof staff!=='undefined'?staff:[])||'Not responded to')}</p></section>${window.TK_LEAD_REQUEST?.renderAnswers(r)||''}
       <section class="sale-panel" id="sale-plan"><span class="sale-eyebrow">SALES PLAN</span><h3 tabindex="-1">Owner, follow-up &amp; notes</h3>${followupControl(r)}${stageControl(r)}<p class="sale-muted">Contact and quote stages also update after a successful send. Confirming a sale requires a saved, complete quote.</p>
       <div class="sale-form-pair">${field('Estimated opportunity value', `<input id="sale-opportunity" type="number" min="0" step="0.01" value="${esc(r.opportunityValue || 0)}">`)}${field('Salesperson', `<select id="sale-assignee">${salespersonOptions(r)}</select>`)}</div>${field('Next follow-up', `<input id="sale-followup" type="datetime-local" ${followupsOff(r)?'disabled':''} value="${followupTime(r) == null ? '' : esc(localDateTime(r.nextFollowUpAt))}">`)}${followupLabel(r)}${field('Sales notes', `<textarea id="sale-notes" rows="4" placeholder="What did you agree? What should happen next?">${esc(r.salesNotes || r.jobNotes || '')}</textarea>`)}${button('Save sales details', 'save-details', r.id)}</section></div>
       <div>${window.TK_LEAD_REQUEST?.render(r)||''}${window.TK_SM8_PRICING?.render(r)||''}<section class="sale-panel" id="sale-quote"><span class="sale-eyebrow">QUOTE</span><h3>Quote &amp; profitability</h3><p class="sale-quote-services">${esc(servicesLabel(r))}</p>${table(['Metric', 'Value'], [
@@ -1257,6 +1279,7 @@
 
     if(e.target.hasAttribute('data-sale-assignee')){const control=e.target;control.disabled=true;try{await assignSalesperson(control.dataset.saleAssignee,control.value);}catch(err){toast(err.message);}finally{if(control.isConnected)control.disabled=false;}return;}
 
+    if(e.target.id==='pipeline-older'){pipelineShowOlder=e.target.checked;pipelinePage=0;render();return;}
     if(e.target.id==='pipeline-due'){pipelineDueOnly=e.target.checked;pipelinePage=0;render();return;}
     if(e.target.id==='sale-leads-due'){leadsDueOnly=e.target.checked;renderLeads();return;}
 
@@ -1331,7 +1354,7 @@
       if(a==='pipeline-page'){pipelinePage=Math.max(0,Number(b.dataset.id)||0);render();document.getElementById('pipeline-stage-panel')?.scrollIntoView({block:'start',behavior:'instant'});return;}
       if(a==='pipeline-layout'){pipelineLayout=b.dataset.id==='board'?'board':'list';render();document.querySelector(`#view-pipeline [data-sale-action="pipeline-layout"][data-id="${pipelineLayout}"]`)?.focus();return;}
       if(a==='pipeline-filters'){pipelineFiltersOpen=!pipelineFiltersOpen;render();document.querySelector('[data-sale-action="pipeline-filters"]')?.focus();return;}
-      if(a==='pipeline-reset'){pipelineScope='all';pipelineSearch='';pipelineDueOnly=false;pipelinePage=0;render();const focusId=window.matchMedia('(max-width: 640px)').matches&&!pipelineFiltersOpen?'pipeline-filter-toggle':'pipeline-search';document.getElementById(focusId)?.focus();return;}
+      if(a==='pipeline-reset'){pipelineScope='all';pipelineSearch='';pipelineDueOnly=false;pipelineShowOlder=false;pipelinePage=0;render();const focusId=window.matchMedia('(max-width: 640px)').matches&&!pipelineFiltersOpen?'pipeline-filter-toggle':'pipeline-search';document.getElementById(focusId)?.focus();return;}
       if(a==='leads-reset'){search='';sourceFilter='';stageFilter='';leadSort='newest';leadsDueOnly=false;renderLeads();document.getElementById('sale-search')?.focus();return;}
       if(a==='leads-layout'){leadLayout=b.dataset.id==='table'?'table':'cards';renderLeads();document.querySelector(`#view-leads [data-sale-action="leads-layout"][data-id="${leadLayout}"]`)?.focus();return;}
       if(a==='leads-scope'){stageFilter=b.dataset.id;renderLeads();document.querySelector(`#view-leads [data-sale-action="leads-scope"][data-id="${stageFilter}"]`)?.focus();return;}
@@ -1754,21 +1777,51 @@
     openFollowupSettings, openFollowupHistory,
     request: api,
     moveStage: async (id, key) => move(record(id), key),
-    transferQuote: async (id) => {
+    transferQuote: async (id, options = {}) => {
       const r=record(id);
-      if(!r||M.won(r))throw Error('Select an editable quote to transfer.');
-      if(r.stage==='new')r.stage='quoting';
-      await syncRecordToSupabase(r);
-      if(!r.jobId||!r.quoteId||!r.services?.length||!(r.total>0))throw Error('Save a complete quote before transferring.');
-      await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:'quote'})});
-      toast('Quote queued for ServiceM8. Send and schedule it there.');
+      if(!r)throw Error('Reopen this customer to load the saved quote.');
+      if(r.stage==='cancelled')throw Error('This job is cancelled. Restore it before transferring.');
+      const approved=M.won(r);
+      // Sent and approved snapshots must not be rewritten just to hand them off.
+      if(!options.saved&&!approved&&!r.quoteSentAt&&!['sent','accepted'].includes(r.quoteStatus)){
+        const previousStage=r.stage;
+        if(r.stage==='new')r.stage='quoting';
+        try{await syncRecordToSupabase(r);}catch(error){r.stage=previousStage;throw error;}
+      }
+      if(!r.jobId||!r.quoteId||!r.services?.length||!(r.total>0))throw Error('Save service prices before sending this quote to ServiceM8.');
+      const handoffScope=peopleScope();
+      try{
+        let result=await api('/api/sales/servicem8/handoff',{method:'POST',body:JSON.stringify({jobId:r.jobId,mode:approved?'approved':'quote'})});
+        if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
+        if(result.handoffKey){
+          options.onQueued?.();
+          const handoffKey=result.handoffKey;
+          toast('Sending to ServiceM8. You can keep using TurnKey.');
+          for(let attempt=0;attempt<60;attempt++){
+            if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
+            result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey),{cache:'no-store'});
+            if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
+            if(result.ready||result.state==='succeeded'){
+              if(!approved&&['new','contacted','qualified','quoting','followup','quoted'].includes(r.stage))r.stage='quoted';
+              toast((r.name||'Quote')+' saved to ServiceM8. Use Send Quote there to email the customer.');return result;
+            }
+            if(result.state==='failed')throw Error(result.message||'ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
+            options.onProgress?.('Sending to ServiceM8… You can keep using this screen.');
+            await new Promise(resolve=>setTimeout(resolve,1000));
+          }
+        }
+        options.onProgress?.('ServiceM8 is still processing this quote. Your prices are saved. Retry to check its progress.');
+        toast('Still queued for ServiceM8. Your quote is saved.');return result;
+      }catch(error){throw error;}
+
     },
     refresh: loadSales,
     syncServiceM8Dispatch,
     listServiceM8Jobs,
     report: currentReport,
     reset: () => {
-      pipelineScope="all"; pipelineSearch=""; pipelineDueOnly=false; pipelineFiltersOpen=false;
+      document.getElementById('servicem8-quote-ready')?.remove();
+      pipelineScope="all"; pipelineSearch=""; pipelineDueOnly=false; pipelineShowOlder=false; pipelineFiltersOpen=false;
       search=""; sourceFilter=""; stageFilter=""; leadSort="newest"; leadLayout="cards"; leadsDueOnly=false; activeId=null;
       cloudGoals = [];
       spend = [];

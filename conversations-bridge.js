@@ -30,7 +30,7 @@
     const key = value && typeof value === 'object' ? value.id : value;
     const r = currentRecords().find(r => String(r.id) === String(key));
     const c = scope();
-    if (!r || (typeof recordBusinesses !== 'undefined' && recordBusinesses.get(r) !== c.businessId) || (r.business_id && r.business_id !== c.businessId) || (r.businessId && r.businessId !== c.businessId)) throw Error('This opportunity is not available in your current business.');
+    if (!r || (typeof recordBusinesses !== 'undefined' && recordBusinesses.get(r) !== c.businessId) || (r.business_id && r.business_id !== c.businessId) || (r.businessId && r.businessId !== c.businessId)) throw Error('This quote is not in the currently loaded workspace. Reopen the customer and retry; your saved prices are kept.');
     return r;
   }
   function listQuotes() {
@@ -43,12 +43,12 @@
     // buildDocPDF is the existing customer-facing renderer. Give it only its
     // public inputs, never internal costs, margins, notes or attachments.
     const out = {};
-    for (const k of ['id', 'name', 'email', 'phone', 'address', 'suburb', 'total', 'gstRegistered', 'stage', 'dueDate', 'quotePublicToken', '_mapSnapshotDataUrl', '_mapSnapshotWidth', '_mapSnapshotHeight', 'areaPolys']) {
+    for (const k of ['id', 'name', 'email', 'phone', 'address', 'suburb', 'total', 'gstRegistered', 'stage', 'dueDate', 'quotePublicToken']) {
       if (r[k] !== undefined) out[k] = structuredClone(r[k]);
     }
     out.services = (r.services || []).map(line => {
       const safe = {};
-      for (const k of ['svc', 'qty', 'customRate', 'fixedPrice', 'priceSnapshot', 'roofType', 'storeys', 'sides']) if (line[k] !== undefined) safe[k] = structuredClone(line[k]);
+      for (const k of ['svc', 'label', 'pricingMode', 'unit', 'unitPrice', 'qty', 'customRate', 'fixedPrice', 'priceSnapshot', 'roofType', 'storeys', 'sides']) if (line[k] !== undefined) safe[k] = structuredClone(line[k]);
       return safe;
     });
     out.payments = (r.payments || []).map(p => ({ amount: Number(p.amount) || 0 }));
@@ -97,12 +97,9 @@
     const cacheKey = [start.generation, start.businessId, start.userId, mode, r.id, fingerprint].join(':');
     const cached = documentCache.get(cacheKey);
     if (cached) return { record: r, start, attachment: { ...cached } };
-    // Reopening an unchanged quote must not wait for map imagery a second time.
-    if (typeof preloadMapSnapshot === 'function') {
-      await preloadMapSnapshot(r); assertScope(start);
-    }
-    if (recordFor(r.id) !== r) throw Error('The opportunity changed. Select it again.');
-    if (global.TK_MAP_SNAPSHOT?.getAreas(r.areaPolys).length && !r._mapSnapshotDataUrl) throw Error('The property outline could not be prepared. Please retry. Nothing was sent.');
+    // Customer PDFs contain services and prices only; no map fetch is required.
+    assertScope(start);
+    if(recordFor(r.id)!==r)throw Error('The opportunity changed. Select it again.');
     const safe = publicRecord(r);
     // Actual helper contract: buildDocPDF(mode, record, 'base64') returns raw
     // base64; its default returns a Blob and is intentionally not used here.
@@ -138,9 +135,12 @@
       if(matches.length!==1)return;
       r=recordFor(matches[0]);
     }
+    const confirmedAt=Date.now();
+    r.responseEvents=[...(r.responseEvents||[]),{type:'email_sent',at:confirmedAt}];
+    r.firstResponseAt=r.firstResponseAt||confirmedAt;
     const mode = payload.document?.mode;
     if(!mode){
-      if(!global.TK_PIPELINE.applyEvent(r,'contacted'))return;
+      global.TK_PIPELINE.applyEvent(r,'contacted');
       await syncRecordToSupabase(r);assertScope(start);
       if(typeof render==='function')render();
       if(typeof renderAll==='function')renderAll();
@@ -226,6 +226,12 @@
     await renderer.compose(payload); assertScope(start); return true;
   }
   async function composeDocument(mode, value, overrides = {}) {
+    if(mode==='quote'){
+      scope();
+      const r=recordFor(value);
+      if(typeof global.TK_SALES_PLATFORM?.transferQuote!=='function')throw Error('ServiceM8 is still loading. Please try again shortly.');
+      return global.TK_SALES_PLATFORM.transferQuote(r.id);
+    }
     if (!['quote', 'invoice'].includes(mode)) throw Error('Choose a quote or invoice.');
     const start = scope(), r = recordFor(value);
     if (!Array.isArray(r.services) || !r.services.length || !Number.isFinite(Number(r.total)) || Number(r.total) <= 0) throw Error('Build and save the quote lines before attaching a PDF.');
@@ -420,6 +426,15 @@
       global.TK_CUSTOMER_CONVERSATIONS.mount(host, {
         messages: related, name, email, limited: rows.length === 500,
         onCompose: composeCustomer,
+        onQuote: r && r.services?.length && Number(r.total)>0 ? async () => {
+          assertScope(start);const selected=recordFor(r.id);
+          const opened=await composeDocument('quote',selected);
+          if(opened){
+            if(typeof closeCustomerProfile==='function')closeCustomerProfile();
+            document.querySelector('.nlm-record-panel [data-nlm="close"]')?.click();
+          }
+          return opened;
+        } : null,
         onOpenThread: key => openHistoryThread(start,key),
         onReply: async key => { await openHistoryThread(start,key); assertScope(start); await renderer.reply(); },
         onRefresh: () => renderCustomerHistory(host,{customerId,email,name,recordId})
@@ -437,7 +452,7 @@
     docPreview = { mode, recordId: r.id };
     if (previewUrl) global.URL.revokeObjectURL(previewUrl); previewUrl = null;
     document.getElementById('doc-preview-title').textContent = (mode === 'quote' ? 'Quote' : 'Invoice') + ' PDF preview · ' + docNumber(mode, r);
-    document.getElementById('doc-preview-help').textContent = 'Review the exact PDF. The same bytes will be attached when you compose your email.';
+    document.getElementById('doc-preview-help').textContent = mode==='quote'?'Review your quote. Transfer it to ServiceM8 to send it to the customer.':'Review the exact PDF. The same bytes will be attached when you compose your email.';
     host.textContent = 'Preparing PDF preview…';
     const foot = document.getElementById('doc-preview-foot'); foot.replaceChildren();
     const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn ghost'; edit.textContent = 'Edit document & email templates'; edit.onclick = () => openTemplateEditor(); foot.append(edit);
@@ -449,8 +464,8 @@
     host.replaceChildren();
     const pdf = document.createElement('object'); pdf.type = 'application/pdf'; pdf.data = previewUrl; pdf.className = 'cv-document-pdf'; pdf.setAttribute('aria-label', 'Exact PDF preview'); pdf.textContent = 'Use Download PDF to review this document in your PDF viewer.';
     const download = document.createElement('a'); download.href = previewUrl; download.download = attachment.filename; download.textContent = 'Download PDF'; host.append(pdf, download);
-    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = 'Compose ' + mode + ' email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
-    composeButton.onclick = () => { closeDocPreview(); void global.generateAndSendDoc(mode, r); }; foot.append(composeButton);
+    const composeButton = document.createElement('button'); composeButton.type = 'button'; composeButton.className = 'btn primary'; composeButton.textContent = mode==='quote'?'Send quote through ServiceM8':'Compose invoice email →'; composeButton.disabled = mode === 'invoice' && !['completed','paid'].includes(r.stage);
+    composeButton.onclick = async () => { composeButton.disabled=true;try{const opened=await global.generateAndSendDoc(mode,r);if(opened!==false)closeDocPreview();}finally{composeButton.disabled=false;} }; foot.append(composeButton);
   });
   if (typeof global.closeDocPreview === 'function') {
     const close = global.closeDocPreview; global.closeDocPreview = function (...args) { previewRequest++; if (previewUrl) global.URL.revokeObjectURL(previewUrl); previewUrl = null; return close.apply(this, args); };
@@ -480,7 +495,7 @@
       const note = document.createElement('p'); note.textContent = help;
       const path = document.createElement('ol'); path.className = 'qf-steps'; path.setAttribute('aria-label','Document progress');
       const current = invoiced ? 3 : won ? 2 : r.quoteSentAt ? 1 : 0;
-      ['Review quote','Send quote','Acceptance','Invoice'].forEach((label,i) => { const step = document.createElement('li'); step.textContent = label; if(i === current)step.setAttribute('aria-current','step'); if(i < current)step.className = 'qf-done'; path.append(step); });
+      ['Review quote','Send via ServiceM8','Acceptance','Invoice'].forEach((label,i) => { const step = document.createElement('li'); step.textContent = label; if(i === current)step.setAttribute('aria-current','step'); if(i < current)step.className = 'qf-done'; path.append(step); });
       const actions = document.createElement('div'); actions.className = 'qf-actions';
       const add = (label, action, primary = false) => { const button = document.createElement('button'); button.type = 'button'; button.className = 'btn ' + (primary ? 'primary' : 'ghost'); button.textContent = label; button.dataset.qfAction = action; button.dataset.recordId = String(r.id); actions.append(button); };
       add(won || cancelled ? 'View quote' : 'Preview quote & compose email', 'quote', !won && !cancelled);

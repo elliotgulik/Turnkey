@@ -2,6 +2,7 @@
 // Deploy only browser assets. Server code, credentials, archives and test dependencies stay out of Netlify's publish directory.
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const root = path.resolve(__dirname, "..");
 execFileSync(process.execPath, [path.join(__dirname, "generate-config.js")], {
@@ -13,6 +14,17 @@ fs.rmSync(target, { recursive: true, force: true });
 fs.mkdirSync(target, { recursive: true });
 const assets = [
   "index.html",
+  "employee.html",
+  "employee-portal.js",
+  "employee-portal.css",
+  "post-office.html",
+  "post-office.css",
+  "post-office-workspace.js",
+  "post-office-model.js",
+  "post-office-link.js",
+  "post-office-crew.js",
+  "post-office-crew.css",
+  "post-office-weather.js",
   "tokens.css",
   "redesign.css",
   "reference-shell.css",
@@ -45,6 +57,8 @@ const assets = [
   "measurement-editor.js",
   "extension-quote-link.js",
   "job-workspace.js",
+  "post-job-checklist.js",
+  "post-job-checklist.css",
   "job-workspace.css",
   "job-calendar.js",
   "job-calendar.css",
@@ -59,10 +73,14 @@ const assets = [
   "pricing-learning-engine.js",
   "pricing-learning-ui.js",
   "pricing-learning.css",
+  "ai-dashboard.js",
+  "ai-dashboard.css",
   "sales-engine.js",
   "sales-metrics.js",
   "pipeline-model.js",
   "sales-platform.js",
+  "lead-welcome.js",
+  "lead-welcome.css",
   "lead-identity.js",
   "servicem8-pricing-view.js",
   "lead-answer-utils.js",
@@ -72,6 +90,14 @@ const assets = [
   "lead-priority.js",
   "measurement-import.js",
   "quote-workspace.js",
+  "quote-intake-model.js",
+  "lead-response-tracking.js",
+  "lead-engagement.js",
+  "quote-intake.js",
+  "door-knock-quote.js",
+  "quote-intake.css",
+  "claude-connection.js",
+  "claude-connection.css",
   "quote-workspace.css",
   "conversations.js",
   "conversations-bridge.js",
@@ -112,3 +138,13 @@ if (fs.existsSync(path.join(root, "assets")))
     recursive: true,
   });
 console.log("Prepared " + assets.length + " public assets in .netlify-dist");
+
+// Offline caching is URL-based. A changed quote script must have a new URL
+// in the freshly served HTML, not reuse yesterday's cached behaviour.
+const indexPath = path.join(target, 'index.html');
+let indexHtml = fs.readFileSync(indexPath, 'utf8');
+for (const name of ['sales-platform.js', 'quote-intake.js', 'door-knock-quote.js', 'nova-lead-manager.js']) {
+  const version = createHash('sha256').update(fs.readFileSync(path.join(target, name))).digest('hex').slice(0, 16);
+  indexHtml = indexHtml.replace(new RegExp('(src=")' + name.replace(/\./g, '\\.') + '(?:\\?[^"]*)?(")', 'g'), (_, prefix, suffix) => prefix + name + '?v=' + version + suffix);
+}
+fs.writeFileSync(indexPath, indexHtml);

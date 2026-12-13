@@ -590,3 +590,5 @@ main {
 .sale-followup-history-pages{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;}
 .sale-followup-history-pages p{margin:0;}
 @media(max-width:480px){.sale-followup-history-row{padding:12px;}.sale-followup-history-pages .btn,.sale-followup-replies .btn{min-height:44px;}.sale-followup-history-pages p{order:3;width:100%;text-align:center;}}
+
+#servicem8-quote-ready{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));right:16px;z-index:30000;max-width:calc(100vw - 32px);display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:#fff;border:1px solid #d7e2e6;box-shadow:0 4px 20px #0002}#servicem8-quote-ready a{white-space:normal}

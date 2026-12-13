@@ -7,7 +7,7 @@ vm.runInNewContext(readFileSync(new URL("../../pricing-engine.js", import.meta.u
 const PUBLIC_SERVICES = catalogContext.window.TK_PRICING.SERVICES;
 export const API = "https://api.servicem8.com/api_1.0";
 export const SCOPES =
-  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments read_tax_rates read_schedule";
+  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments read_tax_rates read_schedule read_badges manage_badges";
 export const hash = (value) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
 export const uuid = (value) =>
@@ -54,19 +54,30 @@ export async function request(
       : { Authorization: "Bearer " + credentials.access_token }),
   };
   const multipart = body instanceof FormData,
-    form = body instanceof URLSearchParams;
+    form = body instanceof URLSearchParams,
+    binary = body instanceof Uint8Array;
   if (body && !multipart)
-    headers["Content-Type"] = form
+    headers["Content-Type"] = binary ? "application/octet-stream" : form
       ? "application/x-www-form-urlencoded"
       : "application/json";
   const res = await fetchImpl(base + path, {
     method,
     headers,
-    body: body ? (multipart || form ? body : JSON.stringify(body)) : undefined,
+    body: body ? (multipart || form || binary ? body : JSON.stringify(body)) : undefined,
     redirect: "error",
     signal: AbortSignal.timeout(20000),
   });
-  if (!res.ok) throw new ServiceM8Error(res.status, credentials.apiKey ? "api_key" : "oauth");
+  if (!res.ok) {
+    const error = new ServiceM8Error(res.status, credentials.apiKey ? "api_key" : "oauth");
+    // Record the safe resource/method, never provider response bodies, query
+    // strings, UUIDs, credentials or customer fields. Old 400s hid the failing
+    // step completely, making a company/contact/material failure indistinguishable.
+    const resource = path.match(/^\/([a-z0-9_]+)/i)[1].toLowerCase();
+    error.stage = method.toLowerCase() + "_" + resource;
+    if (![401, 403, 429].includes(res.status))
+      error.message = `ServiceM8 ${method.toUpperCase()} ${resource} request failed (${res.status}).`;
+    throw error;
+  }
   const text = await res.text();
   let data = {};
   try {
@@ -135,9 +146,7 @@ export function approvedLines(snapshot, { mode = "approved" } = {}) {
     remaining -= cents;
     allocated += cents;
     return {
-      name:
-        String(l.label || PUBLIC_SERVICES[l.svc]?.label || PUBLIC_SERVICES[l.svc]?.name || l.svc || "Service").slice(0, 200) +
-        ` (${Number(l.qty) || 0} units)`,
+      name: String(l.label || PUBLIC_SERVICES[l.svc]?.label || PUBLIC_SERVICES[l.svc]?.name || l.svc || "Service").slice(0, 200),
       quantity: "1",
       price: (cents / 100 / (d.gstRegistered ? 1.15 : 1)).toFixed(6),
       displayed_amount: (cents / 100).toFixed(2),
@@ -204,15 +213,17 @@ export function quotePdf({ reference, business, customer, snapshot, mode = "appr
   if (!["quote", "approved"].includes(mode)) throw Error("Invalid quote PDF mode");
   const lines = [
     business?.name || "Service provider",
-    (mode === "quote" ? "DRAFT QUOTE " : "APPROVED QUOTE ") + reference,
+    (mode === "quote" ? "QUOTE " : "APPROVED QUOTE ") + reference,
     "Customer: " + (customer.name || ""),
+    ...(customer.email ? ["Email: " + customer.email] : []),
+    ...(customer.phone || customer.mobile ? ["Phone: " + (customer.phone || customer.mobile)] : []),
     "Property: " + (customer.address || ""),
     "",
     ...approvedLines(snapshot, { mode }).map(
-      (x) => `${x.name}    NZ$${Number(x.displayed_amount).toFixed(1)}`,
+      (x) => `${x.name}    NZ$${Number(x.displayed_amount).toFixed(2)}`,
     ),
     "",
-    (mode === "quote" ? "Quoted customer total: NZ$" : "Approved customer total: NZ$") + Number(snapshot.amount).toFixed(1),
+    (mode === "quote" ? "Quoted customer total: NZ$" : "Approved customer total: NZ$") + Number(snapshot.amount).toFixed(2),
     snapshot.details?.gstRegistered ? "Includes GST (15%)." : "No GST charged.",
     "",
     ...String(snapshot.details?.publicTerms || "").split("\n"),
@@ -221,7 +232,7 @@ export function quotePdf({ reference, business, customer, snapshot, mode = "appr
     pages = [];
   for (let i = 0; i < wrapped.length; i += 45)
     pages.push({ text: wrapped.slice(i, i + 45) });
-  pages.push(...outlinePages(snapshot.details?.areaPolys));
+  // Property measurements remain internal; never append them to customer PDFs.
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "",

@@ -66,7 +66,7 @@ test('marketing limit shares a quota across staff in one business and isolates o
 
 test('marketing denies technicians and foreign users, permits managers, and bounds model input', async () => {
   let handler, sent
-  const make = role => run(rateCode + block('const ANTHROPIC_API_KEY', 'installSalesPlatform(app'), {
+  const make = role => run(rateCode + block('const ANTHROPIC_API_KEY', 'const salesPlatform=installSalesPlatform(app'), {
     process: { env: { ANTHROPIC_API_KEY: 'test' } }, requireBusiness: auth,
     app: { post(_path, _auth, _limit, fn) { handler = fn } },
     authClient: { from(table) { assert.equal(table, 'users'); const q = { select() { return q }, eq(k, v) { assert.ok((k === 'id' && v === 'staff') || (k === 'business_id' && v === 'mine')); return q }, maybeSingle: async () => ({ data: role ? { role } : null }) }; return q } },

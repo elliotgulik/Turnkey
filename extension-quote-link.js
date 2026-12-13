@@ -41,7 +41,7 @@
   'use strict';
   const PAGE_SOURCE='turnkey-crm-page', EXT_SOURCE='turnkey-customer-launch';
   const LAUNCH_TIMEOUT_MS=8000;
-  const ZIP_URL='/assets/turnkey-earth-extension-0.2.12.zip';
+  const ZIP_URL='/assets/turnkey-earth-extension-0.2.14.zip';
   let extensionReady=false;
   const pendingLaunches=new Map(); // nonce -> {resolve,reject,timer}
 
@@ -204,7 +204,7 @@
         const zip=document.createElement('a');
         zip.setAttribute('href',ZIP_URL);
         zip.setAttribute('data-eh-zip-link','');
-        zip.textContent='Download turnkey-earth-extension-0.2.12.zip';
+        zip.textContent='Download turnkey-earth-extension-0.2.14.zip';
         install.appendChild(zip);
         const steps=document.createElement('ol');
         steps.className='tk-eh-steps';
@@ -248,6 +248,7 @@
     }
     const picker=document.getElementById('sales-dialog');
     if(picker&&picker.open&&typeof picker.close==='function')picker.close();
+    if(window.TK_QUOTE_INTAKE?.open)return window.TK_QUOTE_INTAKE.open(recordId);
       if((!r.customerId||!r.jobId)&&typeof syncRecordToSupabase==='function'){
         const biz=currentBusinessId,version=typeof businessSessionVersion!=='undefined'?businessSessionVersion:null;
         try{await syncRecordToSupabase(r);}catch(e){/* handled below as a validation error in the modal */}
