@@ -276,6 +276,47 @@ export function applyAnswers(attributes, answers = {}) {
   return attributes
 }
 
+// ---------- best-guess estimates (Elliot, 13 Dec 2026: guess when unsure, flag it, confirm on the day) ----------
+const ESTIMATE_PCT = 35
+/**
+ * Fill every attribute a requested service still needs with a labelled best guess
+ * (status 'estimated', source 'duet_estimate') so the quote can go out marked as a
+ * rough estimate to be confirmed on the day. Returns the plain-language assumptions.
+ */
+export function estimateUnknowns(attributes, requested = [], { notes = '' } = {}) {
+  const out = { ...attributes }, assumptions = []
+  const est = (k, value, unit, reliableFor, why) => { out[k] = attr(value, unit, 'estimated', 'duet_estimate', { uncertainty: { pct: ESTIMATE_PCT, low: r(value * (1 - ESTIMATE_PCT / 100)), high: r(value * (1 + ESTIMATE_PCT / 100)), reason: why }, reliableFor }); assumptions.push(why) }
+  const has = (k) => out[k]?.value != null && out[k].status !== 'unknown'
+  const text = String(notes || '').toLowerCase()
+  const wantsWalls = requested.some((s) => ['house_wash', 'windows', 'gutter', 'spider'].includes(s))
+  let fp = has('footprint_m2') ? out.footprint_m2.value : null
+  // A footprint over 350 m² from an outline usually means several buildings merged or the wrong building: do not price off it.
+  if (fp != null && fp > 350) { assumptions.push(`Outline of ${r(fp)} m² looks like more than one building; priced on a typical house instead`); fp = null }
+  if (!has('storeys') && wantsWalls) {
+    const two = /\b(two|double|2)[\s-]*(stor|level)|upstairs/.test(text)
+    const guess = two ? 2 : fp != null && fp < 110 ? 2 : 1
+    est('storeys', guess, 'storeys', ['house_wash', 'windows', 'gutter'], two ? 'Two storeys as described in the enquiry' : guess === 2 ? `Small footprint (${r(fp)} m²): assumed two storeys` : 'Assumed single storey (not visible in data)')
+  }
+  if (!has('perimeter_m') || (out.perimeter_m.value > 120 && fp == null) || fp == null && attributes.footprint_m2?.value > 350) {
+    const per = fp != null ? r(4 * Math.sqrt(fp) * 1.1) : 60
+    est('perimeter_m', per, 'm', ['house_wash', 'gutter', 'spider'], fp != null ? `Wall perimeter estimated from a ${r(fp)} m² footprint` : 'Typical Auckland house assumed: about 60 m of walls')
+  }
+  if (!has('footprint_m2') || attributes.footprint_m2?.value > 350) {
+    const f = fp ?? 180
+    est('footprint_m2', f, 'm2', ['roof_treatment', 'gutter'], fp != null ? null : 'Roof assumed about 180 m²')
+    out.roof_footprint_m2 = { ...out.footprint_m2 }
+    if (fp != null) assumptions.pop()
+  }
+  const st = out.storeys?.value || 1
+  if (requested.includes('windows') && !has('windows_count')) est('windows_count', st >= 2 ? 20 : 14, 'count', ['windows'], `About ${st >= 2 ? 20 : 14} exterior windows assumed`)
+  if (requested.includes('driveway') && !has('driveway_m2')) est('driveway_m2', 60, 'm2', ['driveway'], 'Driveway assumed about 60 m² (two cars)')
+  if (requested.includes('deck') && !has('deck_m2')) est('deck_m2', 25, 'm2', ['deck'], 'Deck or patio assumed about 25 m²')
+  if (requested.includes('fence') && !has('fence_m')) { est('fence_m', 30, 'm', ['fence'], 'Fence assumed about 30 m, one side'); out.fence_sides = attr(1, 'sides', 'estimated', 'duet_estimate', { reliableFor: ['fence'] }) }
+  if (requested.includes('solar') && !has('solar_panels')) est('solar_panels', 16, 'count', ['solar'], 'About 16 solar panels assumed')
+  if (requested.includes('gutter') && !has('gutter_m') && out.perimeter_m) out.gutter_m = { ...out.perimeter_m, reliableFor: ['gutter'] }
+  return { attributes: out, assumptions: assumptions.filter(Boolean) }
+}
+
 // ---------- quantity rules ----------
 export function quantityFor(svc, a, answers = {}) {
   const base = (attribute, value, unit, status, source, pct, extra = {}) => ({ service: svc, attribute, quantity: value, unit, status, source, uncertaintyPct: pct, ...extra })
@@ -321,7 +362,7 @@ export function quantityFor(svc, a, answers = {}) {
     case 'windows': {
       const w = a.windows_count
       if (!w) return base('windows_count', null, 'count', 'unknown', null, null, { ask: 'question', why: 'Windows cannot be counted from aerial data', question: 'Roughly how many windows are there, and are any hard to reach (above a roof, or on a second storey without ground access)?' })
-      return base('windows_count', w.value, 'count', 'customer_reported', w.source, 20)
+      return base('windows_count', w.value, 'count', w.status || 'customer_reported', w.source, w.uncertainty?.pct ?? 20)
     }
     case 'spider':
     case 'solar': {

@@ -99,6 +99,19 @@ limits (Nominatim 1/s, Overpass 1 at a time, ArcGIS 4/s, LINZ 8/s):
 `backend/src/ai/outlineProviders.js` holds the providers; `concurrency.js`
 the limiter, rate limiter and the traced fetch that counts requests per run.
 
+### When unsure: a labelled best guess (default)
+Elliot's rule (13 Dec 2026): when storeys, a footprint or a count cannot be
+established, make the best guess available and let the quote say so. The
+assess stage calls `estimateUnknowns` (propertyAssessment.js): storeys from
+the enquiry text, else from the footprint (under 110 m² reads as two storey),
+else one; a perimeter from the footprint (a footprint over 350 m² is treated as
+merged buildings and replaced by a typical 60 m house); typical window, deck,
+driveway, fence and panel counts. Every guess is `status: 'estimated'`,
+`source: 'duet_estimate'`, 35 % uncertainty, never cached as a measurement.
+The saved quote's special instructions and assumptions start with
+`ROUGH ESTIMATE: … Final price to be confirmed on the day before work starts.`
+Pass `inputs.estimate: false` to get the stop-and-ask behaviour below instead.
+
 ### Visual inspection in one pass
 When storeys (or the footprint) cannot be established from data, the run
 stops with `needs_input` and `needs.assessmentPass`: five Google Earth camera

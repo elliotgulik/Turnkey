@@ -132,14 +132,14 @@ test('cached-property run: a suitable saved assessment is reused with zero exter
   assert.equal(h.builds[1].storeys, 2)
   // scope the cache does not cover forces a measurement
   h.tables.jobs.push({ id: 'job3', business_id: 'biz', customer_id: 'cust1', status: 'new', quote_id: null, details: { requestedServices: [{ service_id: 'driveway' }] }, created_at: '2026-12-15T00:00:00Z' })
-  const miss = await h.wf.start({ businessId: 'biz', jobId: 'job3', wait: true })
-  assert.equal(miss.status, 'needs_input', 'driveway has no measured quantity: asks, never guesses')
+  const miss = await h.wf.start({ businessId: 'biz', jobId: 'job3', inputs: { estimate: false }, wait: true })
+  assert.equal(miss.status, 'needs_input', 'driveway has no measured quantity: asks when estimating is off')
   assert.ok(h.prov.calls.length > before, 'a cache miss measures again')
 })
 
 test('needs_input: unknown storeys stops with one assessment pass of views; resume applies the answer without re-measuring', async () => {
   const h = harness()
-  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', inputs: { estimate: false }, wait: true })
   assert.equal(out.status, 'needs_input')
   assert.equal(out.needs.items[0].attribute, 'storeys')
   assert.equal(out.needs.assessmentPass.length, 5, 'top-down plus four elevations in one pass')
@@ -203,13 +203,25 @@ test('partial failures are reported as what they are: queued is not verified, di
 
 test('services nobody can measure from above stop for a person: windows ask for a pane count, the measurable line is not guessed around', async () => {
   const h = harness({ providers: { levels: 2 }, services: [{ service_id: 'housewash' }, { name: 'Exterior Window Clean' }] })
-  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', inputs: { estimate: false }, wait: true })
   assert.equal(out.status, 'needs_input')
   assert.deepEqual(out.needs.items.map((i) => i.attribute), ['windows_count'])
   assert.equal(h.builds.length, 0)
   const done = await h.wf.resume({ businessId: 'biz', runId: out.runId, inputs: { windows_count: 18 }, wait: true })
   assert.equal(done.status, 'succeeded', done.error)
   assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').quantity, 18)
+})
+
+test('default: unsure means a labelled best guess, and the quote says it is a rough estimate to be confirmed on the day', async () => {
+  const h = harness({ services: [{ service_id: 'housewash' }, { name: 'Exterior Window Clean' }] })
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
+  assert.equal(out.status, 'succeeded', out.error)
+  assert.equal(out.assessment.storeys, 2, 'storeys read from the enquiry text')
+  assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').quantity, 20)
+  assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').status, 'estimated')
+  assert.match(h.creates[0].facts.special_instructions, /^ROUGH ESTIMATE: .*confirmed on the day/)
+  assert.ok(h.creates[0].quote.assumptions.some((a) => /ROUGH ESTIMATE/.test(a)))
+  assert.equal(h.tables.ai_property_assessments.length, 0, 'guesses are never cached as measurements')
 })
 
 test('provider failure degrades to the next outline source; a dead geocoder with a lead pin still measures', async () => {

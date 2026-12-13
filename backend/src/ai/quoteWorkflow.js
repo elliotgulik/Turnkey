@@ -18,7 +18,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createTrace } from './concurrency.js'
 import { propertyKey } from './propertyCache.js'
-import { quantityFor, applyAnswers } from './propertyAssessment.js'
+import { quantityFor, applyAnswers, estimateUnknowns } from './propertyAssessment.js'
 import { leadFromJob } from './leadIntake.js'
 import { SERVICES } from './serviceTaxonomy.js'
 
@@ -167,7 +167,18 @@ export function createQuoteWorkflow(d) {
             }
             return out
           })
-          const blocking = (a.unknowns || []).filter((u) => u.ask)
+          let blocking = (a.unknowns || []).filter((u) => u.ask)
+          if (blocking.length && inputs().estimate !== false) {
+            // Business rule (13 Dec 2026): when unsure, make a labelled best guess and let the quote say so.
+            const est = estimateUnknowns(a.attributes || {}, ctx.requested, { notes: ctx.lead.notes })
+            const quantities = Object.fromEntries(ctx.requested.map((svc) => [svc, quantityFor(svc, est.attributes, { ...answersFrom(ctx.lead), ...inputs() })]))
+            const still = Object.values(quantities).filter((q) => q.status === 'unknown' && q.ask).map((q) => q.attribute)
+            if (!still.length) {
+              const why = blocking.map((u) => u.why).filter(Boolean)
+              a = { ...a, attributes: est.attributes, quantities, unknowns: [], estimated: true, assumptions: [...new Set([...est.assumptions, ...why])], cacheId: null }
+              blocking = []
+            }
+          }
           if (blocking.length) {
             run.checkpoints = { ...run.checkpoints, assess_partial: a }
             await patch(run, { status: 'needs_input', stage: 'assess', checkpoints: run.checkpoints, timings: trace.snapshot(), needs: { items: blocking.map((u) => ({ attribute: u.attribute, why: u.why, ask: u.ask, question: u.question, service: u.service || null })), assessmentPass: a.views || blocking.find((u) => u.views)?.views || null, resumeWith: { example: { storeys: 2, storeys_source: 'visual_check' } } } })
@@ -197,7 +208,9 @@ export function createQuoteWorkflow(d) {
               // Duplicate protection across runs: the job already carries a Duet quote.
               return { jobId: run.job_id, quoteId: ctx.existingQuoteId, reusedExisting: true, publicUrl: null }
             }
-            const facts = { name: ctx.lead.name, property_address: ctx.lead.address, storeys: a.attributes?.storeys?.value, special_instructions: ctx.lead.notes }
+            const estimateNote = a.estimated ? `ROUGH ESTIMATE: ${a.assumptions.join('; ')}. Final price to be confirmed on the day before work starts.` : null
+            const facts = { name: ctx.lead.name, property_address: ctx.lead.address, storeys: a.attributes?.storeys?.value, special_instructions: [estimateNote, ctx.lead.notes].filter(Boolean).join('\n') }
+            if (estimateNote) q = { ...q, assumptions: [...new Set([...(q.assumptions || []), estimateNote])], estimated: true }
             const rec = await d.records.createQuote({ businessId, journeyId: null, customerId: ctx.lead.customerId, quote: q, facts, assessment: { id: a.assessmentId, attributes: a.attributes }, existingJobId: run.job_id })
             return rec
           })
