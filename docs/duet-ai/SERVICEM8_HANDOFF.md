@@ -88,6 +88,19 @@ backend worker, so job 681 created earlier still has no billing lines; the
 first Duet lead through the deployed branch will create a fully populated
 Quote instead.
 
+## Existing ServiceM8 clients
+
+ServiceM8 returns 400 on `POST /company.json` when an active client with the
+same name already exists (seen live on 13 Dec 2026: a client created through
+the chat connector blocked the transfer). The worker now looks up active
+clients by exact name before creating one and adopts a single match into the
+`company` mapping (preferring the one whose address matches the property when
+there are several); if the create still returns 400 it looks up again and
+adopts. Two or more same-name clients with no address match fail the task with
+a clear 409 message asking for a merge in ServiceM8. The contact sync then
+updates the adopted client's name and address and keeps a billing address that
+already differs.
+
 ## Remaining gaps
 
 - Separate bill payer / property manager contacts need a data-model change
