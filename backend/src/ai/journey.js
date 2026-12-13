@@ -125,6 +125,40 @@ export function createJourneyEngine(deps) {
     return { journey: j }
   }
 
+  /**
+   * A lead from the booking page, Wix or Meta: the facts arrive structured, so
+   * there is nothing to triage. The journey starts at identification and runs
+   * the same assess -> quote -> gate path as an email enquiry; the quote is
+   * written back onto the lead's own job instead of a new one.
+   */
+  async function onInboundLead(businessId, lead) {
+    const dedupeKey = `lead:${lead.id}`
+    const email = normaliseEmail(lead.email)
+    let j = email ? await store.findOpenJourneyByEmail(businessId, email) : null
+    if (j && stepDone(j, dedupeKey)) return { journey: j, duplicate: true }
+    if (!j) {
+      j = await store.createJourney({ business_id: businessId, state: 'new', channel: 'web_lead', thread_id: null, email_address: email, customer_id: lead.customerId || null, job_id: lead.id || null, data: { automation: 'quote_generation', steps: {}, facts: {}, questions: { rounds: 0, asked: [] }, emails: [], lead: { jobId: lead.id, source: lead.source || null, submittedAt: lead.submittedAt || null } }, waiting_on: null, next_action_at: iso() })
+      await activity(j, 'journey_opened', 'success', `Lead from ${lead.source || 'online form'}: ${lead.name || email || 'unknown'}`)
+    }
+    markStep(j, dedupeKey, {})
+    const f = data(j).facts
+    if (lead.name && !f.name) f.name = lead.name
+    if (lead.phone && !f.phone) f.phone = lead.phone
+    if (lead.address && !f.property_address) f.property_address = lead.address
+    if (lead.notes && !f.special_instructions) f.special_instructions = lead.notes
+    if (lead.requested?.length) data(j).requested = uniq([...(data(j).requested || []), ...lead.requested])
+    data(j).lastTriage = { category: 'quote_request', confidence: 1, summary: `Lead asked for ${(lead.requested || []).join(', ') || 'unspecified services'}`, escalations: [], at: iso() }
+    if (!email) {
+      await save(j)
+      await escalate(j, 'Lead has no email address, so Duet cannot reply; quote it by phone', { key: 'no_email' })
+      return { journey: j }
+    }
+    if (['new'].includes(j.state)) await setState(j, 'identified', { waiting_on: null, next_action_at: iso() })
+    else await save(j, { waiting_on: null, next_action_at: iso() })
+    await advance(j)
+    return { journey: j }
+  }
+
   async function handleInbound(j, email) {
     const t = await deps.triage(j, email)
     data(j).lastTriage = { category: t.category, confidence: t.confidence, summary: t.summary, escalations: t.escalations, at: iso() }
@@ -335,7 +369,7 @@ export function createJourneyEngine(deps) {
         // 1. the TurnKey records (job + quote) the public page and ServiceM8 handoff key off
         let rec = created
         if (!rec) {
-          rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: q, facts: f, assessment: a, replaces: stale ? prior.result : null })
+          rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: q, facts: f, assessment: a, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) })
           markStep(j, 'create_quote', { result: rec })
           j.job_id = rec.jobId; j.quote_id = rec.quoteId
           await save(j)
@@ -485,7 +519,7 @@ export function createJourneyEngine(deps) {
         const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
         const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
         let rec = prior && !stale ? prior.result : null
-        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId }
+        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId }
         const sent = await sendEmail(j, 'quote', { ...payload, bodyText: payload.bodyText.replace('{{quote_link}}', rec.publicUrl) })
         await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
         await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
@@ -533,7 +567,10 @@ export function createJourneyEngine(deps) {
     return out
   }
 
-  return { onInboundEmail, onApprovalDecision, onQuoteAccepted, advance, tick, STATES }
+  /** The lead's own job, when the journey started from one, so the quote lands on it rather than on a new job. */
+  function leadJobId(j) { return j.channel === 'web_lead' ? (data(j).lead?.jobId || j.job_id || null) : null }
+
+  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, advance, tick, STATES }
 }
 
 // ---------- small pure helpers ----------

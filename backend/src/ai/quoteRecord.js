@@ -55,6 +55,18 @@ export function createRecords({ db, frontendOrigin = 'https://turnkeycrm.net', n
       }
       // Accepted meanwhile: a new quote for the extra work, never a silent change.
     }
+    if (p.existingJobId) {
+      // A web lead already has a jobs row (status 'new'): quote that job, so the
+      // Leads view shows one record moving from new to quoted, not a duplicate.
+      const existing = await unwrap(db.from('jobs').select('id,customer_id,details').eq('id', p.existingJobId).eq('business_id', p.businessId).maybeSingle())
+      if (existing) {
+        const quote = await unwrap(db.from('quotes').insert({ business_id: p.businessId, lead_id: p.customerId || existing.customer_id, amount: details.total, status: 'sent' }).select('id,public_token').single())
+        const prev = existing.details || {}
+        const merged = { ...prev, ...details, leadSource: prev.source || prev.importedFrom || null, requestedServices: Array.isArray(prev.requestedServices) && prev.requestedServices.length ? prev.requestedServices : details.requestedServices }
+        await unwrap(db.from('jobs').update({ details: merged, quote_id: quote.id, status: 'quoted', updated_at: iso(), ...(p.customerId && !existing.customer_id ? { customer_id: p.customerId } : {}) }).eq('id', existing.id).eq('business_id', p.businessId))
+        return { jobId: existing.id, quoteId: quote.id, publicToken: quote.public_token, publicUrl: `${frontendOrigin}/quote.html?t=${quote.public_token}`, quotedLead: true }
+      }
+    }
     const quote = await unwrap(db.from('quotes').insert({ business_id: p.businessId, lead_id: p.customerId, amount: details.total, status: 'sent' }).select('id,public_token').single())
     const job = await unwrap(db.from('jobs').insert({ business_id: p.businessId, customer_id: p.customerId, quote_id: quote.id, status: 'quoted', details }).select('id').single())
     return { jobId: job.id, quoteId: quote.id, publicToken: quote.public_token, publicUrl: `${frontendOrigin}/quote.html?t=${quote.public_token}` }

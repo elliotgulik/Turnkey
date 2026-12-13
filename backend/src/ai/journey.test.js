@@ -241,3 +241,43 @@ test('helpers', () => {
   assert.equal(parsePreferences(['any weekend']).days[0], 'Sat')
   assert.equal(parsePreferences(['after lunch']).timeOfDay, 'afternoon')
 })
+
+// ---------- web leads (booking page / Wix / Meta) ----------
+const lead = (extra = {}) => ({ id: 'job-lead', customerId: null, name: 'Elliot Test', email: 'lead@example.com', phone: '021 000 0000', address: '40 Eversleigh Road, Belmont', requested: ['house_wash', 'driveway'], source: 'Wix', submittedAt: '2026-12-13T05:48:42.000Z', ...extra })
+
+test('a web lead skips triage, is quoted onto its own job and reaches quote_sent', async () => {
+  const h = harness()
+  const calls = []
+  const orig = h.deps.records.createQuote
+  h.deps.records.createQuote = async (p) => { calls.push(p); return orig(p) }
+  const { journey } = await h.engine.onInboundLead('biz', lead())
+  assert.equal(journey.channel, 'web_lead')
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(h.sent.length, 1)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].existingJobId, 'job-lead', 'the lead job is quoted, not a new one')
+  assert.deepEqual(journey.data.requested, ['house_wash', 'driveway'])
+  assert.equal(journey.data.facts.property_address, '40 Eversleigh Road, Belmont')
+  assert.equal(journey.data.lastTriage.category, 'quote_request')
+  // the trigger can redeliver: same job id is a no-op
+  const again = await h.engine.onInboundLead('biz', lead())
+  assert.equal(again.duplicate, true)
+  assert.equal(h.sent.length, 1)
+})
+
+test('a web lead without an email address is escalated instead of quoted blind', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundLead('biz', lead({ email: null }))
+  assert.equal(journey.state, 'escalated')
+  assert.equal(h.sent.length, 0)
+  assert.equal(h.approvals.length, 1)
+  assert.match(h.approvals[0].reason, /no email/)
+})
+
+test('a web lead with no services asks the customer which services they want', async () => {
+  const h = harness()
+  const { journey } = await h.engine.onInboundLead('biz', lead({ requested: [] }))
+  assert.equal(journey.state, 'awaiting_info')
+  assert.equal(h.sent.length, 1)
+  assert.match(h.sent[0].subject, /questions/)
+})

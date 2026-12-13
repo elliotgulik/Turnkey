@@ -8,6 +8,7 @@ import { compareOutcome } from './ai/durationModel.js'
 import { durationRecordsFromWorkLogs } from './ai/historicalImport.js'
 import { SERVICE_TOLERANCE_PCT } from './ai/propertyAssessment.js'
 import { createValidation } from './ai/validation.js'
+import { leadFromJob, isNewLeadJob, verifyWebhookSecret } from './ai/leadIntake.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -246,6 +247,33 @@ export function installJourneyRoutes(app, h) {
     return n
   }
   app.post(`${base}/outcomes/capture`, ...guard, route(async (req) => ({ captured: await captureOutcomes(req.businessId) })))
+
+  // ---------- instant lead intake ----------
+  // Called by the Supabase trigger in 20261216090000_duet_lead_webhook.sql the
+  // moment a jobs row with status 'new' is inserted. The body carries ids only;
+  // the lead itself is read here with the service key. Secret per business.
+  app.post(`${base}/leads/webhook`, route(async (req, res) => {
+    const businessId = String(req.body?.business_id || '')
+    const jobId = String(req.body?.job_id || '')
+    if (!businessId || !jobId) throw fail('business_id and job_id are required')
+    const hook = await unwrap(db.from('ai_lead_webhooks').select('secret,enabled').eq('business_id', businessId).maybeSingle())
+    if (!hook?.enabled || !verifyWebhookSecret(req.get('x-duet-webhook-secret'), hook.secret)) throw fail('Unauthorised', 401)
+    const g = await globalControls(businessId)
+    if (g.emergency_stop) return { accepted: false, reason: 'emergency_stop' }
+    const settings = await settingsMap(businessId)
+    if (!settings.quote_generation?.enabled) return { accepted: false, reason: 'quote_generation_disabled' }
+    const job = await unwrap(db.from('jobs').select('id,business_id,customer_id,status,details,created_at,customer:customers!jobs_customer_id_fkey(id,name,email,phone,address,suburb,notes,source)').eq('business_id', businessId).eq('id', jobId).maybeSingle())
+    if (!job) throw fail('Job not found', 404)
+    if (!isNewLeadJob(job)) return { accepted: false, reason: 'not_a_new_lead' }
+    const lead = leadFromJob(job)
+    // Answer inside the trigger's 5 s budget; the journey (LINZ, pricing, drafting) runs on.
+    res.status(202)
+    setImmediate(() => engine.onInboundLead(businessId, lead).catch(async (e) => {
+      console.warn('[AI lead webhook]', businessId, jobId, e.code || e.message)
+      await log(businessId, { automation: 'quote_generation', stage: 'journey_error', outcome: 'failed', job_id: jobId, summary: `Could not process lead: ${e.code || e.message}` }).catch(() => {})
+    }))
+    return { accepted: true, jobId, requested: lead.requested }
+  }))
 
   // ---------- worker ----------
   let running = false
