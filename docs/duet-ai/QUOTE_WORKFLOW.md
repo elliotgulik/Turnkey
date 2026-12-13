@@ -99,6 +99,14 @@ limits (Nominatim 1/s, Overpass 1 at a time, ArcGIS 4/s, LINZ 8/s):
 `backend/src/ai/outlineProviders.js` holds the providers; `concurrency.js`
 the limiter, rate limiter and the traced fetch that counts requests per run.
 
+### Missing or unusable address: ask the customer, never estimate
+Elliot's rule (13 Dec 2026): an address with no street number, or one the
+geocoder cannot place, is never guessed around. The run stops before any
+measurement as `needs_input` with `needs.items[0].attribute === 'address'`
+and a drafted `needs.customerMessage` (signed Elliot) asking for the full
+street address; staff send it from the job, and `resume` with
+`{ address }` measures and quotes once the customer replies.
+
 ### When unsure: a labelled best guess (default)
 Elliot's rule (13 Dec 2026): when storeys, a footprint or a count cannot be
 established, make the best guess available and let the quote say so. The

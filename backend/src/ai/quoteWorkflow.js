@@ -136,12 +136,21 @@ export function createQuoteWorkflow(d) {
         }
 
         // ----- assess: reuse or measure -----
+        const askForAddress = async (why) => {
+          const first = String(ctx.lead.name || '').trim().split(/\s+/)[0] || 'there'
+          const customerMessage = `Hi ${first}, Elliot from Nova Exterior here. Thanks for your enquiry! To price it properly I just need the full street address of the property (number, street and suburb). Reply here and I'll have the quote across to you shortly. Cheers, Elliot`
+          await patch(run, { status: 'needs_input', stage: 'assess', checkpoints: run.checkpoints, timings: trace.snapshot(), needs: { items: [{ attribute: 'address', why, ask: 'customer', question: 'What is the full street address of the property?' }], customerMessage, resumeWith: { example: { address: '12 Example Street, Suburb, Auckland' } } } })
+        }
+        if (inputs().address) ctx.lead.address = String(inputs().address)
+        if (!c().assess && !/\d/.test(String(ctx.lead.address || ''))) { await askForAddress(ctx.lead.address ? 'Address has no street number' : 'No address given'); return }
+
         let a = c().assess
         if (!a || needsRework(a, inputs())) {
           a = await trace.span('assess', async () => {
             const answers = { ...answersFrom(ctx.lead), ...inputs() }
-            const partial = c().assess_partial
+            let partial = c().assess_partial
             // A resumed run with the missing answer applies it to the saved partial assessment: no second measurement pass.
+            if (answers.address && String(answers.address) !== String(ctx.lead.address)) { ctx.lead.address = String(answers.address); ctx.propertyKey = propertyKey({ address: ctx.lead.address }); partial = null }
             if (partial && (answers.storeys != null || answers.perimeter_m != null || answers.footprint_m2 != null)) {
               const attributes = applyAnswers({ ...partial.attributes }, answers)
               const quantities = Object.fromEntries(ctx.requested.map((svc) => [svc, quantityFor(svc, attributes, answers)]))
@@ -168,6 +177,10 @@ export function createQuoteWorkflow(d) {
             return out
           })
           let blocking = (a.unknowns || []).filter((u) => u.ask)
+          // Business rule (Elliot, 13 Dec 2026): a missing or unusable address is never guessed around.
+          // Ask the customer for it and quote once they answer; everything else may be estimated.
+          const noAddress = blocking.find((u) => u.attribute === 'property')
+          if (noAddress) { run.checkpoints = { ...run.checkpoints, assess_partial: a }; await askForAddress(noAddress.why || 'Address could not be found'); return }
           if (blocking.length && inputs().estimate !== false) {
             // Business rule (13 Dec 2026): when unsure, make a labelled best guess and let the quote say so.
             const est = estimateUnknowns(a.attributes || {}, ctx.requested, { notes: ctx.lead.notes })

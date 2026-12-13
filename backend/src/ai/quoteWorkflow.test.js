@@ -224,6 +224,20 @@ test('default: unsure means a labelled best guess, and the quote says it is a ro
   assert.equal(h.tables.ai_property_assessments.length, 0, 'guesses are never cached as measurements')
 })
 
+test('a missing or unusable address is never estimated: the run stops with a drafted message asking the customer, and resumes on their answer', async () => {
+  const h = harness({ providers: { levels: 1 } })
+  h.tables.customers[0].address = 'Drury'
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
+  assert.equal(out.status, 'needs_input')
+  assert.equal(out.needs.items[0].attribute, 'address'); assert.equal(out.needs.items[0].ask, 'customer')
+  assert.match(out.needs.customerMessage, /^Hi Oliver, Elliot from Nova Exterior/)
+  assert.equal(h.builds.length, 0, 'nothing priced without an address')
+  assert.equal(h.prov.calls.length, 0, 'no provider calls for a suburb-only address')
+  const done = await h.wf.resume({ businessId: 'biz', runId: out.runId, inputs: { address: '1 Test Road, Suburb, Auckland' }, wait: true })
+  assert.equal(done.status, 'succeeded', done.error)
+  assert.ok(h.prov.calls.length > 0, 'the new address was measured')
+})
+
 test('provider failure degrades to the next outline source; a dead geocoder with a lead pin still measures', async () => {
   const h = harness({ providers: { levels: 2, fail: { 'services.arcgis.com': true } } })
   const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
