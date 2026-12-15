@@ -5,8 +5,9 @@
 //
 // Each service has a fixed setup component (getting set up, moving around the
 // property) and a per-unit rate for the effort that scales with size. The
-// defaults were calibrated on 15 Dec 2026 against the owner's corrections of
-// five dry-run quotes (see docs/duet-ai/EFFORT_RATES.md) and can be overridden
+// defaults were fitted on 15 Dec 2026 to 167 past ServiceM8 jobs whose buildings
+// were measured from their map pins, plus the owner's corrections of five dry-run
+// quotes (see docs/duet-ai/EFFORT_RATES.md) and can be overridden
 // per business in businesses.pricing_config.duet_effort_rates:
 //   { house_wash: { setup: 150, rate: 3.5, storeyFactor: 1.7 }, ... }
 //
@@ -15,11 +16,11 @@
 // This model never uses historical medians: a bigger house costs more.
 
 export const DEFAULT_EFFORT_RATES = Object.freeze({
-  house_wash: { unit: 'm', setup: 150, rate: 3.5, storeyFactor: 1.7, min: 350 },
-  roof_treatment: { unit: 'm2', setup: 150, rate: 0.8, storeyFactor: 1.0, min: 300 },
-  windows: { unit: 'm', setup: 70, rate: 1.3, storeyFactor: 1.5, min: 120 },
-  gutter: { unit: 'm', setup: 80, rate: 1.3, storeyFactor: 1.3, min: 140 },
-  spider: { unit: 'm', setup: 120, rate: 1.0, storeyFactor: 1.2, min: 150 },
+  house_wash: { unit: 'm', setup: 330, rate: 1.9, storeyFactor: 1.9, min: 350 },
+  roof_treatment: { unit: 'm2', setup: 190, rate: 0.5, storeyFactor: 1.0, min: 250 },
+  windows: { unit: 'm', setup: 130, rate: 1.2, storeyFactor: 1.3, min: 140 },
+  gutter: { unit: 'm', setup: 100, rate: 1.0, storeyFactor: 1.2, min: 130 },
+  spider: { unit: 'm', setup: 90, rate: 0.8, storeyFactor: 1.2, min: 120 },
   driveway: { unit: 'm2', setup: 0, rate: 4, storeyFactor: 1.0, min: 150 },
   patio: { unit: 'm2', setup: 0, rate: 6, storeyFactor: 1.0, min: 150 },
   deck: { unit: 'm2', setup: 0, rate: 6, storeyFactor: 1.0, min: 150 },
