@@ -1578,9 +1578,14 @@ export function installSalesPlatform(
     // A delivered ServiceM8 quote leaves the incoming-lead queue. This is a
     // pipeline milestone, not proof that ServiceM8 emailed the customer: do not
     // fabricate quoteSentAt or start TurnKey's customer-email follow-ups.
-    if (mode === "quote") await unwrap(db.from("jobs").update({ status: "quoted" })
+    if (mode === "quote") {
+      const advanced = await unwrap(db.from("jobs").update({ status: "quoted" })
       .eq("business_id", task.business_id).eq("id", job.id)
-      .in("status", ["new", "contacted", "qualified", "quoting", "followup", "quoted"]));
+      .eq("quote_id", q.id)
+      .in("status", ["new", "contacted", "qualified", "quoting", "followup", "quoted"]).select("id"));
+      if (advanced.length) await unwrap(db.from("quotes").update({ status: "sent" })
+        .eq("business_id", task.business_id).eq("id", q.id).eq("status", "draft"));
+    }
     // Renew delivery confirmation even when an unchanged PDF is reused.
       await unwrap(
         db

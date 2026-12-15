@@ -1276,10 +1276,23 @@ test('quote mode accepts draft quote and quoting opportunity without inventing s
   const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
-  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.quotes[0].status,'sent');assert.equal(f.db.tables.jobs[0].status,'quoted');
   assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
   const remote=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
   assert.equal(remote.status,'Quote');assert.equal(remote.quote_sent,undefined);
+});
+
+test('quote stage only advances after every transfer lane succeeds and preserves viewed quotes',async()=>{
+  const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
+  await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+  const task=structuredClone(f.db.tables.integration_tasks[0]);
+  f.db.fail=(table,op)=>table==='external_object_mappings'&&op==='update';
+  await assert.rejects(f.worker.transfer(task));
+  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoting');
+  f.db.fail=null;f.db.tables.quotes[0].status='viewed';
+  await f.worker.transfer(task);
+  assert.equal(f.db.tables.quotes[0].status,'viewed');assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
 });
 
 test('changed draft-to-approved prices are blocked before promotion or line writes, including automatic trigger payloads',async()=>{

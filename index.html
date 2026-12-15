@@ -10770,6 +10770,7 @@ async function persistRecordToSupabase(r){
     assertSession();
     if(error)throw error;
     if(quote.status==='accepted')acceptedDetails=await reconcileAccepted(quote);
+    else if(['sent','viewed'].includes(quote.status))r.quoteStatus=quote.status;
   }
   // A record with no jobId yet has never been persisted — move() already
   // blocks marking that won without a saved quote, so reaching this with
@@ -10784,7 +10785,7 @@ async function persistRecordToSupabase(r){
   if(!acceptedDetails&&r.total>0&&r.services?.length&&!r.legacyQuoteMissing){
     // Freeze tax with the editable quote; accepted snapshots are reconciled above.
     if(typeof r.gstRegistered!=='boolean')r.gstRegistered=COST_INPUTS.gstRegistered===true;
-    const quotePayload={business_id:biz,lead_id:r.customerId,amount:r.total,status:isWon(r)?'accepted':isLost(r)?'declined':r.quoteSentAt?'sent':'draft'};
+    const quotePayload={business_id:biz,lead_id:r.customerId,amount:r.total,status:isWon(r)?'accepted':isLost(r)?'declined':r.quoteSentAt||['sent','viewed'].includes(r.quoteStatus)?(r.quoteStatus==='viewed'?'viewed':'sent'):'draft'};
     if(r.quoteId){
       // The predicate closes the read/update race with public acceptance.
       const {data,error}=await sb.from('quotes').update(quotePayload).eq('id',r.quoteId).eq('business_id',biz).neq('status','accepted').select('public_token').maybeSingle();
