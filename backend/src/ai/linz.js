@@ -41,10 +41,16 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
       return asBuffer ? Buffer.from(await r.arrayBuffer()) : r.json()
     } finally { clearTimeout(t) }
   }
-  function wfs(layer, params) {
+  // LINZ names WFS feature types "data.linz.govt.nz:layer-<id>" in GetCapabilities; the bare
+  // "layer-<id>" form is tried second for keys/sites that still accept it.
+  const TYPE_PREFIX = 'data.linz.govt.nz:'
+  async function wfs(layer, params) {
     if (!apiKey) throw Object.assign(new Error('LINZ_API_KEY is not set'), { code: 'LINZ_NOT_CONFIGURED', permanent: true })
-    const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'GetFeature', typeNames: `layer-${layer}`, outputFormat: 'json', srsName: 'EPSG:4326', ...params })
-    return get(`https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?${q}`)
+    const url = (typeNames) => `https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?${new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'GetFeature', typeNames, outputFormat: 'json', srsName: 'EPSG:4326', ...params })}`
+    try { return await get(url(`${TYPE_PREFIX}layer-${layer}`)) } catch (e) {
+      if (!/unknown|not found|does not exist/i.test(e.message)) throw e
+      return get(url(`layer-${layer}`))
+    }
   }
 
   /** Address search: returns candidate addresses with coordinates. */
@@ -130,9 +136,10 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
       const r = await fetchImpl(url, { headers: { accept: 'application/xml' }, signal: ctl.signal })
       const body = await r.text()
       if (!r.ok) return { configured: true, fingerprint, ok: false, status: r.status, error: (body.match(/<ows:ExceptionText>([^<]*)/)?.[1] || body.replace(/<[^>]+>/g, ' ').trim()).slice(0, 200) }
-      const ids = new Set([...body.matchAll(/<(?:wfs:)?Name>(?:[a-z0-9_]+:)?layer-(\d+)<\/(?:wfs:)?Name>/g)].map((m) => m[1]))
+      const ids = new Set([...body.matchAll(/<(?:wfs:)?Name>(?:[a-z0-9_.-]+:)?layer-(\d+)<\/(?:wfs:)?Name>/g)].map((m) => m[1]))
       const wanted = Object.fromEntries(Object.entries(layers).map(([k, id]) => [k, { layer: id, visible: ids.has(String(id)) }]))
-      return { configured: true, fingerprint, ok: ids.size > 0, status: r.status, visibleLayers: ids.size, layers: wanted, hasWhitespace: apiKey !== apiKey.trim() }
+      const sample = [...body.matchAll(/<(?:wfs:)?Name>([^<]{0,60})<\/(?:wfs:)?Name>/g)].slice(0, 3).map((m) => m[1])
+      return { configured: true, fingerprint, ok: ids.size > 0, status: r.status, visibleLayers: ids.size, layers: wanted, sampleNames: sample, hasWhitespace: apiKey !== apiKey.trim() }
     } catch (e) {
       return { configured: true, fingerprint, ok: false, error: e.message }
     } finally { clearTimeout(t) }
