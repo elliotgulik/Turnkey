@@ -42,6 +42,7 @@ export function createRecords({ db, frontendOrigin = 'https://turnkeycrm.net', n
     const details = {
       services: serviceLines(q, storeys), total: Number(q.customerTotalInclGst), gstRegistered,
       estimatedCost: q.estimatedCost ?? null, estimatedMarginPct: q.operatingMargin != null ? Math.round(q.operatingMargin * 1000) / 10 : null, targetMargin: q.targetMargin ?? null,
+      duetPricingEvidence: q.pricingEvidence || [],
       source: 'duet_ai', duetJourneyId: p.journeyId, propertyAssessmentId: p.assessment?.id || null,
       jobNotes: [p.facts?.special_instructions, p.facts?.access_requirements ? `Access: ${p.facts.access_requirements}` : null].filter(Boolean).join('\n') || undefined,
       salesNotes: `Duet AI quote. Measurement: ${(q.lines || []).map((l) => `${l.service} ${l.quantity ?? '?'}${l.unit || ''} (${l.status || 'unknown'}${l.uncertaintyPct != null ? ` ±${l.uncertaintyPct}%` : ''})`).join('; ')}. Price uncertainty ±${q.uncertaintyPct ?? '?'}%.`,

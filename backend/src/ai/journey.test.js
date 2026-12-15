@@ -40,7 +40,7 @@ function harness(opts = {}) {
     assess: { run: async ({ address, requested }) => {
       if (opts.unassessable) return { attributes: {}, quantities: {}, unknowns: [{ attribute: 'roof_pitch', why: 'imagery too old', ask: null }], lat: -36.8, lng: 174.77, propertyMatch: { ambiguous: false } }
       if (opts.askStoreys && !opts._storeysAnswered) { opts._storeysAnswered = true; return { attributes: {}, quantities, unknowns: [{ attribute: 'storeys', why: 'height unavailable', ask: 'question', question: 'Is the house single or two storey?' }], lat: -36.8, lng: 174.77, propertyMatch: { ambiguous: false } } }
-      return { assessmentId: 'pm1', attributes: { storeys: { value: 2, status: 'inferred' }, access: { value: 'standard', status: 'inferred' } }, quantities: Object.fromEntries(requested.map((s) => [s, quantities[s] || { quantity: null, status: 'unknown' }])), unknowns: [], lat: -36.8, lng: 174.77, propertyMatch: { ambiguous: false }, sources: ['linz_outline'] }
+      return { assessmentId: 'pm1', attributes: { storeys: { value: 2, status: 'customer_reported',source:'customer_answer',evidence:{answer:'two storeys on every side'} }, access: { value: 'standard', status: 'inferred' } }, quantities: Object.fromEntries(requested.map((s) => [s, quantities[s] || { quantity: null, status: 'unknown' }])), unknowns: [], lat: -36.8, lng: 174.77, propertyMatch: { ambiguous: false }, sources: ['linz_outline'] }
     } },
     quote: { build: async ({ lines }) => ({ ok: true, fingerprint: 'fp' + lines.length, lines: lines.map((l) => ({ ...l, label: l.service, priceInclGst: 400 })), recommendedExGst: 695.65, gst: 104.35, customerTotalInclGst: 800, belowMinimum: false, uncertaintyPct: 9, confidenceScore: 0.9, duration: { elapsedMin: 240, recommendedBookingMin: 300, crew: 2 } }) },
     records: { createQuote: async () => ({ jobId: 'job1', quoteId: 'quote1', publicUrl: 'https://turnkey/quote.html?t=tok' }), markQuoteSent: async () => {}, quoteStatus: async () => opts.quoteStatus || 'sent',
@@ -468,7 +468,7 @@ test('no paid AI: a complete structured lead reaches quote_sent on templates alo
   assert.equal(h.forms.length, 0, 'nothing to ask')
 })
 
-test('no paid AI: unknown storeys sends the template question with a secure form link; the form answer resumes the same journey', async () => {
+test('no paid AI: a split-level answer resumes the same journey but unseen sides still need confirmation', async () => {
   const h = noAi(harness())
   h.deps.assess.run = async () => measured()
   const { journey } = await h.engine.onInboundLead('biz', { id: 'job-u', email: 'm@example.com', name: 'Murti', address: '5 Example Street, Drury', requested: ['house_wash'] })
@@ -481,7 +481,8 @@ test('no paid AI: unknown storeys sends the template question with a secure form
   await h.engine.onStructuredAnswers(journey.id, { purpose: 'details', answers: { storeys: 'split', rear_lower_level: 'yes' } })
   assert.equal(journey.state, 'assessing'); assert.equal(journey.waiting_on, null)
   await h.engine.advance(journey)
-  assert.equal(journey.state, 'quote_sent')
+  assert.equal(journey.state, 'awaiting_info')
+  assert.equal(h.sent.some(m=>m.kind==='quote'),false,'do not firm-price unseen elevations')
   assert.equal(journey.data.assessment.attributes.storeys.value, 2, 'lower level at the back counts as two exposed levels')
   assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported')
 })

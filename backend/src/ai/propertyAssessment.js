@@ -133,7 +133,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
       const unc = { pct: osm ? 10 : 6, reason: osm ? 'OpenStreetMap outlines are traced by volunteers from imagery; eaves and annexes vary' : 'Outline vertices are captured from aerial imagery at ~0.3–0.5 m; eaves and small annexes may be included or excluded' }
       attributes.footprint_m2 = attr(main.footprintM2, 'm2', 'measured', src, { capturedAt: main.captureDate, uncertainty: { ...unc, low: r(main.footprintM2 * (1 - unc.pct / 100)), high: r(main.footprintM2 * (1 + unc.pct / 100)) }, evidence: { buildingId: main.buildingId, ring: main.ring, method: 'geodesic polygon area' }, reliableFor: ['roof_treatment', 'gutter'] })
       attributes.perimeter_m = attr(main.perimeterM, 'm', 'measured', src, { capturedAt: main.captureDate, uncertainty: { pct: osm ? 8 : 5, low: r(main.perimeterM * (osm ? 0.92 : 0.95)), high: r(main.perimeterM * (osm ? 1.08 : 1.05)), reason: 'Outline simplification shortens perimeter slightly on complex plans' }, evidence: { buildingId: main.buildingId }, reliableFor: ['house_wash', 'gutter', 'spider'] })
-      attributes.roof_footprint_m2 = attr(main.footprintM2, 'm2', 'measured', src, { capturedAt: main.captureDate, uncertainty: { pct: 8, low: r(main.footprintM2 * 0.92), high: r(main.footprintM2 * 1.1), reason: 'Eave overhang (typically +5–10%) is not in the outline' }, reliableFor: ['roof_treatment'] })
+      attributes.roof_footprint_m2 = attr(main.footprintM2, 'm2', 'measured', src, { capturedAt: main.captureDate, uncertainty: { pct: 8, low: r(main.footprintM2 * 0.92), high: r(main.footprintM2 * 1.1), reason: 'Roof outline in plan view; eaves are generally included. Dataset age and tracing errors need verification; this is not floor area' }, reliableFor: ['roof_treatment'] })
       attributes.roof_complexity = attr(main.ring.length - 1 <= 6 ? 'simple' : main.ring.length - 1 <= 12 ? 'moderate' : 'complex', 'class', 'inferred', src, { evidence: { vertices: main.ring.length - 1 }, uncertainty: { reason: 'Vertex count is a proxy for hips, valleys and dormers' } })
     } else {
       unknowns.push({ attribute: 'footprint_m2', why: lat != null ? `No building outline for this address (tried ${providersTried.filter((x) => /outline|overpass/.test(x)).join(', ') || 'no outline source'})` : 'No building outline for this address', ask: p.photos?.length ? null : 'photos', question: 'Could you send two or three photos of the house (front, back and a side) so we can size the job?', views: lat != null ? assessmentPassViews(lat, lng) : undefined })
@@ -357,12 +357,13 @@ export function quantityFor(svc, a, answers = {}) {
     }
     case 'fence': {
       const f = a.fence_m
+      if (f && ![1, 2].includes(a.fence_sides?.value)) return base('fence_m', f.value, 'm', f.status, f.source, f.uncertainty?.pct ?? 20, { ask: 'question', attribute: 'fence_sides', why: 'Fence faces not confirmed', question: 'Would you like one side or both sides of the fence cleaned?' })
       if (!f) return base('fence_m', null, 'm', 'unknown', null, null, { ask: 'question', why: 'Fence length and sides unknown', question: 'How many metres of fence is it roughly, is it one side or both, and what is it made of?' })
       return base('fence_m', f.value, 'm', f.status, f.source, f.uncertainty?.pct ?? 20, { sides: a.fence_sides?.value ?? null })
     }
     case 'windows': {
       const w = a.windows_count
-      if (!w) return base('windows_count', null, 'count', 'unknown', null, null, { ask: 'question', why: 'Windows cannot be counted from aerial data', question: 'Roughly how many windows are there, and are any hard to reach (above a roof, or on a second storey without ground access)?' })
+      if (!w) return base('windows_count', null, 'count', 'unknown', null, null, { ask: 'question', why: 'Windows cannot be counted from aerial data', question: 'How many individual glass panes need exterior cleaning (count each pane, rather than each window frame), and are any hard to reach (above a roof, or on a second storey without ground access)?' })
       return base('windows_count', w.value, 'count', w.status || 'customer_reported', w.source, w.uncertainty?.pct ?? 20)
     }
     case 'spider':
@@ -388,10 +389,11 @@ function haversine(lat1, lng1, lat2, lng2) {
 }
 function pickMainBuilding(buildings, lat, lng) {
   if (!buildings.length) return null
-  // Prefer the largest footprint; if the address point sits inside another large building, prefer that.
+  // Prefer the building containing the address pin, even beside a much larger neighbour.
+  // Other buildings still require an explicit scope confirmation above.
   const sorted = buildings.slice().sort((a, b) => b.footprintM2 - a.footprintM2)
   const containing = lat != null ? buildings.find((b) => b.ring && pointInRingLL(lat, lng, b.ring)) : null
-  if (containing && containing.footprintM2 >= sorted[0].footprintM2 * 0.5) return containing
+  if (containing) return containing
   return sorted[0]
 }
 function pointInRingLL(lat, lng, ring) {
