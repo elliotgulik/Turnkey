@@ -616,7 +616,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       }
     } catch (e) { console.warn('[AI email worker]', e.code || e.message) } finally { ticking = false }
   }
-  const journeys = installJourneyRoutes(app, { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, sendNotification, workerPollMs, deps: journeyDeps })
+  const journeys = installJourneyRoutes(app, { db, base, guard, route, requireBusiness, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, sendNotification, workerPollMs, deps: journeyDeps })
   let timer = null
   // Inbound email triage keeps its two-minute poll; lead events and due journeys run on the durable worker
   // (outbox claims, leases, immediate wake from the DB trigger, 15 s recovery poll).

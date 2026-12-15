@@ -19,7 +19,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
 
 export function installJourneyRoutes(app, h) {
-  const { db, base, guard, route, globalControls, settingsMap, log, enqueueApproval, now } = h
+  const { db, base, guard, route, requireBusiness, globalControls, settingsMap, log, enqueueApproval, now } = h
   const deps = h.deps || createJourneyDeps({ db, assistant: h.assistant, recommend: h.recommend, globalControls, settingsMap, log, enqueueApproval, now, getValidAccessToken: h.getValidAccessToken, gmail: h.gmail, salesPlatform: h.salesPlatform, frontendOrigin: h.frontendOrigin, weatherFetch: h.weatherFetch, fetchImpl: h.fetchImpl, styleExamples: h.styleExamples })
   const engine = createJourneyEngine(deps)
   const converter = h.converter || createLeadConverter({ db, now })
