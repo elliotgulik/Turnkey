@@ -6,6 +6,7 @@ import { uploadQuoteAttachment } from "./handoffAttachment.js";
 import * as gmailProvider from "./providers/gmail.js";
 import { createMailboxSync } from "./emailSync.js";
 import { syncHandoffContacts, fullAddress } from "./handoffContacts.js";
+import { resolveHandoffCompany } from "./handoffCompany.js";
 import { createRequire } from "node:module";
 import { encryptToken, decryptToken } from "./crypto.js";
 import * as SM from "./salesTransfer.js";
@@ -1401,52 +1402,52 @@ export function installSalesPlatform(
       .filter(Boolean)
       .join("\n");
     const description = quoteJobDescription(snapshot, lines);
-    // ServiceM8 refuses a second active client with an existing name (400 on
-    // POST /company.json). A customer who is already a ServiceM8 client, or who
-    // was created there by hand, is adopted into the mapping instead of failing
-    // the transfer; an ambiguous name is reported for a person to merge.
-    const adoptCompanyByName = async (name) => {
-      const filter = `name eq '${String(name).replace(/'/g, "''")}'`;
-      let rows;
-      try { rows = (await call(task.business_id, `/company.json?$filter=${encodeURIComponent(filter)}`, { generation: c.generation })).data; }
-      catch (error) { if (error.status === 404) return null; throw error; }
-      const wanted = String(name).trim().toLowerCase();
-      const active = (Array.isArray(rows) ? rows : []).filter(r => r && SM.uuid(r.uuid) &&
-        ![0, "0", false].includes(r.active) && String(r.name || "").trim().toLowerCase() === wanted);
-      if (!active.length) return null;
-      let match = active;
-      if (match.length > 1) {
-        const site = fullAddress(contactCustomer).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-        const sameSite = active.filter(r => site && String(r.address || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim() === site);
-        match = sameSite.length ? sameSite : active;
-      }
-      if (match.length > 1) throw fail(`ServiceM8 has ${match.length} active clients named "${name}". Merge or rename them in ServiceM8, then retry.`, 409);
-      await unwrap(db.from("external_object_mappings").update({ external_uuid: match[0].uuid, synced_at: new Date().toISOString() })
+    const resolveCompany = async (name, address) => resolveHandoffCompany({
+      name, address, customer: contactCustomer,
+      findByName: async (candidateName) => {
+        const filter = `name eq '${String(candidateName).replace(/'/g, "''")}'`;
+        const encoded = encodeURIComponent(filter).replace(/[!'()*]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+        let rows;
+        try { rows = (await call(task.business_id, `/company.json?$filter=${encoded}`, { generation: c.generation })).data; }
+        catch (error) { if (error.status === 404) return []; throw error; }
+        if (!Array.isArray(rows)) throw fail("ServiceM8 returned an invalid client list.", 502);
+        return rows.filter(r => r && SM.uuid(r.uuid) && ![0, "0", false].includes(r.active) &&
+          String(r.name || "").trim().toLowerCase() === candidateName.trim().toLowerCase());
+      },
+      mappedCustomer: async (uuid) => (await unwrap(db.from("external_object_mappings").select("local_id")
         .eq("business_id", task.business_id).eq("connection_generation", c.generation)
-        .eq("object_type", "company").eq("local_id", String(customer.id)));
-      return match[0].uuid;
-    };
+        .eq("object_type", "company").eq("external_uuid", uuid).maybeSingle()))?.local_id || null,
+      contactsFor: async (uuid) => {
+        const rows = (await call(task.business_id, `/companycontact.json?$filter=${encodeURIComponent(`company_uuid eq '${uuid}'`)}`, { generation: c.generation })).data;
+        if (!Array.isArray(rows)) throw fail("ServiceM8 returned an invalid client contact list.", 502);
+        return rows.filter(r => r.company_uuid === uuid && ![0, "0", false].includes(r.active));
+      },
+    });
     const companyCreator = async (args) => {
-      // New companies get the full property address (street and suburb), the
-      // same value the contact sync maintains; a billing address that already
-      // differs on an existing company is preserved by syncHandoffContacts.
       const address = fullAddress(contactCustomer) || args.address || "";
       const name = args.name.slice(0, 100);
       const map = await mapping(c, "company", customer.id);
-      if (!map.synced_at) {
-        const adopted = await adoptCompanyByName(name);
-        if (adopted) return { recordUuid: adopted };
-      }
-      try {
-        const m = await ensure(c, "company", customer.id, { name, address, billing_address: address });
+      if (map.synced_at) return { recordUuid: map.external_uuid };
+      const deliver = async (choice) => {
+        // Save the display label before remote writes so interrupted retries
+        // and contact sync never rename a distinct client back to a collision.
+        await unwrap(db.from("external_object_mappings").update({
+          snapshot: { ...map.snapshot, companyDisplayName: choice.name },
+          ...(choice.uuid ? { external_uuid: choice.uuid, synced_at: new Date().toISOString() } : {}),
+        }).eq("business_id", task.business_id).eq("connection_generation", c.generation)
+          .eq("object_type", "company").eq("local_id", String(customer.id)));
+        if (choice.uuid) return { recordUuid: choice.uuid };
+        const m = await ensure(c, "company", customer.id, { name: choice.name, address, billing_address: address });
         return { recordUuid: m.external_uuid };
-      } catch (error) {
-        // Created between the lookup and the POST, or a name match ServiceM8
-        // applies more loosely than ours: adopt rather than fail.
+      };
+      const choice = await resolveCompany(name, address);
+      try { return await deliver(choice); }
+      catch (error) {
         if (error.status !== 400) throw error;
-        const adopted = await adoptCompanyByName(name);
-        if (!adopted) throw error;
-        return { recordUuid: adopted };
+        // Resolve a create race using identity evidence, never the name alone.
+        const recovered = await resolveCompany(name, address);
+        if (!recovered.uuid && recovered.name === choice.name) throw error;
+        return deliver(recovered);
       }
     };
     const jobCreator = async (args) => {
@@ -1531,8 +1532,9 @@ export function installSalesPlatform(
       await call(task.business_id,remotePath,{generation:c.generation,method:'POST',body:{job_description:description}});
     // Refresh OAuth once before overlapping lanes; each request still verifies generation.
     await credentials(task.business_id);
+    const companyDisplayName = (await mapping(c, "company", customer.id)).snapshot?.companyDisplayName;
     await completeHandoffLanes([
-    () => syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer,
+    () => syncHandoffContacts({ companyUuid: core.companyUuid, jobUuid: core.jobUuid, customer: contactCustomer, companyName: companyDisplayName,
       request: (path, options = {}) => call(task.business_id, path, { ...options, generation: c.generation }),
       mapping: (type, localId) => mapping(c, type, localId),
       adopt: (type, localId, externalUuid) => unwrap(db.from("external_object_mappings")

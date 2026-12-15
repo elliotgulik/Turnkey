@@ -74,7 +74,7 @@ async function updateChanged(request, path, existing, desired) {
  * markSynced(type, localId) stamps completion. All callbacks may be async.
  * Returns {companyUuid, jobUuid}; failures propagate to the handoff worker.
  */
-export async function syncHandoffContacts({ companyUuid, jobUuid, customer, request, mapping, adopt, markSynced }) {
+export async function syncHandoffContacts({ companyUuid, jobUuid, customer, companyName, request, mapping, adopt, markSynced }) {
   if (!companyUuid || !jobUuid || !customer?.id) throw new Error('Company UUID, job UUID and current customer ID are required')
   for (const callback of [request, mapping, adopt, markSynced]) {
     if (typeof callback !== 'function') throw new TypeError('Contact sync requires request, mapping, adopt and markSynced callbacks')
@@ -83,7 +83,7 @@ export async function syncHandoffContacts({ companyUuid, jobUuid, customer, requ
   const company = (await request(companyPath, { method: 'GET' })).data
   const address = fullAddress(customer)
   const companyFields = {}
-  if (text(customer.name)) companyFields.name = text(customer.name)
+  if (text(companyName) || text(customer.name)) companyFields.name = text(companyName) || text(customer.name)
   if (address) companyFields.address = address
   const billingAddress = text(customer.billing_address) || (!text(company?.billing_address) ? address : '')
   if (billingAddress) companyFields.billing_address = billingAddress
