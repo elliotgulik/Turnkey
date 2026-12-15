@@ -126,7 +126,7 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
   }
 
   /** Diagnostic: which configured layers the key can actually query over WFS. Never returns the key. */
-  async function capabilities() {
+  async function capabilities({ find = null } = {}) {
     const fingerprint = apiKey ? `${apiKey.length} chars, starts ${apiKey.slice(0, 3)}…` : null
     if (!apiKey) return { configured: false, fingerprint, ok: false, error: 'LINZ_API_KEY is not set' }
     const url = `https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?service=WFS&version=2.0.0&request=GetCapabilities`
@@ -139,7 +139,10 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
       const ids = new Set([...body.matchAll(/<(?:wfs:)?Name>(?:[a-z0-9_.-]+:)?layer-(\d+)<\/(?:wfs:)?Name>/g)].map((m) => m[1]))
       const wanted = Object.fromEntries(Object.entries(layers).map(([k, id]) => [k, { layer: id, visible: ids.has(String(id)) }]))
       const sample = [...body.matchAll(/<(?:wfs:)?Name>([^<]{0,60})<\/(?:wfs:)?Name>/g)].slice(0, 3).map((m) => m[1])
-      return { configured: true, fingerprint, ok: ids.size > 0, status: r.status, visibleLayers: ids.size, layers: wanted, sampleNames: sample, hasWhitespace: apiKey !== apiKey.trim() }
+      // Optional title search, e.g. find=address, to locate the right layer id for this key.
+      const matches = find ? [...body.matchAll(/<(?:wfs:)?FeatureType>[\s\S]*?layer-(\d+)<\/(?:wfs:)?Name>\s*<(?:wfs:)?Title>([^<]*)<\/(?:wfs:)?Title>/g)]
+        .filter((m) => m[2].toLowerCase().includes(String(find).toLowerCase())).slice(0, 25).map((m) => ({ layer: m[1], title: m[2] })) : undefined
+      return { configured: true, fingerprint, ok: ids.size > 0, status: r.status, visibleLayers: ids.size, layers: wanted, sampleNames: sample, matches, hasWhitespace: apiKey !== apiKey.trim() }
     } catch (e) {
       return { configured: true, fingerprint, ok: false, error: e.message }
     } finally { clearTimeout(t) }
