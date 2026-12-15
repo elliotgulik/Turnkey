@@ -126,7 +126,11 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
     for (const job of jobs) {
       if (rows.length >= limit) break
       const d = job.details || {}
-      const address = [job.customer?.address || d.address, job.customer?.suburb || d.suburb].filter(Boolean).join(', ')
+      // CRM addresses carry newlines and sometimes repeat the street in the suburb column; the geocoder wants one clean line with a city.
+      const parts = [job.customer?.address || d.address, job.customer?.suburb || d.suburb].filter(Boolean).join(', ').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean)
+      const seen = new Set(); const clean = parts.filter((x) => { const k = x.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true })
+      if (!clean.some((x) => /auckland/i.test(x))) clean.push('Auckland')
+      const address = clean.join(', ')
       const lines = (d.services || []).map((s) => ({ svc: AI_SVC[s.svc] || s.svc, qty: Number(s.qty) || null, storeys: s.storeys || d.storeys || null, price: Number(s.fixedPrice) || null })).filter((l) => l.svc && l.price > 0)
       if (!address || !/\d/.test(address) || !lines.length) continue
       const started = now()
@@ -134,8 +138,11 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
       try {
         const a = await deps.assessor.run({ businessId: req.businessId, address, requested: lines.map((l) => l.svc), customerAnswers: {} })
         row.match = { ambiguous: !!a.propertyMatch?.ambiguous, sources: a.sources, unknowns: (a.unknowns || []).map((u) => u.attribute) }
-        const storeysKnown = a.attributes?.storeys?.value
-        row.storeys = { predicted: storeysKnown ?? null, historical: lines.find((l) => l.storeys)?.storeys ?? null, underestimated: storeysKnown != null && lines.some((l) => l.storeys && Number(l.storeys) > storeysKnown) }
+        const predicted = a.attributes?.storeys?.value ?? null
+        const historicalStoreys = Number(lines.find((l) => l.storeys)?.storeys) || null
+        // The booking form asks storeys, so the quoter's own record stands in for the customer's answer here.
+        const storeysKnown = predicted ?? historicalStoreys
+        row.storeys = { predicted, historical: historicalStoreys, source: predicted != null ? 'assessed' : historicalStoreys ? 'customer_reported (historical)' : null, underestimated: predicted != null && historicalStoreys != null && historicalStoreys > predicted }
         const material = lines.some((l) => ['house_wash', 'windows', 'gutter', 'spider'].includes(l.svc))
         if (a.propertyMatch?.ambiguous) row.outcome = 'review:property_match'
         else if (material && storeysKnown == null) row.outcome = 'clarify:storeys'

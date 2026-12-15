@@ -372,11 +372,18 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     try {
       const records = []
       if (readServiceM8List) {
-        const [jobs, materials, activities] = await Promise.all([
-          readServiceM8List(businessId, '/job.json?$filter=' + encodeURIComponent("active eq 1")),
-          readServiceM8List(businessId, '/jobmaterial.json?$filter=' + encodeURIComponent('active eq 1')),
-          readServiceM8List(businessId, '/jobactivity.json?$filter=' + encodeURIComponent('active eq 1')).catch((e) => { if (e.status === 403) return []; throw e }),
-        ])
+        // Some ServiceM8 accounts reject the active filter on bulk lists with a 400; read unfiltered and keep active rows.
+        const readActive = async (resource, optional = false) => {
+          const keep = (rows) => rows.filter((r) => r.active === undefined || Number(r.active) === 1)
+          try { return keep(await readServiceM8List(businessId, `/${resource}.json?$filter=` + encodeURIComponent('active eq 1'))) }
+          catch (e) {
+            if (optional && e.status === 403) return []
+            if (e.status !== 400) throw Object.assign(e, { message: `${resource}: ${e.message}` })
+            try { return keep(await readServiceM8List(businessId, `/${resource}.json`)) }
+            catch (e2) { if (optional && e2.status === 403) return []; throw Object.assign(e2, { message: `${resource}: ${e2.message}` }) }
+          }
+        }
+        const [jobs, materials, activities] = await Promise.all([readActive('job'), readActive('jobmaterial'), readActive('jobactivity', true)])
         const byJob = (rows) => rows.reduce((m, r) => (m.get(r.job_uuid) || m.set(r.job_uuid, []).get(r.job_uuid)).push(r) && m, new Map())
         const mats = byJob(materials), acts = byJob(activities)
         for (const job of jobs) {
