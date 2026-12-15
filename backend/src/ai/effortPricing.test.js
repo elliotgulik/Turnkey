@@ -49,7 +49,7 @@ test('unknown services are reported, not priced, and business overrides replace 
 
 
 test('effort prices preserve dimensions, fence faces and difficult access',()=>{
- assert.equal(effortLine(DEFAULT_EFFORT_RATES,{service:'windows',quantity:20,unit:'count'}),null,'a perimeter rate cannot price panes')
+ assert.equal(effortLine(DEFAULT_EFFORT_RATES,{service:'house_wash',quantity:20,unit:'count'}),null,'a perimeter rate cannot price a count')
  const one=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:1}).priceInclGst
  const both=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:2}).priceInclGst
  const hard=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:2,access:'hard'}).priceInclGst
@@ -63,4 +63,11 @@ test('margin floor flags only quotes more than the leeway under the target', asy
   assert.equal(belowMarginFloor(0.35, 0.40), false)
   assert.equal(belowMarginFloor(0.34, 0.40), true)
   assert.equal(belowMarginFloor(null, 0.40), false)
+})
+
+test('a customer-reported window count is priced through the count-to-metres conversion', () => {
+  const byCount = effortLine(DEFAULT_EFFORT_RATES, { service: 'windows', quantity: 14, unit: 'count' })
+  const byWall = effortLine(DEFAULT_EFFORT_RATES, { service: 'windows', quantity: 56, unit: 'm' })
+  assert.equal(byCount.priceInclGst, byWall.priceInclGst)
+  assert.equal(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 14, unit: 'count' }), null)
 })

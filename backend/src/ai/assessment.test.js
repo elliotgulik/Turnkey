@@ -38,7 +38,7 @@ function fakeLinz({ buildings = [RECT], heights = [6.2, 6.4, 6.1, 6.3, 6.0, 5.9,
   }
 }
 
-test('assessment measures footprint and perimeter, infers two storeys from LiDAR, and leaves windows unknown', async () => {
+test('assessment measures footprint and perimeter, infers two storeys from LiDAR, and estimates windows from wall length', async () => {
   const a = createAssessor({ linz: fakeLinz() })
   const r = await a.run({ businessId: 'b', address: '12 Example Street, Takapuna', requested: ['house_wash', 'roof_treatment', 'windows'] })
   assert.equal(r.propertyMatch.ambiguous, false)
@@ -49,8 +49,10 @@ test('assessment measures footprint and perimeter, infers two storeys from LiDAR
   assert.equal(r.quantities.house_wash.quantity, r.attributes.perimeter_m.value)
   assert.equal(r.quantities.roof_treatment.status, 'inferred', 'roof surface is derived, never claimed measured')
   assert.ok(r.quantities.roof_treatment.quantity > r.attributes.roof_footprint_m2.value, 'surface exceeds footprint')
-  assert.equal(r.quantities.windows.status, 'unknown')
-  assert.ok(r.unknowns.some((u) => u.attribute === 'windows_count' && u.ask === 'question'))
+  assert.equal(r.quantities.windows.status, 'estimated')
+  assert.equal(r.quantities.windows.unit, 'm')
+  assert.equal(r.quantities.windows.quantity, r.attributes.perimeter_m.value)
+  assert.ok(!r.unknowns.some((u) => u.attribute === 'windows_count'), 'an estimated window line is quoted, not blocked on a question')
   assert.equal(r.attributes.hidden_sides.status, 'unknown')
   assert.deepEqual(r.sources.sort(), ['linz_addresses', 'linz_building_outlines', 'linz_lidar', 'linz_parcels'])
 })

@@ -201,15 +201,17 @@ test('partial failures are reported as what they are: queued is not verified, di
   assert.equal(m.transfer.verified, false)
 })
 
-test('default accuracy mode asks for missing panes instead of inventing them', async () => {
+test('default accuracy mode quotes windows as an estimate from wall length (owner decision 15 Dec 2026) and takes a count when given', async () => {
   const h = harness({ providers: { levels: 2 }, services: [{ service_id: 'housewash' }, { name: 'Exterior Window Clean' }] })
   const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
-  assert.equal(out.status, 'needs_input')
-  assert.deepEqual(out.needs.items.map((i) => i.attribute), ['windows_count'])
-  assert.equal(h.builds.length, 0)
-  const done = await h.wf.resume({ businessId: 'biz', runId: out.runId, inputs: { windows_count: 18 }, wait: true })
-  assert.equal(done.status, 'succeeded', done.error)
-  assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').quantity, 18)
+  assert.equal(out.status, 'succeeded', out.error)
+  const win = h.builds[0].lines.find((l) => l.service === 'windows')
+  assert.equal(win.status, 'estimated')
+  assert.equal(win.unit, 'm')
+  assert.ok(win.quantity > 0, 'window line priced from the measured wall length')
+  const counted = await h.wf.start({ businessId: 'biz', jobId: 'job1', inputs: { windows_count: 18 }, wait: true })
+  assert.equal(counted.status, 'succeeded', counted.error)
+  assert.equal(h.builds.at(-1).lines.find((l) => l.service === 'windows').quantity, 18)
 })
 
 test('explicit rough-estimate mode labels guesses and never caches them as measurements', async () => {

@@ -222,6 +222,9 @@ export function installJourneyRoutes(app, h) {
   // Staff-only dry run: assess an address with the same providers a journey uses (LINZ when keyed,
   // otherwise the open outline and geocoder sources) and, with quote: true, price it the same way.
   // Nothing is saved to a job, sent or transferred.
+  // Staff diagnostic for the LINZ key: which layers it can query. Reports a fingerprint, never the key.
+  app.get(`${base}/linz/status`, ...guard, route(async () => deps.linz.capabilities ? deps.linz.capabilities() : { configured: deps.linz.configured(), ok: null }))
+
   app.post(`${base}/assess`, ...guard, route(async (req) => {
     const address = String(req.body?.address || '').slice(0, 200)
     if (!address) throw fail('Address is required')

@@ -363,6 +363,10 @@ export function quantityFor(svc, a, answers = {}) {
     }
     case 'windows': {
       const w = a.windows_count
+      const per = a.perimeter_m
+      // Windows cannot be counted from above, so until the customer gives a count the line is
+      // estimated from wall length (the effort rate for windows is per metre of wall).
+      if (!w && per?.value > 0) return base('perimeter_m', per.value, 'm', 'estimated', per.source, combine(per.uncertainty?.pct ?? 5, 30), { note: 'Window cleaning estimated from wall length; window count not visible from above', question: 'How many individual glass panes need exterior cleaning, roughly?' })
       if (!w) return base('windows_count', null, 'count', 'unknown', null, null, { ask: 'question', why: 'Windows cannot be counted from aerial data', question: 'How many individual glass panes need exterior cleaning (count each pane, rather than each window frame), and are any hard to reach (above a roof, or on a second storey without ground access)?' })
       return base('windows_count', w.value, 'count', w.status || 'customer_reported', w.source, w.uncertainty?.pct ?? 20)
     }

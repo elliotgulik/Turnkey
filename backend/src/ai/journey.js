@@ -183,7 +183,8 @@ export function createJourneyEngine(deps) {
     const decision = await gate({ businessId: j.business_id, step, confidence, escalations, category, valueInclGst, uncertaintyPct, journey: j })
     if (decision.action === 'blocked') {
       await save(j, { waiting_on: 'system', blocked_reason: decision.reasons.join('; '), next_action_at: iso(now() + 15 * 60000) })
-      await activity(j, step, 'blocked', decision.reasons.join('; '))
+      // 'skipped' is the activity-log outcome for a blocked step (the log's check constraint has no 'blocked').
+      await activity(j, step, 'skipped', `Blocked: ${decision.reasons.join('; ')}`)
       return false
     }
     if (decision.action === 'execute') {

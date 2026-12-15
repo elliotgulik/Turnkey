@@ -83,6 +83,11 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     const { data, error } = await db.from('ai_approval_items').insert({ business_id: businessId, ...item }).select('id').maybeSingle()
     if (error?.code === '23505') return { duplicate: true }
     if (error) throw error
+    // Tell the owner's devices a Duet action is waiting; never blocks the journey.
+    if (sendNotification) {
+      const what = item.kind === 'quote' ? 'Quote ready for your review' : item.kind === 'booking_proposal' ? 'Booking proposal ready for your review' : 'Duet needs a decision'
+      await Promise.resolve(sendNotification(db, { business_id: businessId, type: 'duet_approval', title: what, message: String(item.title || '').slice(0, 200) || what, url: '/index.html?open=ai' })).catch(() => {})
+    }
     await log(businessId, { automation: item.automation, stage: 'approval_requested', outcome: 'escalated', approval_id: data.id, customer_id: item.customer_id || null, job_id: item.job_id || null, email_id: item.email_id || null, summary: `${item.title} — needs review: ${item.reason || 'Draft Only mode'}` })
     return { id: data.id }
   }

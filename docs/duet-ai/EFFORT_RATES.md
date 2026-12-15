@@ -11,7 +11,7 @@ homes when tested on 15 Dec 2026.
 | --- | --- | --- | --- | --- | --- |
 | House wash | m of wall perimeter | $330 | $1.90 | 1.9 | $350 |
 | Roof treatment | m² roof surface | $190 | $0.50 | 1.0 | $250 |
-| Exterior windows | m of wall perimeter | $130 | $1.20 | 1.3 | $140 |
+| Exterior windows | m of wall perimeter (a customer count is taken as 4 m each) | $130 | $1.20 | 1.3 | $140 |
 | Gutter clean | m of gutter | $100 | $1.00 | 1.2 | $130 |
 | Spider treatment | m of wall perimeter | $90 | $0.80 | 1.2 | $120 |
 | Driveway / paths | m² | $0 | $4.00 | 1.0 | $150 |
@@ -63,6 +63,10 @@ storey factor.
 model figures are expected to run high: the real fix is the building-scope
 clarification, not the rates. Driveways, decks and fences are not measured yet,
 so those lines are only priced when a quantity is supplied.
+
+Windows cannot be counted from above, so a quote always includes an **estimated** window
+line priced from wall length (owner decision, 15 Dec 2026); a customer-reported count
+replaces it. `GET /api/ai/linz/status` reports which LINZ layers the key can query.
 
 ## Tuning
 
