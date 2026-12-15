@@ -1,0 +1,72 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
+const { chromium }=require('playwright')
+const root=path.resolve(__dirname,'..')
+const source=name=>fs.readFileSync(path.join(root,name),'utf8')
+const fixture=()=>{
+ window.TK_READY_BUSINESS={id:'business-one',version:1};window.TK_CURRENT_SESSION={user:{id:'owner-one'}}
+ window.calls=[];window.simulatedDelay=150;window.offline=false;window.toast=()=>{}
+ const automations={global:{emergency_stop:false,shadow_mode:true},automations:[]}
+ const overview={current:{quotesGenerated:2,quotesApproved:1,jobsBooked:1,revenueBookedExGst:400},change:{},attention:{pendingApprovals:1,failures:0}}
+ const approval={id:'one',kind:'email_draft',title:'Reply draft',status:'pending',created_at:'2026-12-15T09:00:00Z',payload:{to:'client@example.test',subject:'Your quote',bodyText:'Original draft'}}
+ window.TK_SALES_PLATFORM={request:async(path,options={})=>{
+  calls.push({path,method:options.method||'GET',at:performance.now()})
+  await new Promise(r=>setTimeout(r,simulatedDelay))
+  if(offline)throw Error('Connection lost')
+  if(options.method)throw Error('Simulated rejected write')
+  if(path==='/api/ai/automations')return structuredClone(automations)
+  if(path.startsWith('/api/ai/overview'))return structuredClone(overview)
+  if(path.startsWith('/api/ai/approvals'))return {items:[structuredClone(approval)]}
+  if(path.startsWith('/api/ai/journeys'))return {items:[]}
+  if(path.startsWith('/api/ai/activity'))return {items:[]}
+  throw Error('Unexpected request: '+path)
+ }}
+}
+async function mount(page){
+ await page.setContent('<html><head></head><body style="margin:0;padding:16px"><div id="view-ai" class="active"></div></body></html>')
+ await page.addStyleTag({content:source('tokens.css')+source('ai-dashboard.css')})
+ await page.evaluate(fixture)
+ await page.addScriptTag({content:source('radar-view-cache.js')})
+ await page.addScriptTag({content:source('ai-dashboard.js')})
+ await page.evaluate(()=>TK_AI_DASHBOARD.render())
+}
+test('Radar reuses panels, preserves edits, isolates account state and loads independent reads together',async()=>{
+ const browser=await chromium.launch({headless:true})
+ try{
+  const page=await browser.newPage({viewport:{width:1280,height:900}})
+  await mount(page)
+  let calls=await page.evaluate(()=>calls)
+  assert.equal(calls.length,2,'overview and settings are requested once each')
+  assert.ok(Math.abs(calls[0].at-calls[1].at)<100,'settings no longer delay overview request')
+  await page.getByRole('tab',{name:'Approvals',exact:true}).click()
+  await page.getByRole('textbox',{name:'Message',exact:true}).fill('My unsaved changes')
+  const before=await page.evaluate(()=>calls.length)
+  await page.getByRole('tab',{name:'Overview',exact:true}).click()
+  await page.getByRole('tab',{name:'Approvals',exact:true}).click()
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'My unsaved changes')
+  assert.equal(await page.evaluate(()=>calls.length),before,'returning tabs issue no network reads while fresh')
+  await page.getByRole('button',{name:'Approve and send',exact:true}).click()
+  await page.getByRole('button',{name:'Approve and send',exact:true}).waitFor({state:'visible'})
+  await page.waitForFunction(()=>document.querySelector('[data-d="approve"]').disabled===false)
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'My unsaved changes','failed writes retain edits')
+  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  await page.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('87')
+  await page.getByRole('tab',{name:'Enquiries',exact:true}).click()
+  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  assert.equal(await page.getByRole('spinbutton',{name:'Quantity',exact:true}).inputValue(),'87')
+  // A delayed view may finish after navigation, but cannot replace the active tab.
+  await page.getByText('More',{exact:true}).click()
+  await page.getByRole('tab',{name:'Activity',exact:true}).click()
+  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  await page.waitForTimeout(200)
+  assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'),'ai-tab-quote')
+  await page.setViewportSize({width:390,height:844})
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no phone horizontal overflow')
+  await page.evaluate(()=>{TK_READY_BUSINESS={id:'business-two',version:2};TK_CURRENT_SESSION={user:{id:'owner-two'}};TK_AI_DASHBOARD.reset()})
+  assert.equal(await page.locator('#view-ai').textContent(),'','sign-out/reset clears rendered private data')
+  await page.evaluate(()=>{offline=true;return TK_AI_DASHBOARD.render()})
+  assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),1)
+  await page.evaluate(()=>offline=false)
+  await page.getByRole('button',{name:'Try again',exact:true}).click()
+  await page.getByRole('button',{name:'Review approvals',exact:true}).waitFor()
+ }finally{await browser.close()}
+})

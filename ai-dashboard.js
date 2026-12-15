@@ -1,4 +1,4 @@
-/* Duet AI: automation dashboard, approval inbox, activity log, ML and quote check.
+/* Radar AI: automation dashboard, approval inbox, activity log, ML and quote check.
    All data comes from /api/ai/*. Nothing on this page sends or books on its own:
    approving an email draft sends it through the existing /api/email/send route. */
 (function (root) {
@@ -7,62 +7,204 @@
   const nzd = (n, d = 0) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-NZ', { style: 'currency', currency: 'NZD', minimumFractionDigits: d, maximumFractionDigits: d }) : '–')
   const when = (iso) => (iso ? new Date(iso).toLocaleString('en-NZ', { timeZone: 'Pacific/Auckland', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'Never')
   const mins = (m) => (Number.isFinite(m) ? (m >= 60 ? `${Math.floor(m / 60)}h ${String(Math.round(m % 60)).padStart(2, '0')}m` : `${Math.round(m)}m`) : '–')
-  const api = (path, opts) => {
-    if (!root.TK_SALES_PLATFORM?.request) return Promise.reject(Error('Sign in to use Duet AI.'))
-    return root.TK_SALES_PLATFORM.request(path, opts)
+  const rawApi = (path, opts) => {
+    if (!root.TK_SALES_PLATFORM?.request) return Promise.reject(Error('Sign in to use Radar AI.'))
+    return root.TK_SALES_PLATFORM.request(path.startsWith('/api/') ? path : '/api/ai' + path, opts)
   }
-  const post = (path, body, method = 'POST') => api(path, { method, body: JSON.stringify(body || {}) })
+  const scope = () => JSON.stringify([
+    typeof currentUserId !== 'undefined' ? currentUserId : root.TK_CURRENT_SESSION?.user?.id,
+    typeof currentBusinessId !== 'undefined' ? currentBusinessId : root.TK_READY_BUSINESS?.id,
+    typeof businessSessionVersion !== 'undefined' ? businessSessionVersion : root.TK_READY_BUSINESS?.version,
+  ])
+  const reads = root.TK_RADAR_CACHE.create({ request: rawApi, scope })
+  const api = (path, opts) => opts?.method ? rawApi(path, opts) : reads.read(path)
+  const post = async (path, body, method = 'POST') => {
+    const origin = panels.get(state.tab), owner = scope()
+    const result = await rawApi(path, { method, body: JSON.stringify(body || {}) })
+    if (scope() !== owner) throw Error('Your account changed. Reopen Radar AI.')
+    invalidate(origin, path === '/api/ai/quote/recommend')
+    return result
+  }
   const notify = (m) => (typeof toast === 'function' ? toast(m) : console.info(m))
 
   const SERVICES = [['house_wash', 'House wash', 'm (perimeter)'], ['roof_treatment', 'Roof treatment', 'm²'], ['driveway', 'Driveway and paths', 'm²'], ['deck', 'Deck', 'm²'], ['fence', 'Fence', 'm'], ['gutter', 'Gutters', 'm'], ['windows', 'Exterior windows', 'panes'], ['commercial', 'Commercial', 'm²'], ['spider', 'Spider treatment', 'item'], ['other', 'Other', 'item']]
   const MODE_LABEL = { draft: 'Draft only', assisted: 'Assisted', autonomous: 'Autonomous' }
-  // Work TurnKey or ServiceM8 already does: Duet reads it rather than duplicating it.
+  // Work TurnKey or ServiceM8 already does: Radar reads it rather than duplicating it.
   const EXISTING = { quote_followups: 'ServiceM8 already sends quote follow-ups (4 emails over 14 days). Leave this off so customers don\'t get duplicates.', property_measurement: 'Measurements come from the TurnKey Google Earth extension and the measure page.', schedule_optimisation: 'Uses the Post Office weather planning forecast and thresholds.' }
   const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation' }
   const state = { tab: 'overview', range: 30, loaded: false }
-
+  const panels = new Map()
+  const TAB_INFO = {
+    overview: ['Overview', 'A quick look at what Radar is handling.'],
+    journeys: ['Enquiries', 'Follow each enquiry from first contact to booking.'],
+    approvals: ['Approvals', 'Review quotes, replies and bookings before they go out.'],
+    quote: ['Quote check', 'Try your measurements without creating or sending a quote.'],
+    activity: ['Activity', 'See what happened and when.'],
+    ml: ['Learning', 'Improve estimates with your completed jobs and reviewed prices.'],
+    activation: ['Settings', 'Manage your team, accuracy checks and live actions.'],
+    operations: ['System health', 'Check background processing and manage message templates.'],
+  }
+  let panelScope, refreshTimer, warmTimer
   function el() { return document.getElementById('view-ai') }
-
+  function invalidate(origin = panels.get(state.tab), preserveDraft = false) {
+    reads.clear()
+    for (const [tab, panel] of panels) {
+      if (preserveDraft && panel === origin) continue
+      panel.at = 0; panel.serial++; panel.flight = null
+      if (panel === origin) panel.dirty = false
+    }
+  }
+  function reset() {
+    reads.clear(); panels.clear(); automationsCache = null
+    clearInterval(refreshTimer); clearTimeout(warmTimer)
+    state.tab = 'overview'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null
+    if (el()) el().replaceChildren()
+    panelScope = scope()
+  }
+  function ensureScope() { if (scope() !== panelScope) reset() }
+  function skeleton() { return '<div class="ai-loading" role="status"><p>Getting your latest information…</p><span></span><span></span><span></span></div>' }
+  const radarMark = '<svg class="ai-mark" viewBox="0 0 40 40" fill="none" aria-hidden="true"><circle cx="20" cy="20" r="15"/><path d="M20 5v15l10-10M20 11a9 9 0 1 0 9 9"/><circle class="ai-mark-dot" cx="14" cy="25" r="2"/></svg>'
   function shell() {
-    const tabs = [['overview', 'Overview'], ['journeys', 'Enquiries'], ['approvals', 'Approval inbox'], ['activity', 'Activity'], ['ml', 'Machine learning'], ['activation', 'Go live'], ['operations', 'Operations'], ['quote', 'Quote check']]
+    const tabButton = k => `<button id="ai-tab-${k}" role="tab" data-ai-tab="${k}" aria-controls="ai-panel-${k}" aria-selected="${state.tab === k}">${TAB_INFO[k][0]}</button>`
     el().innerHTML = `
       <div class="ai-page">
         <header class="ai-head">
-          <div><h1>Duet AI</h1><p class="ai-sub">Enquiry to booking: identify the property, measure, quote, answer questions, offer times and book in ServiceM8. Everything starts in Draft only; the Go live tab lists what stands between you and autonomous operation.</p></div>
-          <div class="ai-head-actions" id="ai-stop-slot"></div>
+          <div class="ai-brand">${radarMark}<div><h1>TurnKey Radar <span>AI</span></h1><p class="ai-sub">A clearer path from enquiry to booking.</p></div></div>
+          <div class="ai-head-actions"><button class="btn" id="ai-refresh" type="button">Refresh</button><div id="ai-stop-slot"></div></div>
         </header>
         <div class="ai-banner" id="ai-banner" hidden></div>
-        <nav class="ai-tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-ai-tab="${k}" aria-selected="${state.tab === k}">${esc(l)}</button>`).join('')}</nav>
-        <section id="ai-body" aria-live="polite"></section>
+        <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','quote'].map(tabButton).join('')}
+          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['activity','ml','activation','operations'].map(tabButton).join('')}</div></details>
+        </nav><span class="ai-freshness" id="ai-freshness" role="status"></span></div>
+        <div class="ai-section-head"><h2 id="ai-section-title"></h2><p id="ai-section-help"></p></div>
+        <section id="ai-body"></section>
       </div>`
-    el().querySelectorAll('[data-ai-tab]').forEach((b) => b.addEventListener('click', () => { state.tab = b.dataset.aiTab; render() }))
+    el().querySelectorAll('[data-ai-tab]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.aiTab)))
+    el().querySelector('#ai-refresh').addEventListener('click', () => refresh())
+    el().querySelector('.ai-tabs').addEventListener('keydown', e => {
+      const buttons = [...el().querySelectorAll('[data-ai-tab]')].filter(b => b.offsetParent !== null)
+      const index = buttons.indexOf(document.activeElement)
+      if (index < 0 || !['ArrowRight','ArrowLeft','Home','End'].includes(e.key)) return
+      e.preventDefault()
+      const target = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length-1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
+      buttons[target].focus(); navigate(buttons[target].dataset.aiTab)
+    })
   }
-
+  function navigate(tab) {
+    state.tab = tab
+    const more = el()?.querySelector('.ai-more'); if (more) more.open = false
+    return render()
+  }
+  function variant() { return JSON.stringify(state.tab === 'overview' ? state.range : state.tab === 'approvals' ? state.approvalStatus : state.tab === 'journeys' ? state.journeyFilter : state.tab === 'activity' ? state.activityFilter : null) }
+  function changeFilter(event, key, previous, value = event.target.value) {
+    const panel = panels.get(state.tab)
+    if (panel?.dirty) {
+      if (!confirm('Change this filter and discard your unsaved changes?')) { event.target.value = previous; return }
+      panel.dirty = false
+    }
+    state[key] = value
+    return render()
+  }
+  function rememberDisclosures(previous, next) {
+    const key = detail => detail.id || detail.className + ':' + (detail.querySelector('summary span')?.textContent || detail.querySelector('summary')?.textContent || '')
+    const opened = new Map([...previous.querySelectorAll('details')].map(d => [key(d), d.open]))
+    for (const detail of next.querySelectorAll('details')) if(opened.has(key(detail))) detail.open = opened.get(key(detail))
+  }
+  function freshness(text) { const host = el()?.querySelector('#ai-freshness'); if(host) host.textContent = text }
+  async function refresh() {
+    const panel = panels.get(state.tab)
+    if (panel?.dirty && !confirm('Refresh this view and discard your unsaved changes?')) return
+    invalidate()
+    return render()
+  }
   async function render() {
     if (!el()) return
+    ensureScope()
     if (!el().querySelector('.ai-page')) shell()
-    el().querySelectorAll('[data-ai-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.aiTab === state.tab)))
+    const tab = state.tab, key = variant(), owner = scope()
+    el().querySelectorAll('[data-ai-tab]').forEach(b => {
+      b.setAttribute('aria-selected', String(b.dataset.aiTab === tab))
+      b.tabIndex = b.dataset.aiTab === tab || ['activity','ml','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
+    })
+    const secondary = ['activity','ml','activation','operations'].includes(tab)
+    el().querySelector('#ai-more-label').textContent = secondary ? TAB_INFO[tab][0] : 'More'
+    el().querySelector('.ai-more').classList.toggle('ai-more-current', secondary)
+    el().querySelector('#ai-section-title').textContent = TAB_INFO[tab][0]
+    el().querySelector('#ai-section-help').textContent = TAB_INFO[tab][1]
     const body = el().querySelector('#ai-body')
-    body.innerHTML = '<p class="ai-muted">Loading…</p>'
-    try {
-      await renderStop()
-      if (state.tab === 'overview') await renderOverview(body)
-      else if (state.tab === 'journeys') await renderJourneys(body)
-      else if (state.tab === 'activation') await renderActivation(body)
-      else if (state.tab === 'approvals') await renderApprovals(body)
-      else if (state.tab === 'activity') await renderActivity(body)
-      else if (state.tab === 'ml') await renderMl(body)
-      else if (state.tab === 'operations') await renderOperations(body)
-      else renderQuote(body)
-    } catch (e) {
-      body.innerHTML = `<div class="ai-empty"><p><strong>Duet AI isn't available yet.</strong></p><p class="ai-muted">${esc(e.message)}</p><p class="ai-muted">If this is a new install, the database migration and backend deploy for Duet AI still need to be applied.</p></div>`
+    let panel = panels.get(tab)
+    if (panel && panel.key !== key && !panel.dirty) { panel.serial++; panels.delete(tab); panel = null }
+    if (!panel) {
+      const node = document.createElement('div')
+      node.id = 'ai-panel-' + tab; node.setAttribute('role','tabpanel'); node.setAttribute('aria-labelledby','ai-tab-' + tab)
+      node.innerHTML = skeleton()
+      panel = { node, at:0, key, serial:0, dirty:false, flight:null }
+      panels.set(tab,panel)
     }
+    if (body.firstElementChild !== panel.node) body.replaceChildren(panel.node)
+    renderStop().catch(() => {
+      if(scope() === owner) freshness('Connection unavailable. You can retry with Refresh.')
+    })
+    const reading = panel.at && panel.node.querySelector('#ai-j-detail')?.hasChildNodes()
+    const focusedField = panel.at && panel.node.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')
+    if (reading || focusedField) { freshness(reading ? 'Details kept open. Refresh to update.' : 'Your form is ready to edit'); return }
+    if (panel.dirty || (panel.at && Date.now()-panel.at < 30000) || (tab === 'quote' && panel.at)) {
+      freshness(panel.dirty ? 'Unsaved changes kept' : 'Updated ' + when(panel.at))
+      return
+    }
+    if (panel.flight) return panel.flight
+    freshness(panel.at ? 'Showing saved view, checking for updates…' : 'Loading…')
+    const serial = ++panel.serial
+    const draft = document.createElement('div')
+    const renderer = {overview:renderOverview,journeys:renderJourneys,approvals:renderApprovals,activity:renderActivity,ml:renderMl,activation:renderActivation,operations:renderOperations,quote:renderQuote}[tab]
+    panel.flight = (async () => {
+      try {
+        await renderer(draft)
+        if (scope() !== owner || panel.serial !== serial || panels.get(tab) !== panel) return
+        if (panel.dirty) return
+        // Preserve the detached panel's listeners and field values on tab changes.
+        draft.id = panel.node.id; draft.setAttribute('role','tabpanel'); draft.setAttribute('aria-labelledby','ai-tab-' + tab)
+        draft.addEventListener('input', event => {
+          if (!['ai-range','ai-ap-status','ai-j-filter','ai-act-filter'].includes(event.target.id)) {
+            panel.dirty = true
+            if(state.tab === tab) freshness('Unsaved changes kept')
+          }
+        })
+        const previous = panel.node
+        rememberDisclosures(previous, draft)
+        panel.node = draft; panel.at = Date.now()
+        if (state.tab === tab) {
+          if (previous.parentNode === body) body.replaceChildren(draft)
+          freshness('Updated ' + when(panel.at))
+        }
+      } catch (error) {
+        if (scope() !== owner || panel.serial !== serial) return
+        if (!panel.at) {
+          panel.node.innerHTML = `<div class="ai-empty"><h3>We couldn’t load this view.</h3><p class="ai-muted">${esc(error.message)}</p><button class="btn" data-ai-retry>Try again</button></div>`
+          panel.node.querySelector('[data-ai-retry]').addEventListener('click', () => refresh())
+        }
+        if(state.tab === tab) freshness(panel.at ? 'Couldn’t update. Your saved view is still here.' : 'Connection unavailable')
+      } finally { if(panel.serial === serial) panel.flight = null }
+    })()
+    return panel.flight
+  }
+  function warm() {
+    clearTimeout(warmTimer)
+    const owner = scope()
+    warmTimer = setTimeout(() => {
+      if (scope() !== owner || document.hidden || !root.TK_SALES_PLATFORM?.request) return
+      // Warm only the two everyday lists, never writes or expensive diagnostics.
+      Promise.allSettled([api('/api/ai/journeys?state=open'),api('/api/ai/approvals?status=pending')])
+    },1200)
   }
 
   // ---------- emergency stop ----------
   let automationsCache = null
   async function renderStop() {
-    automationsCache = await api('/api/ai/automations')
+    const owner = scope()
+    const result = await api('/api/ai/automations')
+    if (scope() !== owner || !el()?.querySelector('#ai-stop-slot')) return
+    automationsCache = result
     const g = automationsCache.global
     const slot = el().querySelector('#ai-stop-slot')
     slot.innerHTML = g.emergency_stop
@@ -72,10 +214,10 @@
     banner.hidden = !g.emergency_stop && !g.shadow_mode
     banner.innerHTML = g.emergency_stop
       ? `<strong>All AI automations are stopped.</strong> ${esc(g.emergency_stop_reason || '')} Stopped ${esc(when(g.emergency_stop_at))}.`
-      : '<strong>Shadow mode is on.</strong> Automations record what they would do but never send or book without approval.'
+      : '<strong>Preview mode.</strong> Radar records what it would do. Live actions are off.'
     slot.querySelector('#ai-stop')?.addEventListener('click', async () => {
       if (!confirm('Stop every AI automation now? Nothing will be sent, drafted or booked until you lift the stop.')) return
-      await post('/api/ai/emergency-stop', { stop: true, reason: 'Stopped from the Duet AI dashboard' })
+      await post('/api/ai/emergency-stop', { stop: true, reason: 'Stopped from the Radar AI dashboard' })
       notify('All AI automations stopped'); render()
     })
     slot.querySelector('#ai-resume')?.addEventListener('click', async () => {
@@ -89,35 +231,47 @@
     return `<div class="ai-metric"><div class="ai-metric-label">${esc(label)}</div><div class="ai-metric-value">${value}</div>${c}${note ? `<div class="ai-note">${esc(note)}</div>` : ''}</div>`
   }
   async function renderOverview(body) {
-    const to = new Date(), from = new Date(to.getTime() - state.range * 86400000)
-    const o = await api(`/api/ai/overview?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`)
+    const to = new Date(Math.floor(Date.now()/60000)*60000), from = new Date(to.getTime() - state.range * 86400000)
+    const [o, settings] = await Promise.all([api(`/api/ai/overview?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`), api('/api/ai/automations')])
     const c = o.current, ch = o.change
     const sample = (n, v) => (n ? v : '–')
+    const pending = o.attention.pendingApprovals
     body.innerHTML = `
-      <div class="ai-toolbar"><label>Period <select id="ai-range">${[7, 30, 90, 365].map((d) => `<option value="${d}" ${d === state.range ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></label>
-        <span class="ai-muted">${o.attention.pendingApprovals} waiting for approval, ${o.attention.failures} failed in this period</span></div>
-      <div class="ai-metrics">
-        ${metric('Emails answered', c.emailsAnswered, ch.emailsAnswered)}
-        ${metric('Average response time', mins(c.avgResponseMinutes), ch.avgResponseMinutes)}
-        ${metric('Jobs booked by AI', c.jobsBooked, ch.jobsBooked)}
-        ${metric('Revenue booked', nzd(c.revenueBookedExGst), ch.revenueBookedExGst, 'Excluding GST')}
-        ${metric('Quotes generated', c.quotesGenerated, ch.quotesGenerated)}
-        ${metric('Quotes approved', c.quotesApproved, ch.quotesApproved)}
-        ${metric('Quote conversion', c.quoteConversionPct == null ? '–' : c.quoteConversionPct + '%', ch.quoteConversionPct)}
-        ${metric('Admin hours saved', c.adminHoursSavedEstimate, ch.adminHoursSavedEstimate, 'Estimate')}
-        ${metric('Duration prediction error', sample(c.durationSample, c.durationMapePct + '%'), ch.durationMapePct, c.durationSample ? `${c.durationSample} completed jobs` : 'No completed predictions yet')}
-        ${metric('Average quoting error', sample(c.quotingSample, c.quotingErrorPct + '%'), ch.quotingErrorPct, c.quotingSample ? `${c.quotingSample} quotes` : 'No measured outcomes yet')}
-        ${metric('Predicted vs actual margin', c.actualMarginPct == null ? '–' : `${c.predictedMarginPct}% / ${c.actualMarginPct}%`, false, 'Needs recorded job costs')}
-        ${metric('Needs attention', o.attention.pendingApprovals + o.attention.failures, false)}
+      <div class="ai-review-summary">
+        <div><h3>${pending ? `${pending} ${pending === 1 ? 'item is' : 'items are'} ready for your review` : 'Your review inbox is clear'}</h3>
+          <p>${pending ? 'Check the details, make any changes and approve when you’re happy.' : 'Quotes, replies and booking requests that need you will appear here.'}</p>
+          ${o.attention.failures ? `<p class="ai-alert">${o.attention.failures} failed ${o.attention.failures === 1 ? 'action needs' : 'actions need'} a look in this period.</p>` : ''}</div>
+        <button class="btn btn-primary" data-ai-go="approvals">${pending ? 'Review approvals' : 'Open approvals'}</button>
       </div>
-      <h2 class="ai-h2">Automations</h2>
-      <div class="ai-list" id="ai-automations"></div>`
-    body.querySelector('#ai-range').addEventListener('change', (e) => { state.range = Number(e.target.value); render() })
-    renderAutomations(body.querySelector('#ai-automations'))
+      <div class="ai-toolbar ai-period"><label>Show <select id="ai-range">${[7,30,90,365].map(d => `<option value="${d}" ${d === state.range ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></label></div>
+      <div class="ai-metrics ai-key-metrics">
+        ${metric('Quotes prepared',c.quotesGenerated,ch.quotesGenerated)}
+        ${metric('Quotes approved',c.quotesApproved,ch.quotesApproved)}
+        ${metric('Jobs booked',c.jobsBooked,ch.jobsBooked)}
+        ${metric('Revenue booked',nzd(c.revenueBookedExGst),ch.revenueBookedExGst,'Excluding GST')}
+      </div>
+      <details class="ai-disclosure"><summary><span>More results</span><span class="ai-note">Response times, accuracy and time saved</span></summary>
+        <div class="ai-metrics ai-secondary-metrics">
+          ${metric('Emails answered',c.emailsAnswered,ch.emailsAnswered)}
+          ${metric('Average response time',mins(c.avgResponseMinutes),ch.avgResponseMinutes)}
+          ${metric('Quote conversion',c.quoteConversionPct == null ? '–' : c.quoteConversionPct+'%',ch.quoteConversionPct)}
+          ${metric('Admin hours saved',c.adminHoursSavedEstimate,ch.adminHoursSavedEstimate,'Estimate')}
+          ${metric('Job time estimate error',sample(c.durationSample,c.durationMapePct+'%'),ch.durationMapePct,c.durationSample ? `${c.durationSample} completed jobs` : 'No completed predictions yet')}
+          ${metric('Quote estimate error',sample(c.quotingSample,c.quotingErrorPct+'%'),ch.quotingErrorPct,c.quotingSample ? `${c.quotingSample} quotes` : 'No measured outcomes yet')}
+          ${metric('Predicted / actual margin',c.actualMarginPct == null ? '–' : `${c.predictedMarginPct}% / ${c.actualMarginPct}%`,false,'Needs recorded job costs')}
+          ${metric('Needs attention',pending+o.attention.failures,false)}
+        </div>
+      </details>
+      <details class="ai-disclosure" open><summary><span>What Radar handles</span><span class="ai-note">${settings.automations.filter(a => a.enabled).length} automations on</span></summary>
+        <div class="ai-list" id="ai-automations"></div>
+      </details>`
+    body.querySelector('#ai-range').addEventListener('change',e => changeFilter(e,'range',state.range,Number(e.target.value)))
+    body.querySelector('[data-ai-go]').addEventListener('click', () => navigate('approvals'))
+    renderAutomations(body.querySelector('#ai-automations'),settings)
   }
 
-  function renderAutomations(host) {
-    const { automations, global: g } = automationsCache
+  function renderAutomations(host, settings = automationsCache) {
+    const { automations, global: g } = settings
     host.innerHTML = automations.map((a) => `
       <div class="ai-row" data-key="${esc(a.key)}">
         <div class="ai-row-main">
@@ -178,7 +332,7 @@
     body.innerHTML = `
       <div class="ai-toolbar"><label>Show <select id="ai-ap-status">${[['pending', 'Waiting for approval'], ['executed', 'Sent or applied'], ['rejected', 'Rejected'], ['failed', 'Failed']].map(([k, l]) => `<option value="${k}" ${k === status ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${items.length ? `<div class="ai-list">${items.map(approvalRow).join('')}</div>` : `<div class="ai-empty"><p>Nothing ${status === 'pending' ? 'waiting for approval' : 'here yet'}.</p><p class="ai-muted">Draft replies, quotes, bookings and anything the AI is unsure about will appear here.</p></div>`}`
-    body.querySelector('#ai-ap-status').addEventListener('change', (e) => { state.approvalStatus = e.target.value; render() })
+    body.querySelector('#ai-ap-status').addEventListener('change', e => changeFilter(e,'approvalStatus',status))
     body.querySelectorAll('[data-ap]').forEach((row) => wireApproval(row, items.find((i) => i.id === row.dataset.ap)))
   }
   function approvalRow(i) {
@@ -191,11 +345,11 @@
         <div class="ai-muted">${esc(KIND_LABEL[i.kind] || i.kind)}${i.priority === 'high' || i.priority === 'urgent' ? ', <span class="ai-alert">high priority</span>' : ''}${i.confidence != null ? `, ${Math.round(i.confidence * 100)}% confidence` : ''}. ${esc(when(i.created_at))}</div>
         ${i.reason ? `<div class="ai-reason">Why it needs you: ${esc(i.reason)}</div>` : ''}
         ${tri ? `<div class="ai-muted">${esc(tri.summary || '')}${tri.missing?.length ? ` Missing: ${esc(tri.missing.join(', '))}.` : ''}</div>` : ''}
-        ${p.unsupportedClaims?.length ? `<div class="ai-alert">Draft mentions ${esc(p.unsupportedClaims.join(', '))}, which Duet could not verify.</div>` : ''}
+        ${p.unsupportedClaims?.length ? `<div class="ai-alert">Draft mentions ${esc(p.unsupportedClaims.join(', '))}, which Radar could not verify.</div>` : ''}
         ${isEmail ? `<label class="ai-field">To <input data-f="to" value="${esc(p.to)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Subject <input data-f="subject" value="${esc(p.subject)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Message <textarea data-f="bodyText" rows="8" ${i.status !== 'pending' ? 'disabled' : ''}>${esc(p.bodyText)}</textarea></label>`
-          : `<pre class="ai-payload">${esc(JSON.stringify(p, null, 2))}</pre>`}
+          : approvalPreview(p)}
       </div>
       ${i.status === 'pending' ? `<div class="ai-row-controls">
         <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : 'Approve'}</button>
@@ -203,6 +357,18 @@
         ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
       </div>` : ''}
     </article>`
+  }
+  function approvalPreview(p) {
+    const q = p.quote || {}, lines = q.lines || []
+    return `<div class="ai-approval-preview">
+      ${p.to ? `<p class="ai-muted">To ${esc(p.to)}</p>` : ''}
+      ${q.customerTotalInclGst != null ? `<div class="ai-approval-total">${nzd(q.customerTotalInclGst,2)} <span>including GST</span></div>` : ''}
+      ${lines.length ? `<dl class="ai-preview-lines">${lines.map(l => `<dt>${esc(l.label || SERVICES.find(s => s[0] === l.service)?.[1] || l.service)}</dt><dd>${l.priceInclGst != null ? nzd(l.priceInclGst,2) : '–'}</dd>`).join('')}</dl>` : ''}
+      ${p.slot?.label ? `<p><strong>Proposed time</strong> ${esc(p.slot.label)}</p>` : ''}
+      ${p.subject ? `<p><strong>${esc(p.subject)}</strong></p>` : ''}
+      ${p.bodyText ? `<div class="ai-message-preview">${esc(p.bodyText)}</div>` : ''}
+      <details class="ai-technical"><summary>Full details</summary><pre class="ai-payload">${esc(JSON.stringify(p,null,2))}</pre></details>
+    </div>`
   }
   function wireApproval(row, item) {
     const p = item.payload || {}
@@ -215,7 +381,7 @@
         const editedPayload = edited ? { ...p, ...fields } : null
         const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
         const final = editedPayload || p
-        if (res?.item?.journeyHandled) notify('Approved: Duet has carried it out and the enquiry moves on')
+        if (res?.item?.journeyHandled) notify('Approved: Radar has carried it out and the enquiry moves on')
         else if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           try {
@@ -227,37 +393,37 @@
             throw e
           }
         } else notify('Approved')
-      } catch (e) { notify(e.message) }
+      } catch (e) { notify(e.message); busy(false) }
       render()
     })
     row.querySelector('[data-d=reject]')?.addEventListener('click', async () => {
       const note = prompt('Why are you rejecting this? (optional, helps improve future drafts)') ?? null
       busy(true)
-      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'rejected', note }); notify('Rejected') } catch (e) { notify(e.message) }
+      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'rejected', note }); notify('Rejected') } catch (e) { notify(e.message); busy(false) }
       render()
     })
     row.querySelector('[data-d=regenerate]')?.addEventListener('click', async () => {
       busy(true)
-      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'regenerating' }); notify('Regenerating; the new draft will appear here shortly') } catch (e) { notify(e.message) }
+      try { await post(`/api/ai/approvals/${item.id}/decision`, { decision: 'regenerating' }); notify('Regenerating; the new draft will appear here shortly') } catch (e) { notify(e.message); busy(false) }
       render()
     })
   }
 
   // ---------- enquiries (journeys) ----------
-  const STATE_LABEL = { new: 'New', identified: 'Identified', awaiting_info: 'Waiting on customer', assessing: 'Assessing property', quoting: 'Quoting', quote_sent: 'Quote sent', accepted: 'Accepted', slots_offered: 'Times offered', booking: 'Booking', confirmed: 'Booked', closed: 'Closed', escalated: 'Needs a person', failed: 'Retrying', declined: 'Declined' }
+  const STATE_LABEL = { new: 'New', identified: 'Identified', awaiting_info: 'Waiting on customer', assessing: 'Assessing property', quoting: 'Quoting', quote_sent: 'Quote sent', accepted: 'Accepted', slots_offered: 'Times offered', booking: 'Booking', confirmed: 'Booked', closed: 'Closed', escalated: 'Needs your review', failed: 'Retrying', declined: 'Declined' }
   async function renderJourneys(body) {
     const filter = state.journeyFilter || 'open'
     const { items } = await api(`/api/ai/journeys?state=${encodeURIComponent(filter)}`)
     body.innerHTML = `
-      <div class="ai-toolbar"><label>Show <select id="ai-j-filter">${[['open', 'Open enquiries'], ['escalated', 'Needs a person'], ['confirmed', 'Booked'], ['closed', 'Closed'], ['declined', 'Declined']].map(([k, l]) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div class="ai-toolbar"><label>Show <select id="ai-j-filter">${[['open', 'Open enquiries'], ['escalated', 'Needs your review'], ['confirmed', 'Booked'], ['closed', 'Closed'], ['declined', 'Declined']].map(([k, l]) => `<option value="${k}" ${k === filter ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <span class="ai-muted">${items.length} enquir${items.length === 1 ? 'y' : 'ies'}</span></div>
       ${items.length ? `<div class="ai-list">${items.map(journeyRow).join('')}</div>` : '<div class="ai-empty"><p>No enquiries here.</p><p class="ai-muted">New customer emails start a journey automatically when the email assistant is switched on. You can also start one from a received email in Conversations.</p></div>'}
       <div id="ai-j-detail"></div>`
-    body.querySelector('#ai-j-filter').addEventListener('change', (e) => { state.journeyFilter = e.target.value; render() })
+    body.querySelector('#ai-j-filter').addEventListener('change', e => changeFilter(e,'journeyFilter',filter))
     body.querySelectorAll('[data-j-open]').forEach((b) => b.addEventListener('click', () => openJourney(b.dataset.jOpen, body.querySelector('#ai-j-detail'))))
     body.querySelectorAll('[data-j-act]').forEach((b) => b.addEventListener('click', async () => {
       b.disabled = true
-      try { await post(`/api/ai/journeys/${b.dataset.jId}/${b.dataset.jAct}`, {}); notify(b.dataset.jAct === 'takeover' ? 'Taken over: Duet will not act on this enquiry until you resume it' : 'Done') } catch (e) { notify(e.message) }
+      try { await post(`/api/ai/journeys/${b.dataset.jId}/${b.dataset.jAct}`, {}); notify(b.dataset.jAct === 'takeover' ? 'Taken over: Radar will not act on this enquiry until you resume it' : 'Done') } catch (e) { notify(e.message) }
       render()
     }))
   }
@@ -275,7 +441,7 @@
       </div>
       <div class="ai-row-controls">
         <button class="btn" data-j-open="${esc(j.id)}">Details</button>
-        ${['escalated', 'failed'].includes(j.state) ? `<button class="btn btn-primary" data-j-act="resume" data-j-id="${esc(j.id)}">Let Duet continue</button>` : ['closed', 'declined', 'confirmed'].includes(j.state) ? '' : `<button class="btn" data-j-act="takeover" data-j-id="${esc(j.id)}">Take over</button>`}
+        ${['escalated', 'failed'].includes(j.state) ? `<button class="btn btn-primary" data-j-act="resume" data-j-id="${esc(j.id)}">Resume enquiry</button>` : ['closed', 'declined', 'confirmed'].includes(j.state) ? '' : `<button class="btn" data-j-act="takeover" data-j-id="${esc(j.id)}">Take over</button>`}
         ${['closed', 'declined'].includes(j.state) ? '' : `<button class="btn" data-j-act="close" data-j-id="${esc(j.id)}">Close</button>`}
       </div>
     </article>`
@@ -314,17 +480,17 @@
     const services = run?.report?.services || {}
     body.innerHTML = `
       <div class="ai-callout">
-        <h2 class="ai-h2" style="margin-top:0">${r.live ? 'Live autonomous actions are ON' : 'Live autonomous actions are OFF'}</h2>
-        <p class="ai-muted">${r.live ? `Activated ${when(r.activatedAt)}. Duet sends quotes, answers, appointment offers and confirmations, and writes bookings to ServiceM8, for eligible jobs without waiting for approval. Everything else still comes to the inbox.` : 'Until an owner activates live actions, every outward step is parked in the approval inbox, whatever mode the automations are in.'}</p>
+        <h2 class="ai-h2" style="margin-top:0">${r.live ? 'Automatic sending is on' : 'Review before sending'}</h2>
+        <p class="ai-muted">${r.live ? `Activated ${when(r.activatedAt)}. Radar sends quotes, answers, appointment offers and confirmations, and writes bookings to ServiceM8, for eligible jobs without waiting for approval. Everything else still comes to the inbox.` : 'Until an owner activates live actions, every outward step is parked in the approval inbox, whatever mode the automations are in.'}</p>
         <h3 class="ai-h2">Checklist</h3>
         <div class="ai-list">${r.items.map((i) => `<div class="ai-row"><div class="ai-row-main"><div>${i.ok ? '✓' : i.blocking ? '<span class="ai-alert">✗</span>' : '○'} ${esc(i.label)}</div>${i.ok ? '' : `<div class="ai-muted">${esc(i.fix)}${i.blocking ? '' : ' (recommended, not required)'}</div>`}</div></div>`).join('')}</div>
-        <h3 class="ai-h2">What would be eligible</h3>
+        <h3 class="ai-h2">What can run automatically</h3>
         <dl class="ai-dl">
           <dt>Services with demonstrated measurement accuracy</dt><dd>${esc(s.eligible.services.map((x) => SERVICES.find((y) => y[0] === x)?.[1] || x).join(', ') || 'none yet')}</dd>
           <dt>Job types</dt><dd>${esc(s.eligible.jobTypes)}</dd>
           <dt>Price caps</dt><dd>Quotes up to ${nzd(s.eligible.maxAutoQuoteInclGst)}, bookings up to ${nzd(s.eligible.maxAutoBookingValueInclGst)} incl. GST</dd>
           <dt>Confidence and uncertainty</dt><dd>Classification confidence at least ${Math.round(s.eligible.minConfidence * 100)}%; price uncertainty at most ±${esc(s.eligible.maxUncertaintyPct)}%</dd>
-          <dt>Always escalated</dt><dd>${esc(s.alwaysEscalated.map((x) => x.replace(/_/g, ' ')).join(', '))}</dd>
+          <dt>Always needs your review</dt><dd>${esc(s.alwaysEscalated.map((x) => x.replace(/_/g, ' ')).join(', '))}</dd>
           <dt>Target margin</dt><dd>${Math.round((s.global.target_margin || 0) * 100)}%</dd>
           <dt>AI spend this month</dt><dd>${nzd(spend.monthNzd, 2)} of a ${nzd(spend.limitNzd)} limit</dd>
         </dl>
@@ -333,7 +499,7 @@
         </div>
       </div>
       <h2 class="ai-h2">Crew</h2>
-      <p class="ai-muted">Who Duet may book, what they can do and whether they can lead a job alone. Roof work always needs two people.</p>
+      <p class="ai-muted">Choose who Radar can book and which jobs they can handle. Roof work always needs two people.</p>
       <div class="ai-toolbar"><button class="btn" id="ai-staff-import">Import staff from ServiceM8</button></div>
       ${staff.items.length ? `<div class="ai-list">${staff.items.map((p) => `<div class="ai-row" data-staff="${esc(p.staff_key)}"><div class="ai-row-main"><div class="ai-row-title">${esc(p.display_name || p.staff_key)}</div>
           <div class="ai-muted">${esc((p.skills || []).map((x) => SERVICES.find((y) => y[0] === x)?.[1] || x).join(', '))}</div></div>
@@ -352,7 +518,7 @@
         <div class="ai-qrow"><button class="btn btn-primary" type="submit">Add verified property</button><button class="btn" type="button" id="ai-val-run">Run evaluation</button><button class="btn" type="button" id="ai-val-dev">Run development set</button></div>
       </form>`
     body.querySelector('#ai-activate')?.addEventListener('click', async () => {
-      const typed = prompt(`You are about to let Duet send quotes, answer customers, offer times and book jobs in ServiceM8 without approval, for: ${s.eligible.services.join(', ') || 'no services'}; quotes up to $${s.eligible.maxAutoQuoteInclGst}; ${s.eligible.jobTypes}.\n\nThis is recorded with your name and today's settings. Type ACTIVATE to confirm.`)
+      const typed = prompt(`You are about to let Radar send quotes, answer customers, offer times and book jobs in ServiceM8 without approval, for: ${s.eligible.services.join(', ') || 'no services'}; quotes up to $${s.eligible.maxAutoQuoteInclGst}; ${s.eligible.jobTypes}.\n\nThis is recorded with your name and today's settings. Type ACTIVATE to confirm.`)
       if (typed !== 'ACTIVATE') return
       try { await post('/api/ai/activate', { enabled: true, confirm: 'ACTIVATE' }); notify('Live actions are on') } catch (e) { notify(e.message) }
       render()
@@ -382,9 +548,9 @@
     body.innerHTML = `
       ${st.alerts.length ? `<div class="ops-alerts">${st.alerts.map((a) => `<p class="ops-alert ops-alert-${esc(a.level)}"><strong>${esc(a.code.replace(/_/g, ' '))}</strong> ${esc(a.message)}</p>`).join('')}</div>` : '<p class="ops-ok">No alerts. The worker is reporting and nothing is waiting.</p>'}
       <div class="ops-grid">
-        <section class="ops-card"><h3>Workers</h3>${st.workers.length ? st.workers.map((w) => `<p><strong>${esc(w.host)}</strong> <span class="ai-muted">${esc(w.version)} · started ${esc(when(w.startedAt))} · last beat ${esc(when(w.lastBeatAt))}</span><br><span class="ai-muted">claimed ${w.stats?.claimed ?? 0} · done ${w.stats?.succeeded ?? 0} · failed ${w.stats?.failed ?? 0} · skipped ${w.stats?.skipped ?? 0}</span></p>`).join('') : '<p class="ai-muted">No worker has reported in the last hour.</p>'}</section>
+        <section class="ops-card"><h3>Background service</h3>${st.workers.length ? st.workers.map((w) => `<p><strong>${esc(w.host)}</strong> <span class="ai-muted">${esc(w.version)} · started ${esc(when(w.startedAt))} · last beat ${esc(when(w.lastBeatAt))}</span><br><span class="ai-muted">claimed ${w.stats?.claimed ?? 0} · done ${w.stats?.succeeded ?? 0} · failed ${w.stats?.failed ?? 0} · skipped ${w.stats?.skipped ?? 0}</span></p>`).join('') : '<p class="ai-muted">No worker has reported in the last hour.</p>'}</section>
         <section class="ops-card"><h3>Queue</h3><table class="ops-kv"><tr><td>Waiting</td><td>${q.pending}</td></tr><tr><td>Running</td><td>${q.running}</td></tr><tr><td>Oldest waiting</td><td>${q.oldestPendingAgeSec == null ? '—' : esc(ms(q.oldestPendingAgeSec * 1000))}</td></tr><tr><td>Needs attention</td><td>${q.dead}</td></tr><tr><td>Done (7 days)</td><td>${q.succeeded7d}</td></tr><tr><td>Skipped (7 days)</td><td>${q.skipped7d}</td></tr></table></section>
-        <section class="ops-card"><h3>Measured latency</h3><table class="ops-kv"><tr><td>Lead saved → processing started (p50 / p95)</td><td>${esc(ms(l.leadSavedToProcessingStartMs.p50))} / ${esc(ms(l.leadSavedToProcessingStartMs.p95))}</td></tr><tr><td>Started within 5 s</td><td>${l.leadSavedToProcessingStartMs.within5sPct == null ? '—' : esc(l.leadSavedToProcessingStartMs.within5sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToProcessingStartMs.n})</span></td></tr><tr><td>Lead saved → quote ready (p50 / p95)</td><td>${esc(ms(l.leadSavedToQuoteReadyMs.p50))} / ${esc(ms(l.leadSavedToQuoteReadyMs.p95))}</td></tr><tr><td>Quote ready within 60 s</td><td>${l.leadSavedToQuoteReadyMs.within60sPct == null ? '—' : esc(l.leadSavedToQuoteReadyMs.within60sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToQuoteReadyMs.n})</span></td></tr>${Object.entries(l.stages || {}).map(([k, v]) => `<tr><td>Stage: ${esc(k)}</td><td>${esc(ms(v.avgMs))} <span class="ai-muted">avg, n=${v.n}</span></td></tr>`).join('')}</table><p class="ai-muted">${esc(l.note)}</p></section>
+        <section class="ops-card"><h3>Processing speed</h3><table class="ops-kv"><tr><td>Lead saved → processing started (p50 / p95)</td><td>${esc(ms(l.leadSavedToProcessingStartMs.p50))} / ${esc(ms(l.leadSavedToProcessingStartMs.p95))}</td></tr><tr><td>Started within 5 s</td><td>${l.leadSavedToProcessingStartMs.within5sPct == null ? '—' : esc(l.leadSavedToProcessingStartMs.within5sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToProcessingStartMs.n})</span></td></tr><tr><td>Lead saved → quote ready (p50 / p95)</td><td>${esc(ms(l.leadSavedToQuoteReadyMs.p50))} / ${esc(ms(l.leadSavedToQuoteReadyMs.p95))}</td></tr><tr><td>Quote ready within 60 s</td><td>${l.leadSavedToQuoteReadyMs.within60sPct == null ? '—' : esc(l.leadSavedToQuoteReadyMs.within60sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToQuoteReadyMs.n})</span></td></tr>${Object.entries(l.stages || {}).map(([k, v]) => `<tr><td>Stage: ${esc(k)}</td><td>${esc(ms(v.avgMs))} <span class="ai-muted">avg, n=${v.n}</span></td></tr>`).join('')}</table><p class="ai-muted">${esc(l.note)}</p></section>
       </div>
       ${usage ? `<section class="ops-card"><h3>Paid AI</h3><table class="ops-kv"><tr><td>Mode</td><td>${esc(usage.provider.mode === 'none' ? 'Off: deterministic code and templates only' : 'Anthropic for unusual emails and imagery')}</td></tr><tr><td>Customer messages</td><td>${esc(usage.provider.compose === 'llm' ? 'Model-written' : 'Templates')}</td></tr><tr><td>Paid calls today</td><td>${usage.provider.paidCallsToday ?? 0}${usage.provider.maxCallsPerDay ? ` / ${usage.provider.maxCallsPerDay}` : ''}</td></tr><tr><td>Logged this month</td><td>${usage.thisMonth.calls} calls, ~$${usage.thisMonth.estNzd} NZD</td></tr></table><p class="ai-muted">${esc(usage.provider.reason || '')}</p></section>` : ''}
       ${tpl ? `<section class="ops-card"><h3>Message templates</h3><p class="ai-muted">Filled only from the saved quote, assessment and booking. Placeholders in braces must stay; an edit that leaves one out is refused.</p>
@@ -394,7 +560,7 @@
           <p class="ai-muted">Allowed: ${t.placeholders.map(esc).join(' ')}</p>
           <button class="btn ghost" data-tpl-save="${esc(t.kind)}">Save</button> <span class="ai-muted" data-tpl-status="${esc(t.kind)}"></span></details>`).join('')}</section>` : ''}
       <section class="ops-card"><h3>Recent lead events</h3>
-        <p><button class="btn ghost" data-ops-sweep>Run a sweep now</button></p>
+        <p><button class="btn ghost" data-ops-sweep>Check for missed leads</button></p>
         <div class="ai-table"><table><thead><tr><th>When</th><th>Source</th><th>Origin</th><th>State</th><th>Attempts</th><th>Detail</th><th></th></tr></thead><tbody>
         ${ev.items.map((e) => `<tr><td>${esc(when(e.created_at))}</td><td>${esc(e.source || '')}</td><td>${esc(e.origin)}</td><td><span class="ops-pill ops-pill-${esc(e.state)}">${esc(e.state)}${e.state === 'failed' && e.attempts >= st.maxAttempts ? ' (stopped)' : ''}</span></td><td>${e.attempts}</td><td class="ai-muted">${esc(e.last_error || e.skip_reason || (e.journey_id ? 'journey ' + e.journey_id.slice(0, 8) : ''))}</td><td>${['failed', 'skipped'].includes(e.state) ? `<button class="btn ghost" data-ops-retry="${esc(e.id)}">Retry</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="ai-muted">No lead events yet.</td></tr>'}
         </tbody></table></div></section>`
@@ -415,7 +581,7 @@
       <div class="ai-toolbar"><label>Automation <select id="ai-act-filter"><option value="">All</option>${Object.entries(names).map(([k, l]) => `<option value="${esc(k)}" ${k === state.activityFilter ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
       ${items.length ? `<div class="ai-list">${items.map((a) => `<div class="ai-row"><div class="ai-row-main"><div>${esc(a.summary)}</div><div class="ai-muted">${esc(names[a.automation] || a.automation)}, ${esc(a.stage.replace(/_/g, ' '))}${a.outcome === 'failed' ? ', <span class="ai-alert">failed</span>' : a.outcome === 'escalated' ? ', needs review' : ''}. ${esc(when(a.created_at))}</div></div></div>`).join('')}</div>`
         : '<div class="ai-empty"><p>No activity yet.</p><p class="ai-muted">Every step of the customer journey (email received, classified, quoted, approved, booked, completed) is recorded here.</p></div>'}`
-    body.querySelector('#ai-act-filter').addEventListener('change', (e) => { state.activityFilter = e.target.value || null; render() })
+    body.querySelector('#ai-act-filter').addEventListener('change', e => changeFilter(e,'activityFilter',state.activityFilter || '',e.target.value || null))
   }
 
   // ---------- machine learning ----------
@@ -424,21 +590,21 @@
     const c = s.counts
     const durModels = s.models.filter((m) => m.model_kind === 'duration')
     body.innerHTML = `
-      <div class="ai-toolbar"><button class="btn btn-primary" id="ai-import">Import ServiceM8 history</button><button class="btn" id="ai-train">Train duration model</button><button class="btn" id="ai-train-p">Snapshot pricing model</button></div>
+      <div class="ai-toolbar"><button class="btn btn-primary" id="ai-import">Import ServiceM8 history</button><button class="btn" id="ai-train">Improve time estimates</button><button class="btn" id="ai-train-p">Save pricing snapshot</button></div>
       <div class="ai-metrics">
         ${metric('Price lines for training', c.pricingLines, false, `${c.pricingNeedsReview} need review`)}
         ${metric('Completed jobs imported', c.durationJobs, false)}
         ${metric('Jobs with verified times', c.verifiedDuration, false, c.verifiedDuration < 12 ? 'Needs 12+ to train' : 'Used for training')}
         ${metric('Jobs with scheduled times only', c.scheduledOnly, false, 'Not used: bookings are not actual times')}
       </div>
-      ${c.verifiedDuration < 12 ? '<div class="ai-callout"><strong>Duration predictions are planning estimates for now.</strong> ServiceM8 holds bookings and invoice times, not actual start and finish times. Log start and finish in the Staff work log (or ServiceM8 check-in) on each job and Duet will start learning real durations.</div>' : ''}
+      ${c.verifiedDuration < 12 ? '<div class="ai-callout"><strong>Duration predictions are planning estimates for now.</strong> ServiceM8 holds bookings and invoice times, not actual start and finish times. Log start and finish in the Staff work log (or ServiceM8 check-in) on each job and Radar will start learning real durations.</div>' : ''}
       <h2 class="ai-h2">Predicted vs actual job duration</h2>${chartScatter(s.predictedVsActual)}
       <h2 class="ai-h2">Prediction error over time</h2>${chartLine(s.predictedVsActual.map((p) => ({ x: p.at, y: Number(p.errorPct) })), '% error')}
       <h2 class="ai-h2">Quoting error over time</h2>${chartLine(s.quotingErrors.map((p) => ({ x: p.at, y: Number(p.errorPct) })), '% error')}
       <h2 class="ai-h2">Historical pricing by service</h2>${chartBars(s.pricingByService.map((p) => ({ label: p.label, value: p.monthly.at(-1)?.median, n: p.n })), (v) => nzd(v), 'Latest monthly median, ex GST')}
       <h2 class="ai-h2">Quote acceptance by price band</h2>${s.acceptanceByPrice.available ? chartBars(s.acceptanceByPrice.bands.map((b) => ({ label: b.label, value: b.rate == null ? null : b.rate * 100, n: b.n })), (v) => Math.round(v) + '%', s.acceptanceByPrice.caveat) : empty(`Needs ${s.acceptanceByPrice.required} decided quotes with reliable prices (have ${s.acceptanceByPrice.decided}).`)}
       <h2 class="ai-h2">Average revenue per labour hour</h2>${empty('Needs verified job times joined to invoice values.')}
-      <h2 class="ai-h2">Model versions</h2>
+      <h2 class="ai-h2">Estimate versions</h2>
       ${s.models.length ? `<div class="ai-list">${s.models.map((m) => `<div class="ai-row"><div class="ai-row-main"><div class="ai-row-title">${esc(m.model_kind)} v${m.version}, ${esc(m.algorithm)}</div><div class="ai-muted">${esc(m.status)}, trained on ${m.train_count}, tested on ${m.holdout_count} unseen. ${m.metrics?.holdout?.labour ? `Average error ${m.metrics.holdout.labour.mae} min (${m.metrics.holdout.labour.mape}%).` : ''} ${esc(when(m.created_at))}</div>${m.notes ? `<div class="ai-muted">${esc(m.notes)}</div>` : ''}</div>${m.status !== 'active' && m.model_kind === 'duration' && m.status !== 'rejected' ? `<div class="ai-row-controls"><button class="btn" data-promote="${esc(m.id)}">${m.status === 'retired' ? 'Roll back to this' : 'Activate'}</button></div>` : ''}</div>`).join('')}</div>` : empty('No models trained yet. The planning estimate from Pricing & costs is in use.')}
       ${durModels.length > 1 ? `<h2 class="ai-h2">Model accuracy by version</h2>${chartBars(durModels.slice().reverse().filter((m) => m.metrics?.holdout?.labour).map((m) => ({ label: 'v' + m.version, value: m.metrics.holdout.labour.mae, n: m.holdout_count })), (v) => Math.round(v) + ' min', 'Average error on unseen jobs (lower is better)')}` : ''}`
     body.querySelector('#ai-import').addEventListener('click', async (e) => { e.target.disabled = true; try { await post('/api/ai/ml/import'); notify('Import started. Progress appears in Activity.') } catch (err) { notify(err.message) } e.target.disabled = false })
@@ -587,6 +753,11 @@
     </div>`
   }
 
-  root.TK_AI_DASHBOARD = { render, open: () => { state.tab = 'overview'; render() } }
-  root.addEventListener('turnkey:business-ready', () => { if (el()?.classList.contains('active')) render() })
+  root.TK_AI_DASHBOARD = { render, reset, refresh, open: () => navigate('overview') }
+  root.addEventListener('turnkey:business-ready', () => {
+    ensureScope(); warm()
+    clearInterval(refreshTimer)
+    refreshTimer = setInterval(() => { if(!document.hidden && el()?.classList.contains('active')) render() },30000)
+    if (el()?.classList.contains('active')) render()
+  })
 })(window)

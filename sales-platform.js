@@ -1826,6 +1826,7 @@
     listServiceM8Jobs,
     report: currentReport,
     reset: () => {
+      window.TK_AI_DASHBOARD?.reset();
       document.getElementById('servicem8-quote-ready')?.remove();
       pipelineScope="all"; pipelineSearch=""; pipelineDueOnly=false; pipelineShowOlder=false; pipelineFiltersOpen=false;
       search=""; sourceFilter=""; stageFilter=""; leadSort="newest"; leadLayout="cards"; leadsDueOnly=false; activeId=null;

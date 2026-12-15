@@ -74,6 +74,7 @@ const assets = [
   "pricing-learning-engine.js",
   "pricing-learning-ui.js",
   "pricing-learning.css",
+  "radar-view-cache.js",
   "ai-dashboard.js",
   "ai-dashboard.css",
   "sales-engine.js",
