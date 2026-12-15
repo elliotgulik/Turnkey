@@ -33,7 +33,11 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     const t = setTimeout(() => ctl.abort(), timeoutMs)
     try {
       const r = await fetchImpl(url, { headers: { accept }, signal: ctl.signal })
-      if (!r.ok) throw Object.assign(new Error(`LINZ request failed (${r.status})`), { code: 'LINZ_HTTP', status: r.status })
+      if (!r.ok) {
+        const body = await r.text().catch(() => '')
+        const detail = (body.match(/<ows:ExceptionText>([^<]*)/)?.[1] || body.replace(/<[^>]+>/g, ' ').trim()).slice(0, 160)
+        throw Object.assign(new Error(`LINZ request failed (${r.status})${detail ? `: ${detail}` : ''}`), { code: 'LINZ_HTTP', status: r.status })
+      }
       return asBuffer ? Buffer.from(await r.arrayBuffer()) : r.json()
     } finally { clearTimeout(t) }
   }
