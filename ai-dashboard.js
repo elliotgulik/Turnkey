@@ -161,7 +161,10 @@
       try {
         await renderer(draft)
         if (scope() !== owner || panel.serial !== serial || panels.get(tab) !== panel) return
-        if (panel.dirty) return
+        // The owner may start reading or editing while the refresh is in flight.
+        const nowReading = panel.at && panel.node.querySelector('#ai-j-detail')?.hasChildNodes()
+        const nowFocused = panel.at && panel.node.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')
+        if (panel.dirty || nowReading || nowFocused) return
         // Preserve the detached panel's listeners and field values on tab changes.
         draft.id = panel.node.id; draft.setAttribute('role','tabpanel'); draft.setAttribute('aria-labelledby','ai-tab-' + tab)
         draft.addEventListener('input', event => {

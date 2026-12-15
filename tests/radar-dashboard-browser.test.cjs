@@ -4,18 +4,18 @@ const root=path.resolve(__dirname,'..')
 const source=name=>fs.readFileSync(path.join(root,name),'utf8')
 const fixture=()=>{
  window.TK_READY_BUSINESS={id:'business-one',version:1};window.TK_CURRENT_SESSION={user:{id:'owner-one'}}
- window.calls=[];window.simulatedDelay=150;window.offline=false;window.toast=()=>{}
- const automations={global:{emergency_stop:false,shadow_mode:true},automations:[]}
+ window.calls=[];window.simulatedDelay=150;window.offline=false;window.mutationSuccess=false;window.toast=()=>{}
+ const automations={global:{emergency_stop:false,shadow_mode:true},automations:[{key:'quote_generation',label:'Quote generation',enabled:true,mode:'draft',lastExecution:null,executions30d:1,successRate:100,autonomous_unlocked:false}]}
  const overview={current:{quotesGenerated:2,quotesApproved:1,jobsBooked:1,revenueBookedExGst:400},change:{},attention:{pendingApprovals:1,failures:0}}
  const approval={id:'one',kind:'email_draft',title:'Reply draft',status:'pending',created_at:'2026-12-15T09:00:00Z',payload:{to:'client@example.test',subject:'Your quote',bodyText:'Original draft'}}
  window.TK_SALES_PLATFORM={request:async(path,options={})=>{
   calls.push({path,method:options.method||'GET',at:performance.now()})
   await new Promise(r=>setTimeout(r,simulatedDelay))
   if(offline)throw Error('Connection lost')
-  if(options.method)throw Error('Simulated rejected write')
+  if(options.method){if(mutationSuccess)return {ok:true};throw Error('Simulated rejected write')}
   if(path==='/api/ai/automations')return structuredClone(automations)
   if(path.startsWith('/api/ai/overview'))return structuredClone(overview)
-  if(path.startsWith('/api/ai/approvals'))return {items:[structuredClone(approval)]}
+  if(path.startsWith('/api/ai/approvals'))return {items:path.includes('status=pending')?[structuredClone(approval)]:[]}
   if(path.startsWith('/api/ai/journeys'))return {items:[]}
   if(path.startsWith('/api/ai/activity'))return {items:[]}
   throw Error('Unexpected request: '+path)
@@ -44,10 +44,25 @@ test('Radar reuses panels, preserves edits, isolates account state and loads ind
   await page.getByRole('tab',{name:'Approvals',exact:true}).click()
   assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'My unsaved changes')
   assert.equal(await page.evaluate(()=>calls.length),before,'returning tabs issue no network reads while fresh')
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByRole('combobox',{name:'Show',exact:true}).selectOption('executed')
+  assert.equal(await page.getByRole('combobox',{name:'Show',exact:true}).inputValue(),'pending','cancelled filter change restores its label')
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'My unsaved changes')
+
   await page.getByRole('button',{name:'Approve and send',exact:true}).click()
   await page.getByRole('button',{name:'Approve and send',exact:true}).waitFor({state:'visible'})
   await page.waitForFunction(()=>document.querySelector('[data-d="approve"]').disabled===false)
   assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'My unsaved changes','failed writes retain edits')
+  // A successful write started elsewhere must not clear this draft.
+  await page.getByRole('tab',{name:'Overview',exact:true}).click()
+  await page.evaluate(()=>mutationSuccess=true)
+  await page.getByRole('checkbox').check({force:true})
+  await page.getByRole('checkbox').uncheck()
+  await page.getByRole('tab',{name:'Approvals',exact:true}).click()
+  await page.getByRole('textbox',{name:'Message',exact:true}).fill('Keep this during the other tab save')
+  await page.waitForTimeout(200)
+  assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Keep this during the other tab save')
+  await page.evaluate(()=>mutationSuccess=false)
   await page.getByRole('tab',{name:'Quote check',exact:true}).click()
   await page.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('87')
   await page.getByRole('tab',{name:'Enquiries',exact:true}).click()
