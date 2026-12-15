@@ -3,7 +3,7 @@
 // each result). Google Maps / Earth imagery is never fetched or measured.
 //
 // Layers (LINZ layer ids, overridable by env because ids change with re-releases):
-//   NZ Addresses              LINZ_LAYER_ADDRESSES         default 105689
+//   NZ Addresses              LINZ_LAYER_ADDRESSES         default 123113 (105689 is not served over WFS)
 //   NZ Primary Parcels        LINZ_LAYER_PARCELS           default 50772
 //   NZ Building Outlines      LINZ_LAYER_BUILDINGS         default 101290
 //   Auckland LiDAR 1m DEM     LINZ_LAYER_DEM               default 106410  (verify in the LINZ catalogue before go-live)
@@ -18,7 +18,7 @@ import { createLimiter } from './concurrency.js'
 const R = 6371008.8
 
 export const DEFAULT_LAYERS = Object.freeze({
-  addresses: process.env.LINZ_LAYER_ADDRESSES || '105689',
+  addresses: process.env.LINZ_LAYER_ADDRESSES || '123113',
   parcels: process.env.LINZ_LAYER_PARCELS || '50772',
   buildings: process.env.LINZ_LAYER_BUILDINGS || '101290',
   dem: process.env.LINZ_LAYER_DEM || '106410',
@@ -140,7 +140,7 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
       const wanted = Object.fromEntries(Object.entries(layers).map(([k, id]) => [k, { layer: id, visible: ids.has(String(id)) }]))
       const sample = [...body.matchAll(/<(?:wfs:)?Name>([^<]{0,60})<\/(?:wfs:)?Name>/g)].slice(0, 3).map((m) => m[1])
       // Optional title search, e.g. find=address, to locate the right layer id for this key.
-      const matches = find ? [...body.matchAll(/<(?:wfs:)?FeatureType>[\s\S]*?layer-(\d+)<\/(?:wfs:)?Name>\s*<(?:wfs:)?Title>([^<]*)<\/(?:wfs:)?Title>/g)]
+      const matches = find ? [...body.matchAll(/<(?:wfs:)?FeatureType[^>]*>[\s\S]*?layer-(\d+)<\/(?:wfs:)?Name>\s*<(?:wfs:)?Title>([^<]*)<\/(?:wfs:)?Title>/g)]
         .filter((m) => m[2].toLowerCase().includes(String(find).toLowerCase())).slice(0, 25).map((m) => ({ layer: m[1], title: m[2] })) : undefined
       // around=layer-50772: 600 characters of the capabilities XML around that name, to see its structure.
       const i = around ? body.indexOf(String(around)) : -1
