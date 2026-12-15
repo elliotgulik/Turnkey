@@ -1,0 +1,28 @@
+name: Duet activation checks
+on:
+  push:
+    branches: [codex/duet-activation-review]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix backend
+      - run: npx playwright install --with-deps chromium
+      - name: Backend tests
+        run: npm --prefix backend test
+      - name: Frontend and browser tests
+        run: node --test tests/*.test.cjs

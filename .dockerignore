@@ -10,3 +10,5 @@ backend/src/**/*.test.js
 !lead-identity.js
 !lead-answer-utils.js
 !pricing-engine.js
+!cost-engine.js
+!post-office-weather.js

@@ -779,10 +779,12 @@ try{const u=new URL(location.href);const m=u.searchParams.get('mode');if(m==='ma
       // that never actually synced — a business changing a rate in Settings
       // → Pricing had no effect on what customers were quoted here, forever.
       // Apply the business's real live rates on top of the defaults now.
-      if(biz.rates){
-        Object.entries(biz.rates).forEach(([k,v])=>{
+      if(biz.rates||biz.lineCharges){
+        Object.entries(biz.rates||{}).forEach(([k,v])=>{
           if(SERVICES[k]&&typeof v==='number'&&v>0)SERVICES[k].rate=v;
         });
+        // Per-visit base charge / minimum per service, customer-facing like the rates.
+        TK_PRICING.applyLineChargeOverrides(biz.lineCharges);
         buildSvcPicker(); // re-render service picker labels/prices if already built
         if(typeof renderList==='function')renderList();
         if(typeof updateEstimate==='function')updateEstimate();
@@ -1380,6 +1382,12 @@ function effectiveRate(area){
   if(area.svc==='housewash'&&area.storeys&&STOREY_TYPES[area.storeys])rate*=STOREY_TYPES[area.storeys].mult;
   return rate;
 }
+// Same shape as TK_PRICING.lineTotal: base + size × rate, floored at the
+// service minimum, so the public estimate and the CRM agree on one line.
+function areaPrice(area){
+  const c=TK_PRICING.lineCharges(area.svc);
+  return Math.max(c.base+area.size*effectiveRate(area),c.min);
+}
 
 /* ===== zoom-independent anchoring =====
    ROOT CAUSE of "zoom breaks a selected area": area.pts were plain SVG pixel
@@ -1621,14 +1629,14 @@ function renderList(){
     return `<div class="area-item">
       <span class="area-sw" style="background:${v.hex}"></span>
       <div class="area-info"><div class="area-svc">${v.label}${a.storeys&&a.storeys>1?' ('+STOREY_TYPES[a.storeys].label+')':''}</div><div class="area-size">${escapeHtml(a.size)} ${v.unit} × ${TK_FORMAT.money(effectiveRate(a))}/${v.unit}</div></div>
-      <div class="area-price">~${TK_FORMAT.money(a.size*effectiveRate(a))}</div>
+      <div class="area-price">~${TK_FORMAT.money(areaPrice(a))}</div>
       <button class="area-rm" onclick="removeArea(${a.id})">×</button>
     </div>`;
   }).join('');
 }
 function removeArea(id){areas=areas.filter(a=>a.id!==id);renderAreas();renderList();updateEstimate();updateHint();showStoreyRow();renderSelectedServicesSummary();}
 function rawTotal(){
-  return areas.reduce((s,a)=>s+a.size*effectiveRate(a),0);
+  return areas.reduce((s,a)=>s+areaPrice(a),0);
 }
 function updateEstimate(){
   const card=document.getElementById('est-card');
@@ -1643,7 +1651,7 @@ function updateEstimate(){
   const base=rawTotal();
   // per-area breakdown
   document.getElementById('est-breakdown').innerHTML=areas.map(a=>{
-    const v=SERVICES[a.svc];const price=Math.round(a.size*effectiveRate(a));
+    const v=SERVICES[a.svc];const price=Math.round(areaPrice(a));
     return `<div class="est-line"><span class="est-line-l"><span class="est-dot" style="background:${v.hex}"></span>${v.label}${a.storeys&&a.storeys>1?' ('+STOREY_TYPES[a.storeys].label+')':''}</span><span class="est-line-v">${TK_FORMAT.money(price)}</span></div>`;
   }).join('');
   document.getElementById('est-total').textContent=TK_FORMAT.money(base);
@@ -1817,7 +1825,7 @@ function buildPayload(){
     // coordinates onto a independently-recentred business-side map could
     // put the polygon in visibly the wrong spot. Empty for quick — there's
     // nothing drawn to send, the business prices those manually.
-    areas:isMapped?areas.map(a=>({service:a.svc,label:SERVICES[a.svc].label,size:a.size,unit:SERVICES[a.svc].unit,rate:effectiveRate(a),price:Math.round(a.size*effectiveRate(a)),storeys:a.storeys||null,points:a.pts,geoPts:a.geoPts||null})):[],
+    areas:isMapped?areas.map(a=>({service:a.svc,label:SERVICES[a.svc].label,size:a.size,unit:SERVICES[a.svc].unit,rate:effectiveRate(a),price:Math.round(areaPrice(a)),storeys:a.storeys||null,points:a.pts,geoPts:a.geoPts||null})):[],
     mapCenter:(isMapped&&_lastLat&&_lastLng)?{lat:_lastLat,lng:_lastLng,zoom:SAT_ZOOM}:null,
     estimateRange:isMapped?{min,max,total:base,currency:'NZD'}:null,
     preferredDate:document.getElementById('c-date').value||null,

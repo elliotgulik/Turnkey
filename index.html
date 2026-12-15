@@ -1351,6 +1351,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 
 </style>
 <link rel="stylesheet" href="pricing-learning.css?v=20261101h">
+<link rel="stylesheet" href="ai-dashboard.css?v=20261214a">
 <link rel="stylesheet" href="sales-platform.css?v=20261108history1">
 <link rel="stylesheet" href="lead-welcome.css?v=20261121a">
 <link rel="stylesheet" href="nova-lead-manager.css?v=20261102e">
@@ -1440,6 +1441,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <button data-view="goals"><span class="nav-ico" data-icon="goals"></span>Goals</button>
         <button onclick="openConnections()"><span class="nav-ico" data-icon="settings"></span>Connections</button>
         <button data-view="pricing"><span class="nav-ico" data-icon="pricing"></span>Pricing &amp; costs</button>
+        <button data-view="ai"><span class="nav-ico" data-icon="goals"></span>Duet AI</button>
         <button onclick="TK_JOB_WORK.openCalendar()"><span class="nav-ico" data-icon="calendar"></span>Work hours</button>
         <button onclick="TK_JOB_WORK.openEquipment()"><span class="nav-ico" data-icon="jobsflow"></span>Equipment &amp; service</button>
         <button onclick="openImportWizard()"><span class="nav-ico" data-icon="customers"></span>Import records</button>
@@ -1473,6 +1475,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
     <section class="view" id="view-inbox"></section>
     <section class="view" id="view-ops"></section>
     <section class="view" id="view-pricing"></section>
+    <section class="view" id="view-ai"></section>
     <section class="view" id="view-quote-builder"></section>
     <section class="view active" id="view-dashboard"></section>
     <section class="view" id="view-sales"></section>
@@ -2948,7 +2951,7 @@ function resetAll(){
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 document.getElementById('bottom-nav').addEventListener('click',e=>{const b=e.target.closest('button[data-view]');if(b)switchView(b.dataset.view)});
 function switchView(v){
-  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
+  if(!['dashboard','leads','pipeline','sales','goals','inbox','pricing','detail','calendar','worklog','operations','customers','ai'].includes(v)||!document.getElementById('view-'+v))v='dashboard';
   document.querySelectorAll('nav.tabs button[data-view], .bottom-nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
   document.querySelectorAll('.view').forEach(s=>s.classList.remove('active'));
   document.getElementById('view-'+v).classList.add('active');
@@ -2965,6 +2968,7 @@ function switchView(v){
   if(v==='goals')renderGoals();
   if(v==='customers')renderCustomers();
   if(v==='operations')window.TK_OPERATIONS?.refresh();
+  if(v==='ai')window.TK_AI_DASHBOARD?.render();
   window.scrollTo({top:0,behavior:'smooth'});
 }
 const MODULE_ACCENT={
@@ -2976,6 +2980,7 @@ const MODULE_ACCENT={
   inbox:['--m-money','--m-money-wash'],
   ops:['--m-ops','--m-ops-wash'],
   pricing:['--m-pricing','--m-pricing-wash'],
+  ai:['--m-dash','--m-dash-wash'],
   dashboard:['--m-dash','--m-dash-wash'], goals:['--m-goal','--m-goal-wash'],
   detail:['--m-sales','--m-sales-wash']
 };
@@ -6506,6 +6511,8 @@ function renderPricing(){
         <div class="rate-tiers">
           ${v.usesRoofType?Object.entries(ROOF_TYPES).map(([rk,rv])=>`<div class="rate-tier"><label>${rv.label}</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} — ${escapeHtmlSafe(rv.label)} rate" type="number" value="${(v.rate*rv.mult).toFixed(0)}" onchange="setRoofRate('${k}','${rk}',this.value)"><span>/${v.unit}</span></div></div>`).join('')
           :`<div class="rate-tier"><label>Standard rate</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} standard rate" type="number" value="${v.rate}" onchange="setRate('${k}',this.value)"><span>/${v.unit}</span></div></div>`}
+          <div class="rate-tier"><label>Per-visit base</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} per-visit base charge" type="number" min="0" value="${TK_PRICING.lineCharges(k).base||''}" placeholder="0" onchange="setLineCharge('${k}','base',this.value)"><span>added to every measured ${escapeHtmlSafe(v.label)} line</span></div></div>
+          <div class="rate-tier"><label>Minimum</label><div class="ri"><span>$</span><input aria-label="${escapeHtmlSafe(v.label)} minimum line price" type="number" min="0" value="${TK_PRICING.lineCharges(k).min||''}" placeholder="0" onchange="setLineCharge('${k}','min',this.value)"><span>lowest this line can come to</span></div></div>
         </div>
       </div>`).join('')}
     <div class="panel" style="margin-top:8px"><h4>Chemical costs <span class="demo-tag">per litre</span></h4>
@@ -6626,6 +6633,14 @@ function renderPricingStats(){
   </div>`;
 }
 function setRate(k,val){SERVICES[k].rate=parseFloat(val)||0;saveState();savePricingConfig();toast(SERVICES[k].label+' rate updated')}
+// Per-visit base charge / minimum per service (GST inclusive). Blank or 0
+// clears it, so the line goes back to plain qty × rate.
+function setLineCharge(k,field,val){
+  const n=String(val).trim()===''?0:Number(val);
+  if(!Number.isFinite(n)||n<0){toast('Enter a dollar amount of zero or more');renderPricing();return;}
+  TK_PRICING.applyLineChargeOverrides({[k]:{...TK_PRICING.lineCharges(k),[field]:n}});
+  saveState();savePricingConfig();toast(SERVICES[k].label+(field==='base'?' base charge':' minimum')+' updated');
+}
 function setRoofRate(k,rk,val){const base=parseFloat(val)/ROOF_TYPES[rk].mult;SERVICES[k].rate=base;savePricingConfig();toast(SERVICES[k].label+' rate updated')}
 function setChemPrice(ck,val){
   const n=val.trim()===''?null:Number(val);
@@ -6642,6 +6657,7 @@ async function savePricingConfig(){
   const scope=captureAccountScope();
   const config={
     rates:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,v.rate])),
+    lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
     chemicals:Object.fromEntries(Object.entries(CHEMICALS).map(([k,v])=>[k,v.perL])),
     costInputs:Object.assign({},COST_INPUTS),
     overheads:Object.fromEntries(Object.entries(TK_COST.OVERHEADS).map(([k,v])=>[k,v.perMonth])),
@@ -6672,6 +6688,7 @@ function applyPricingConfig(config){
   if(typeof window!=='undefined')window.TK_NOVA_LEAD_MANAGER?.setConfig?.(config?.novaLeadManager);
   if(!config)return;
   if(config.rates)Object.entries(config.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v;});
+  if(config.lineCharges)Object.entries(config.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
   if(config.costInputs)Object.assign(COST_INPUTS,config.costInputs);
   if(config.overheads)Object.entries(config.overheads).forEach(([k,v])=>{if(TK_COST.OVERHEADS[k]&&typeof v==='number')TK_COST.OVERHEADS[k].perMonth=v;});
   if(config.sourceSpend&&typeof config.sourceSpend==='object')salesSourceSpend=Object.assign({},config.sourceSpend);
@@ -9064,6 +9081,7 @@ function saveState(){
       v:1,businessId:currentBusinessId,records,seq,goals,goalSeq,followSeq,docTemplate,
       ...TK_COST.chemicalConfig(),
       rates:Object.fromEntries(Object.entries(SERVICES).map(([k,s])=>[k,s.rate])),
+      lineCharges:Object.fromEntries(Object.entries(SERVICES).map(([k,v])=>[k,{base:Math.max(0,Number(v.base)||0),min:Math.max(0,Number(v.min)||0)}])),
       costInputs:COST_INPUTS,
       savedAt:Date.now()
     }));
@@ -10919,6 +10937,7 @@ function loadState(){
     if(d.docTemplate)docTemplate=d.docTemplate;
     TK_COST.applyChemicalConfig(d);
     if(d.rates)Object.entries(d.rates).forEach(([k,v])=>{if(SERVICES[k])SERVICES[k].rate=v});
+    if(d.lineCharges)Object.entries(d.lineCharges).forEach(([k,v])=>{if(SERVICES[k]&&v&&typeof v==='object'){SERVICES[k].base=Math.max(0,Number(v.base)||0);SERVICES[k].min=Math.max(0,Number(v.min)||0);}});
     if(d.costInputs)Object.assign(COST_INPUTS,d.costInputs);
     return true;
   }catch(e){return false;}
@@ -11217,6 +11236,7 @@ async function retryPendingPhotos(){
 <script src="servicem8-pricing-view.js?v=20261102d"></script>
 <script src="lead-identity.js?v=20261103b"></script>
 <script src="sales-platform.js?v=20261212-no-redirect"></script>
+<script src="ai-dashboard.js?v=20261214a"></script>
 <script src="lead-welcome.js?v=20261121a"></script>
 <script type="module" src="measurement-import.js?v=20261017a"></script>
 <script src="pricing-learning-engine.js?v=20261102k"></script>

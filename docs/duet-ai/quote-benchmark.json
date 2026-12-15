@@ -1,0 +1,4490 @@
+{
+ "generated": "2026-12-13",
+ "source": "ServiceM8 line items (Completed, Work Order, Unsuccessful, Quote) with OpenStreetMap building outlines (ODbL) measured by backend/src/ai/linz.js measureRing; nearest building >= 40 m2 within 35 m of the ServiceM8 geocode. Prices incl. GST. No customer names or addresses are stored here.",
+ "fields": {
+  "job": "ServiceM8 job number",
+  "outcome": "won (completed or work order) | lost (unsuccessful) | open (quote)",
+  "date": "completion date for won, quote date otherwise",
+  "service": "engine service key or flat service",
+  "price": "quoted or invoiced line total incl. GST",
+  "perimeterM": "ground-floor outline perimeter, metres (null if no outline)",
+  "footprintM2": "ground-floor outline area, m2",
+  "note": "caveat from the line item"
+ },
+ "rows": [
+  {
+   "job": 15,
+   "outcome": "won",
+   "date": "2026-02-10",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 61.1,
+   "footprintM2": 178
+  },
+  {
+   "job": 17,
+   "outcome": "won",
+   "date": "2026-02-19",
+   "service": "solar",
+   "price": 206,
+   "perimeterM": 64.6,
+   "footprintM2": 180
+  },
+  {
+   "job": 19,
+   "outcome": "won",
+   "date": "2026-02-28",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 49.6,
+   "footprintM2": 150
+  },
+  {
+   "job": 19,
+   "outcome": "won",
+   "date": "2026-02-28",
+   "service": "windows",
+   "price": 300,
+   "perimeterM": 49.6,
+   "footprintM2": 150
+  },
+  {
+   "job": 115,
+   "outcome": "won",
+   "date": "2026-11-03",
+   "service": "housewash",
+   "price": 385,
+   "perimeterM": 48.1,
+   "footprintM2": 138
+  },
+  {
+   "job": 115,
+   "outcome": "won",
+   "date": "2026-11-03",
+   "service": "windows",
+   "price": 179,
+   "perimeterM": 48.1,
+   "footprintM2": 138
+  },
+  {
+   "job": 115,
+   "outcome": "won",
+   "date": "2026-11-03",
+   "service": "gutter",
+   "price": 67,
+   "perimeterM": 48.1,
+   "footprintM2": 138
+  },
+  {
+   "job": 115,
+   "outcome": "won",
+   "date": "2026-11-03",
+   "service": "rooftreatment",
+   "price": 219,
+   "perimeterM": 48.1,
+   "footprintM2": 138
+  },
+  {
+   "job": 115,
+   "outcome": "won",
+   "date": "2026-11-03",
+   "service": "fence",
+   "price": 150,
+   "perimeterM": 48.1,
+   "footprintM2": 138
+  },
+  {
+   "job": 171,
+   "outcome": "won",
+   "date": "2026-08-11",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 70,
+   "footprintM2": 234
+  },
+  {
+   "job": 171,
+   "outcome": "won",
+   "date": "2026-08-11",
+   "service": "windows",
+   "price": 140,
+   "perimeterM": 70,
+   "footprintM2": 234
+  },
+  {
+   "job": 255,
+   "outcome": "won",
+   "date": "2026-08-26",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 46.4,
+   "footprintM2": 127
+  },
+  {
+   "job": 255,
+   "outcome": "won",
+   "date": "2026-08-26",
+   "service": "deck",
+   "price": 170,
+   "perimeterM": 46.4,
+   "footprintM2": 127
+  },
+  {
+   "job": 255,
+   "outcome": "won",
+   "date": "2026-08-26",
+   "service": "fence",
+   "price": 100,
+   "perimeterM": 46.4,
+   "footprintM2": 127
+  },
+  {
+   "job": 275,
+   "outcome": "won",
+   "date": "2026-10-23",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 78.8,
+   "footprintM2": 242
+  },
+  {
+   "job": 275,
+   "outcome": "won",
+   "date": "2026-10-23",
+   "service": "driveway",
+   "price": 240,
+   "perimeterM": 78.8,
+   "footprintM2": 242
+  },
+  {
+   "job": 275,
+   "outcome": "won",
+   "date": "2026-10-23",
+   "service": "rooftreatment",
+   "price": 250,
+   "perimeterM": 78.8,
+   "footprintM2": 242
+  },
+  {
+   "job": 277,
+   "outcome": "won",
+   "date": "2026-11-14",
+   "service": "deck",
+   "price": 400,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 277,
+   "outcome": "won",
+   "date": "2026-11-14",
+   "service": "gutter",
+   "price": 205,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 296,
+   "outcome": "won",
+   "date": "2026-08-28",
+   "service": "housewash",
+   "price": 330,
+   "perimeterM": 49.3,
+   "footprintM2": 122
+  },
+  {
+   "job": 296,
+   "outcome": "won",
+   "date": "2026-08-28",
+   "service": "deck",
+   "price": 180,
+   "perimeterM": 49.3,
+   "footprintM2": 122
+  },
+  {
+   "job": 296,
+   "outcome": "won",
+   "date": "2026-08-28",
+   "service": "driveway",
+   "price": 350,
+   "perimeterM": 49.3,
+   "footprintM2": 122
+  },
+  {
+   "job": 307,
+   "outcome": "won",
+   "date": "2026-08-17",
+   "service": "housewash",
+   "price": 620,
+   "perimeterM": 43.6,
+   "footprintM2": 119,
+   "note": "two dwellings"
+  },
+  {
+   "job": 307,
+   "outcome": "won",
+   "date": "2026-08-17",
+   "service": "rooftreatment",
+   "price": 170,
+   "perimeterM": 43.6,
+   "footprintM2": 119,
+   "note": "back house only"
+  },
+  {
+   "job": 307,
+   "outcome": "won",
+   "date": "2026-08-17",
+   "service": "gutter",
+   "price": 100,
+   "perimeterM": 43.6,
+   "footprintM2": 119
+  },
+  {
+   "job": 315,
+   "outcome": "won",
+   "date": "2026-08-18",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 71.8,
+   "footprintM2": 245
+  },
+  {
+   "job": 315,
+   "outcome": "won",
+   "date": "2026-08-18",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 71.8,
+   "footprintM2": 245
+  },
+  {
+   "job": 315,
+   "outcome": "won",
+   "date": "2026-08-18",
+   "service": "gutter",
+   "price": 210,
+   "perimeterM": 71.8,
+   "footprintM2": 245
+  },
+  {
+   "job": 316,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 118,
+   "footprintM2": 345
+  },
+  {
+   "job": 316,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 118,
+   "footprintM2": 345
+  },
+  {
+   "job": 316,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "driveway",
+   "price": 400,
+   "perimeterM": 118,
+   "footprintM2": 345
+  },
+  {
+   "job": 323,
+   "outcome": "won",
+   "date": "2026-09-11",
+   "service": "windows",
+   "price": 190,
+   "perimeterM": 50.6,
+   "footprintM2": 155
+  },
+  {
+   "job": 327,
+   "outcome": "won",
+   "date": "2026-09-10",
+   "service": "housewash",
+   "price": 340,
+   "perimeterM": 65.1,
+   "footprintM2": 235
+  },
+  {
+   "job": 327,
+   "outcome": "won",
+   "date": "2026-09-10",
+   "service": "driveway",
+   "price": 180,
+   "perimeterM": 65.1,
+   "footprintM2": 235
+  },
+  {
+   "job": 327,
+   "outcome": "won",
+   "date": "2026-09-10",
+   "service": "rooftreatment",
+   "price": 180,
+   "perimeterM": 65.1,
+   "footprintM2": 235
+  },
+  {
+   "job": 328,
+   "outcome": "won",
+   "date": "2026-08-25",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 63.3,
+   "footprintM2": 177
+  },
+  {
+   "job": 329,
+   "outcome": "won",
+   "date": "2026-09-07",
+   "service": "housewash",
+   "price": 380,
+   "perimeterM": 54.3,
+   "footprintM2": 164
+  },
+  {
+   "job": 329,
+   "outcome": "won",
+   "date": "2026-09-07",
+   "service": "rooftreatment",
+   "price": 150,
+   "perimeterM": 54.3,
+   "footprintM2": 164
+  },
+  {
+   "job": 335,
+   "outcome": "won",
+   "date": "2026-10-03",
+   "service": "housewash",
+   "price": 360,
+   "perimeterM": 62.6,
+   "footprintM2": 198
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "housewash",
+   "price": 250,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "driveway",
+   "price": 300,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "rooftreatment",
+   "price": 115,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "deck",
+   "price": 120,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 336,
+   "outcome": "won",
+   "date": "2026-09-09",
+   "service": "fence",
+   "price": 90,
+   "perimeterM": 53.4,
+   "footprintM2": 150
+  },
+  {
+   "job": 337,
+   "outcome": "won",
+   "date": "2026-08-25",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 52.4,
+   "footprintM2": 161
+  },
+  {
+   "job": 337,
+   "outcome": "won",
+   "date": "2026-08-25",
+   "service": "deck",
+   "price": 120,
+   "perimeterM": 52.4,
+   "footprintM2": 161
+  },
+  {
+   "job": 339,
+   "outcome": "won",
+   "date": "2026-09-07",
+   "service": "housewash",
+   "price": 300,
+   "perimeterM": 55.4,
+   "footprintM2": 169
+  },
+  {
+   "job": 339,
+   "outcome": "won",
+   "date": "2026-09-07",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 55.4,
+   "footprintM2": 169
+  },
+  {
+   "job": 340,
+   "outcome": "won",
+   "date": "2026-09-08",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 53.1,
+   "footprintM2": 149
+  },
+  {
+   "job": 340,
+   "outcome": "won",
+   "date": "2026-09-08",
+   "service": "spider",
+   "price": 100,
+   "perimeterM": 53.1,
+   "footprintM2": 149
+  },
+  {
+   "job": 347,
+   "outcome": "won",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 46.6,
+   "footprintM2": 129
+  },
+  {
+   "job": 348,
+   "outcome": "won",
+   "date": "2026-10-08",
+   "service": "housewash",
+   "price": 300,
+   "perimeterM": 58.7,
+   "footprintM2": 164
+  },
+  {
+   "job": 349,
+   "outcome": "won",
+   "date": "2026-09-18",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 58.3,
+   "footprintM2": 182
+  },
+  {
+   "job": 350,
+   "outcome": "won",
+   "date": "2026-10-06",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 58.3,
+   "footprintM2": 176
+  },
+  {
+   "job": 350,
+   "outcome": "won",
+   "date": "2026-10-06",
+   "service": "gutter",
+   "price": 150,
+   "perimeterM": 58.3,
+   "footprintM2": 176
+  },
+  {
+   "job": null,
+   "outcome": "won",
+   "date": "2026-10-08",
+   "service": "housewash",
+   "price": 600,
+   "perimeterM": 81,
+   "footprintM2": 213
+  },
+  {
+   "job": 359,
+   "outcome": "won",
+   "date": "2026-09-21",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 66,
+   "footprintM2": 197
+  },
+  {
+   "job": 359,
+   "outcome": "won",
+   "date": "2026-09-21",
+   "service": "rooftreatment",
+   "price": 320,
+   "perimeterM": 66,
+   "footprintM2": 197
+  },
+  {
+   "job": 365,
+   "outcome": "won",
+   "date": "2026-09-14",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 52.9,
+   "footprintM2": 142
+  },
+  {
+   "job": 368,
+   "outcome": "won",
+   "date": "2026-10-12",
+   "service": "housewash",
+   "price": 435,
+   "perimeterM": 25.4,
+   "footprintM2": 40
+  },
+  {
+   "job": 368,
+   "outcome": "won",
+   "date": "2026-10-12",
+   "service": "rooftreatment",
+   "price": 90,
+   "perimeterM": 25.4,
+   "footprintM2": 40,
+   "note": "garage roof only"
+  },
+  {
+   "job": 375,
+   "outcome": "won",
+   "date": "2026-09-16",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 55.1,
+   "footprintM2": 154
+  },
+  {
+   "job": 375,
+   "outcome": "won",
+   "date": "2026-09-16",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 55.1,
+   "footprintM2": 154
+  },
+  {
+   "job": 375,
+   "outcome": "won",
+   "date": "2026-09-16",
+   "service": "windows",
+   "price": 240,
+   "perimeterM": 55.1,
+   "footprintM2": 154
+  },
+  {
+   "job": 375,
+   "outcome": "won",
+   "date": "2026-09-16",
+   "service": "deck",
+   "price": 200,
+   "perimeterM": 55.1,
+   "footprintM2": 154
+  },
+  {
+   "job": 375,
+   "outcome": "won",
+   "date": "2026-09-16",
+   "service": "fence",
+   "price": 150,
+   "perimeterM": 55.1,
+   "footprintM2": 154
+  },
+  {
+   "job": 380,
+   "outcome": "won",
+   "date": "2026-09-15",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 79.2,
+   "footprintM2": 255
+  },
+  {
+   "job": 380,
+   "outcome": "won",
+   "date": "2026-09-15",
+   "service": "gutter",
+   "price": 120,
+   "perimeterM": 79.2,
+   "footprintM2": 255
+  },
+  {
+   "job": 384,
+   "outcome": "won",
+   "date": "2026-09-29",
+   "service": "housewash",
+   "price": 360,
+   "perimeterM": 49.8,
+   "footprintM2": 144
+  },
+  {
+   "job": 384,
+   "outcome": "won",
+   "date": "2026-09-29",
+   "service": "windows",
+   "price": 140,
+   "perimeterM": 49.8,
+   "footprintM2": 144
+  },
+  {
+   "job": 384,
+   "outcome": "won",
+   "date": "2026-09-29",
+   "service": "driveway",
+   "price": 390,
+   "perimeterM": 49.8,
+   "footprintM2": 144
+  },
+  {
+   "job": 384,
+   "outcome": "won",
+   "date": "2026-09-29",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 49.8,
+   "footprintM2": 144
+  },
+  {
+   "job": 389,
+   "outcome": "won",
+   "date": "2026-10-02",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 56.7,
+   "footprintM2": 131
+  },
+  {
+   "job": 389,
+   "outcome": "won",
+   "date": "2026-10-02",
+   "service": "deck",
+   "price": 120,
+   "perimeterM": 56.7,
+   "footprintM2": 131
+  },
+  {
+   "job": 390,
+   "outcome": "won",
+   "date": "2026-10-06",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 60.1,
+   "footprintM2": 163
+  },
+  {
+   "job": 390,
+   "outcome": "won",
+   "date": "2026-10-06",
+   "service": "driveway",
+   "price": 150,
+   "perimeterM": 60.1,
+   "footprintM2": 163
+  },
+  {
+   "job": 390,
+   "outcome": "won",
+   "date": "2026-10-06",
+   "service": "rooftreatment",
+   "price": 290,
+   "perimeterM": 60.1,
+   "footprintM2": 163
+  },
+  {
+   "job": 391,
+   "outcome": "won",
+   "date": "2026-10-15",
+   "service": "windows",
+   "price": 515,
+   "perimeterM": 66.4,
+   "footprintM2": 242,
+   "note": "both sides"
+  },
+  {
+   "job": 391,
+   "outcome": "won",
+   "date": "2026-10-15",
+   "service": "driveway",
+   "price": 600,
+   "perimeterM": 66.4,
+   "footprintM2": 242
+  },
+  {
+   "job": 395,
+   "outcome": "won",
+   "date": "2026-10-10",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 81.1,
+   "footprintM2": 264
+  },
+  {
+   "job": 395,
+   "outcome": "won",
+   "date": "2026-10-10",
+   "service": "windows",
+   "price": 130,
+   "perimeterM": 81.1,
+   "footprintM2": 264
+  },
+  {
+   "job": 395,
+   "outcome": "won",
+   "date": "2026-10-10",
+   "service": "deck",
+   "price": 110,
+   "perimeterM": 81.1,
+   "footprintM2": 264
+  },
+  {
+   "job": 396,
+   "outcome": "won",
+   "date": "2026-10-14",
+   "service": "housewash",
+   "price": 520,
+   "perimeterM": 64,
+   "footprintM2": 256
+  },
+  {
+   "job": 396,
+   "outcome": "won",
+   "date": "2026-10-14",
+   "service": "windows",
+   "price": 240,
+   "perimeterM": 64,
+   "footprintM2": 256
+  },
+  {
+   "job": 398,
+   "outcome": "won",
+   "date": "2026-10-16",
+   "service": "housewash",
+   "price": 580,
+   "perimeterM": 47.4,
+   "footprintM2": 119
+  },
+  {
+   "job": 401,
+   "outcome": "won",
+   "date": "2026-10-08",
+   "service": "rooftreatment",
+   "price": 275,
+   "perimeterM": 53.1,
+   "footprintM2": 135
+  },
+  {
+   "job": 401,
+   "outcome": "won",
+   "date": "2026-10-08",
+   "service": "gutter",
+   "price": 190,
+   "perimeterM": 53.1,
+   "footprintM2": 135
+  },
+  {
+   "job": 403,
+   "outcome": "won",
+   "date": "2026-10-08",
+   "service": "rooftreatment",
+   "price": 400,
+   "perimeterM": 81,
+   "footprintM2": 213
+  },
+  {
+   "job": 405,
+   "outcome": "won",
+   "date": "2026-11-23",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 48.1,
+   "footprintM2": 112
+  },
+  {
+   "job": 421,
+   "outcome": "won",
+   "date": "2026-10-21",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 53.1,
+   "footprintM2": 155
+  },
+  {
+   "job": 424,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "housewash",
+   "price": 850,
+   "perimeterM": 83.1,
+   "footprintM2": 285
+  },
+  {
+   "job": 424,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "rooftreatment",
+   "price": 540,
+   "perimeterM": 83.1,
+   "footprintM2": 285
+  },
+  {
+   "job": 425,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 47.2,
+   "footprintM2": 120
+  },
+  {
+   "job": 426,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 73.1,
+   "footprintM2": 265
+  },
+  {
+   "job": 426,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "rooftreatment",
+   "price": 345,
+   "perimeterM": 73.1,
+   "footprintM2": 265
+  },
+  {
+   "job": 426,
+   "outcome": "won",
+   "date": "2026-10-27",
+   "service": "gutter",
+   "price": 115,
+   "perimeterM": 73.1,
+   "footprintM2": 265
+  },
+  {
+   "job": 431,
+   "outcome": "won",
+   "date": "2026-10-29",
+   "service": "housewash",
+   "price": 520,
+   "perimeterM": 80.1,
+   "footprintM2": 258
+  },
+  {
+   "job": 431,
+   "outcome": "won",
+   "date": "2026-10-29",
+   "service": "windows",
+   "price": 150,
+   "perimeterM": 80.1,
+   "footprintM2": 258
+  },
+  {
+   "job": 431,
+   "outcome": "won",
+   "date": "2026-10-29",
+   "service": "deck",
+   "price": 270,
+   "perimeterM": 80.1,
+   "footprintM2": 258
+  },
+  {
+   "job": 431,
+   "outcome": "won",
+   "date": "2026-10-29",
+   "service": "fence",
+   "price": 290,
+   "perimeterM": 80.1,
+   "footprintM2": 258
+  },
+  {
+   "job": 442,
+   "outcome": "won",
+   "date": "2026-11-20",
+   "service": "housewash",
+   "price": 445,
+   "perimeterM": 93.9,
+   "footprintM2": 360
+  },
+  {
+   "job": 448,
+   "outcome": "won",
+   "date": "2026-11-30",
+   "service": "housewash",
+   "price": 700,
+   "perimeterM": 72.9,
+   "footprintM2": 199
+  },
+  {
+   "job": 448,
+   "outcome": "won",
+   "date": "2026-11-30",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 72.9,
+   "footprintM2": 199
+  },
+  {
+   "job": 448,
+   "outcome": "won",
+   "date": "2026-11-30",
+   "service": "gutter",
+   "price": 150,
+   "perimeterM": 72.9,
+   "footprintM2": 199
+  },
+  {
+   "job": 452,
+   "outcome": "won",
+   "date": "2026-11-04",
+   "service": "housewash",
+   "price": 590,
+   "perimeterM": 71.4,
+   "footprintM2": 262
+  },
+  {
+   "job": 452,
+   "outcome": "won",
+   "date": "2026-11-04",
+   "service": "windows",
+   "price": 260,
+   "perimeterM": 71.4,
+   "footprintM2": 262
+  },
+  {
+   "job": 452,
+   "outcome": "won",
+   "date": "2026-11-04",
+   "service": "deck",
+   "price": 350,
+   "perimeterM": 71.4,
+   "footprintM2": 262
+  },
+  {
+   "job": 453,
+   "outcome": "won",
+   "date": "2026-11-13",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 35,
+   "footprintM2": 76
+  },
+  {
+   "job": 453,
+   "outcome": "won",
+   "date": "2026-11-13",
+   "service": "windows",
+   "price": 220,
+   "perimeterM": 35,
+   "footprintM2": 76
+  },
+  {
+   "job": 455,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": 48.6,
+   "footprintM2": 119
+  },
+  {
+   "job": 455,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 48.6,
+   "footprintM2": 119
+  },
+  {
+   "job": 455,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 48.6,
+   "footprintM2": 119
+  },
+  {
+   "job": 456,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 53,
+   "footprintM2": 131
+  },
+  {
+   "job": 456,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "driveway",
+   "price": 300,
+   "perimeterM": 53,
+   "footprintM2": 131
+  },
+  {
+   "job": 460,
+   "outcome": "won",
+   "date": "2026-11-16",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 54.4,
+   "footprintM2": 153
+  },
+  {
+   "job": 460,
+   "outcome": "won",
+   "date": "2026-11-16",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 54.4,
+   "footprintM2": 153
+  },
+  {
+   "job": 463,
+   "outcome": "won",
+   "date": "2026-11-21",
+   "service": "housewash",
+   "price": 220,
+   "perimeterM": 74.2,
+   "footprintM2": 284,
+   "note": "partial, windows free"
+  },
+  {
+   "job": 463,
+   "outcome": "won",
+   "date": "2026-11-21",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 74.2,
+   "footprintM2": 284
+  },
+  {
+   "job": 463,
+   "outcome": "won",
+   "date": "2026-11-21",
+   "service": "deck",
+   "price": 130,
+   "perimeterM": 74.2,
+   "footprintM2": 284
+  },
+  {
+   "job": 470,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 71.8,
+   "footprintM2": 237
+  },
+  {
+   "job": 475,
+   "outcome": "won",
+   "date": "2026-11-11",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 31.8,
+   "footprintM2": 63
+  },
+  {
+   "job": 475,
+   "outcome": "won",
+   "date": "2026-11-11",
+   "service": "deck",
+   "price": 190,
+   "perimeterM": 31.8,
+   "footprintM2": 63
+  },
+  {
+   "job": 478,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 87.4,
+   "footprintM2": 334
+  },
+  {
+   "job": 478,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "gutter",
+   "price": 90,
+   "perimeterM": 87.4,
+   "footprintM2": 334
+  },
+  {
+   "job": 485,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 39.9,
+   "footprintM2": 90
+  },
+  {
+   "job": 485,
+   "outcome": "won",
+   "date": "2026-11-17",
+   "service": "gutter",
+   "price": 190,
+   "perimeterM": 39.9,
+   "footprintM2": 90
+  },
+  {
+   "job": 489,
+   "outcome": "won",
+   "date": "2026-11-22",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 57.4,
+   "footprintM2": 162
+  },
+  {
+   "job": 489,
+   "outcome": "won",
+   "date": "2026-11-22",
+   "service": "rooftreatment",
+   "price": 290,
+   "perimeterM": 57.4,
+   "footprintM2": 162,
+   "note": "after $40 discount"
+  },
+  {
+   "job": 490,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "housewash",
+   "price": 410,
+   "perimeterM": 56.7,
+   "footprintM2": 172,
+   "note": "townhouse complex"
+  },
+  {
+   "job": 491,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 56.7,
+   "footprintM2": 172,
+   "note": "townhouse complex"
+  },
+  {
+   "job": 492,
+   "outcome": "won",
+   "date": "2026-11-12",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 56.7,
+   "footprintM2": 172,
+   "note": "townhouse complex"
+  },
+  {
+   "job": 493,
+   "outcome": "won",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 540,
+   "perimeterM": 58,
+   "footprintM2": 156
+  },
+  {
+   "job": 494,
+   "outcome": "won",
+   "date": "2026-11-22",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 56,
+   "footprintM2": 150
+  },
+  {
+   "job": 495,
+   "outcome": "won",
+   "date": "2026-11-13",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 56.7,
+   "footprintM2": 172,
+   "note": "townhouse complex"
+  },
+  {
+   "job": 496,
+   "outcome": "won",
+   "date": "2026-12-02",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 69.5,
+   "footprintM2": 242
+  },
+  {
+   "job": 496,
+   "outcome": "won",
+   "date": "2026-12-02",
+   "service": "rooftreatment",
+   "price": 490,
+   "perimeterM": 69.5,
+   "footprintM2": 242,
+   "note": "house only; garage +150"
+  },
+  {
+   "job": 500,
+   "outcome": "won",
+   "date": "2026-11-19",
+   "service": "rooftreatment",
+   "price": 380,
+   "perimeterM": 56.9,
+   "footprintM2": 151
+  },
+  {
+   "job": 501,
+   "outcome": "won",
+   "date": "2026-11-24",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 67.9,
+   "footprintM2": 217
+  },
+  {
+   "job": 504,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 66.6,
+   "footprintM2": 246
+  },
+  {
+   "job": 504,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 66.6,
+   "footprintM2": 246
+  },
+  {
+   "job": 507,
+   "outcome": "won",
+   "date": "2026-11-23",
+   "service": "housewash",
+   "price": 590,
+   "perimeterM": 62,
+   "footprintM2": 189
+  },
+  {
+   "job": 509,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 48.3,
+   "footprintM2": 136
+  },
+  {
+   "job": 509,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 48.3,
+   "footprintM2": 136
+  },
+  {
+   "job": 509,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "fence",
+   "price": 230,
+   "perimeterM": 48.3,
+   "footprintM2": 136
+  },
+  {
+   "job": 510,
+   "outcome": "won",
+   "date": "2026-12-08",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 45.8,
+   "footprintM2": 118
+  },
+  {
+   "job": 514,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "housewash",
+   "price": 600,
+   "perimeterM": 44,
+   "footprintM2": 102
+  },
+  {
+   "job": 514,
+   "outcome": "won",
+   "date": "2026-11-26",
+   "service": "rooftreatment",
+   "price": 380,
+   "perimeterM": 44,
+   "footprintM2": 102
+  },
+  {
+   "job": 515,
+   "outcome": "won",
+   "date": "2026-12-07",
+   "service": "windows",
+   "price": 250,
+   "perimeterM": 53.2,
+   "footprintM2": 150
+  },
+  {
+   "job": 519,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 86.4,
+   "footprintM2": 349
+  },
+  {
+   "job": 519,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 86.4,
+   "footprintM2": 349
+  },
+  {
+   "job": 519,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "deck",
+   "price": 580,
+   "perimeterM": 86.4,
+   "footprintM2": 349
+  },
+  {
+   "job": 520,
+   "outcome": "won",
+   "date": "2026-12-08",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 73.5,
+   "footprintM2": 302
+  },
+  {
+   "job": 520,
+   "outcome": "won",
+   "date": "2026-12-08",
+   "service": "windows",
+   "price": 250,
+   "perimeterM": 73.5,
+   "footprintM2": 302
+  },
+  {
+   "job": 525,
+   "outcome": "won",
+   "date": "2026-12-01",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 49.3,
+   "footprintM2": 145
+  },
+  {
+   "job": 533,
+   "outcome": "won",
+   "date": "2026-12-01",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 61.6,
+   "footprintM2": 223
+  },
+  {
+   "job": 533,
+   "outcome": "won",
+   "date": "2026-12-01",
+   "service": "windows",
+   "price": 176,
+   "perimeterM": 61.6,
+   "footprintM2": 223
+  },
+  {
+   "job": 533,
+   "outcome": "won",
+   "date": "2026-12-01",
+   "service": "driveway",
+   "price": 145,
+   "perimeterM": 61.6,
+   "footprintM2": 223,
+   "note": "after gate only"
+  },
+  {
+   "job": 542,
+   "outcome": "won",
+   "date": "2026-12-02",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 99.6,
+   "footprintM2": 411
+  },
+  {
+   "job": 548,
+   "outcome": "won",
+   "date": "2026-12-02",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 51.5,
+   "footprintM2": 145
+  },
+  {
+   "job": 549,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 48.2,
+   "footprintM2": 116
+  },
+  {
+   "job": 551,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 67.4,
+   "footprintM2": 244
+  },
+  {
+   "job": 551,
+   "outcome": "won",
+   "date": "2026-12-04",
+   "service": "driveway",
+   "price": 190,
+   "perimeterM": 67.4,
+   "footprintM2": 244,
+   "note": "spray"
+  },
+  {
+   "job": 609,
+   "outcome": "won",
+   "date": "2026-12-03",
+   "service": "housewash",
+   "price": 700,
+   "perimeterM": 71.6,
+   "footprintM2": 286
+  },
+  {
+   "job": 610,
+   "outcome": "won",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 67.7,
+   "footprintM2": 201
+  },
+  {
+   "job": 610,
+   "outcome": "won",
+   "date": "2026-12-09",
+   "service": "windows",
+   "price": 140,
+   "perimeterM": 67.7,
+   "footprintM2": 201
+  },
+  {
+   "job": 613,
+   "outcome": "won",
+   "date": "2026-12-10",
+   "service": "housewash",
+   "price": 300,
+   "perimeterM": 45.8,
+   "footprintM2": 114
+  },
+  {
+   "job": 613,
+   "outcome": "won",
+   "date": "2026-12-10",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 45.8,
+   "footprintM2": 114
+  },
+  {
+   "job": 547,
+   "outcome": "won",
+   "date": "2026-11-28",
+   "service": "housewash",
+   "price": 380,
+   "perimeterM": 43.8,
+   "footprintM2": 113,
+   "note": "work order"
+  },
+  {
+   "job": 556,
+   "outcome": "won",
+   "date": "2026-11-30",
+   "service": "housewash",
+   "price": 475,
+   "perimeterM": 54.2,
+   "footprintM2": 149,
+   "note": "work order"
+  },
+  {
+   "job": 557,
+   "outcome": "won",
+   "date": "2026-11-30",
+   "service": "housewash",
+   "price": 475,
+   "perimeterM": 60.9,
+   "footprintM2": 185,
+   "note": "work order"
+  },
+  {
+   "job": 611,
+   "outcome": "won",
+   "date": "2026-12-02",
+   "service": "housewash",
+   "price": 890,
+   "perimeterM": 55,
+   "footprintM2": 166,
+   "note": "work order"
+  },
+  {
+   "job": 651,
+   "outcome": "won",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 45.3,
+   "footprintM2": 121,
+   "note": "work order"
+  },
+  {
+   "job": 654,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 300,
+   "perimeterM": 60.3,
+   "footprintM2": 206,
+   "note": "work order"
+  },
+  {
+   "job": 658,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 42.5,
+   "footprintM2": 93,
+   "note": "work order"
+  },
+  {
+   "job": 659,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 40.9,
+   "footprintM2": 97,
+   "note": "work order"
+  },
+  {
+   "job": 660,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 40.9,
+   "footprintM2": 97,
+   "note": "work order"
+  },
+  {
+   "job": 661,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": null,
+   "footprintM2": null,
+   "note": "work order"
+  },
+  {
+   "job": 663,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 66.2,
+   "footprintM2": 169,
+   "note": "work order"
+  },
+  {
+   "job": 665,
+   "outcome": "won",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 58.9,
+   "footprintM2": 178,
+   "note": "work order"
+  },
+  {
+   "job": 547,
+   "outcome": "won",
+   "date": "2026-11-28",
+   "service": "rooftreatment",
+   "price": 280,
+   "perimeterM": 43.8,
+   "footprintM2": 113,
+   "note": "work order"
+  },
+  {
+   "job": 627,
+   "outcome": "won",
+   "date": "2026-12-07",
+   "service": "rooftreatment",
+   "price": 390,
+   "perimeterM": 68.2,
+   "footprintM2": 272,
+   "note": "work order"
+  },
+  {
+   "job": 638,
+   "outcome": "lost",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 41.9,
+   "footprintM2": 101
+  },
+  {
+   "job": 488,
+   "outcome": "lost",
+   "date": "2026-11-10",
+   "service": "housewash",
+   "price": 580,
+   "perimeterM": 36.1,
+   "footprintM2": 81
+  },
+  {
+   "job": 615,
+   "outcome": "lost",
+   "date": "2026-12-05",
+   "service": "rooftreatment",
+   "price": 430,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 615,
+   "outcome": "lost",
+   "date": "2026-12-05",
+   "service": "gutter",
+   "price": 200,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 445,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 46.3,
+   "footprintM2": 126,
+   "note": "house and garage"
+  },
+  {
+   "job": 445,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "windows",
+   "price": 185,
+   "perimeterM": 46.3,
+   "footprintM2": 126
+  },
+  {
+   "job": 72,
+   "outcome": "lost",
+   "date": "2026-03-28",
+   "service": "housewash",
+   "price": 320,
+   "perimeterM": 45,
+   "footprintM2": 125
+  },
+  {
+   "job": 72,
+   "outcome": "lost",
+   "date": "2026-03-28",
+   "service": "rooftreatment",
+   "price": 280,
+   "perimeterM": 45,
+   "footprintM2": 125
+  },
+  {
+   "job": 523,
+   "outcome": "lost",
+   "date": "2026-11-23",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 48.2,
+   "footprintM2": 116
+  },
+  {
+   "job": 523,
+   "outcome": "lost",
+   "date": "2026-11-23",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 48.2,
+   "footprintM2": 116
+  },
+  {
+   "job": 43,
+   "outcome": "lost",
+   "date": "2026-03-19",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 44.9,
+   "footprintM2": 118
+  },
+  {
+   "job": 43,
+   "outcome": "lost",
+   "date": "2026-03-19",
+   "service": "gutter",
+   "price": 140,
+   "perimeterM": 44.9,
+   "footprintM2": 118
+  },
+  {
+   "job": 151,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "housewash",
+   "price": 295,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 151,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "driveway",
+   "price": 80,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 151,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "patio",
+   "price": 70,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 151,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "windows",
+   "price": 123,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 99,
+   "outcome": "lost",
+   "date": "2026-04-02",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 50.8,
+   "footprintM2": 133,
+   "note": "20% discount applied on total"
+  },
+  {
+   "job": 99,
+   "outcome": "lost",
+   "date": "2026-04-02",
+   "service": "windows",
+   "price": 270,
+   "perimeterM": 50.8,
+   "footprintM2": 133
+  },
+  {
+   "job": 148,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "housewash",
+   "price": 343,
+   "perimeterM": 63.2,
+   "footprintM2": 206
+  },
+  {
+   "job": 148,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "rooftreatment",
+   "price": 264,
+   "perimeterM": 63.2,
+   "footprintM2": 206
+  },
+  {
+   "job": 148,
+   "outcome": "lost",
+   "date": "2026-04-20",
+   "service": "windows",
+   "price": 272,
+   "perimeterM": 63.2,
+   "footprintM2": 206
+  },
+  {
+   "job": 518,
+   "outcome": "lost",
+   "date": "2026-11-22",
+   "service": "gutter",
+   "price": 190,
+   "perimeterM": 56,
+   "footprintM2": 150
+  },
+  {
+   "job": 518,
+   "outcome": "lost",
+   "date": "2026-11-22",
+   "service": "rooftreatment",
+   "price": 400,
+   "perimeterM": 56,
+   "footprintM2": 150
+  },
+  {
+   "job": 524,
+   "outcome": "lost",
+   "date": "2026-11-23",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 63.8,
+   "footprintM2": 153
+  },
+  {
+   "job": 467,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 65.3,
+   "footprintM2": 206
+  },
+  {
+   "job": 467,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 65.3,
+   "footprintM2": 206
+  },
+  {
+   "job": 467,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "deck",
+   "price": 140,
+   "perimeterM": 65.3,
+   "footprintM2": 206
+  },
+  {
+   "job": 467,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 65.3,
+   "footprintM2": 206
+  },
+  {
+   "job": 467,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "windows_int",
+   "price": 100,
+   "perimeterM": 65.3,
+   "footprintM2": 206
+  },
+  {
+   "job": 464,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 52.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 464,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "windows",
+   "price": 150,
+   "perimeterM": 52.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 464,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 52.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 464,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "patio",
+   "price": 80,
+   "perimeterM": 52.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 464,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "fence",
+   "price": 90,
+   "perimeterM": 52.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 462,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 59.2,
+   "footprintM2": 198,
+   "note": "two houses quoted"
+  },
+  {
+   "job": 461,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 68.4,
+   "footprintM2": 202
+  },
+  {
+   "job": 459,
+   "outcome": "lost",
+   "date": "2026-10-27",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 48.2,
+   "footprintM2": 122
+  },
+  {
+   "job": 459,
+   "outcome": "lost",
+   "date": "2026-10-27",
+   "service": "gutter",
+   "price": 150,
+   "perimeterM": 48.2,
+   "footprintM2": 122
+  },
+  {
+   "job": 516,
+   "outcome": "lost",
+   "date": "2026-11-22",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 50.5,
+   "footprintM2": 135
+  },
+  {
+   "job": 516,
+   "outcome": "lost",
+   "date": "2026-11-22",
+   "service": "rooftreatment",
+   "price": 290,
+   "perimeterM": 50.5,
+   "footprintM2": 135
+  },
+  {
+   "job": 458,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "housewash",
+   "price": 590,
+   "perimeterM": 65.7,
+   "footprintM2": 208
+  },
+  {
+   "job": 407,
+   "outcome": "lost",
+   "date": "2026-10-09",
+   "service": "housewash",
+   "price": 425,
+   "perimeterM": 57.9,
+   "footprintM2": 168
+  },
+  {
+   "job": 407,
+   "outcome": "lost",
+   "date": "2026-10-09",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 57.9,
+   "footprintM2": 168,
+   "note": "both sides"
+  },
+  {
+   "job": 407,
+   "outcome": "lost",
+   "date": "2026-10-09",
+   "service": "fence",
+   "price": 150,
+   "perimeterM": 57.9,
+   "footprintM2": 168
+  },
+  {
+   "job": 407,
+   "outcome": "lost",
+   "date": "2026-10-09",
+   "service": "deck",
+   "price": 200,
+   "perimeterM": 57.9,
+   "footprintM2": 168
+  },
+  {
+   "job": 444,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "housewash",
+   "price": 325,
+   "perimeterM": 43.2,
+   "footprintM2": 96
+  },
+  {
+   "job": 444,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "driveway",
+   "price": 300,
+   "perimeterM": 43.2,
+   "footprintM2": 96
+  },
+  {
+   "job": 444,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "rooftreatment",
+   "price": 290,
+   "perimeterM": 43.2,
+   "footprintM2": 96
+  },
+  {
+   "job": 444,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "solar",
+   "price": 50,
+   "perimeterM": 43.2,
+   "footprintM2": 96
+  },
+  {
+   "job": 443,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "housewash",
+   "price": 419,
+   "perimeterM": 49,
+   "footprintM2": 133
+  },
+  {
+   "job": 443,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "windows",
+   "price": 375,
+   "perimeterM": 49,
+   "footprintM2": 133,
+   "note": "both sides"
+  },
+  {
+   "job": 443,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "roof",
+   "price": 365,
+   "perimeterM": 49,
+   "footprintM2": 133,
+   "note": "roof wash"
+  },
+  {
+   "job": 443,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "gutter",
+   "price": 103,
+   "perimeterM": 49,
+   "footprintM2": 133
+  },
+  {
+   "job": 443,
+   "outcome": "lost",
+   "date": "2026-10-19",
+   "service": "spider",
+   "price": 175,
+   "perimeterM": 49,
+   "footprintM2": 133
+  },
+  {
+   "job": 502,
+   "outcome": "lost",
+   "date": "2026-11-16",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 67.9,
+   "footprintM2": 217
+  },
+  {
+   "job": 502,
+   "outcome": "lost",
+   "date": "2026-11-16",
+   "service": "path",
+   "price": 40,
+   "perimeterM": 67.9,
+   "footprintM2": 217
+  },
+  {
+   "job": 502,
+   "outcome": "lost",
+   "date": "2026-11-16",
+   "service": "garage",
+   "price": 200,
+   "perimeterM": 67.9,
+   "footprintM2": 217
+  },
+  {
+   "job": 438,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 47,
+   "footprintM2": 123
+  },
+  {
+   "job": 438,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 47,
+   "footprintM2": 123
+  },
+  {
+   "job": 437,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 66.3,
+   "footprintM2": 204
+  },
+  {
+   "job": 437,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 66.3,
+   "footprintM2": 204
+  },
+  {
+   "job": 436,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 89.3,
+   "footprintM2": 353
+  },
+  {
+   "job": 436,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 89.3,
+   "footprintM2": 353
+  },
+  {
+   "job": 436,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 89.3,
+   "footprintM2": 353
+  },
+  {
+   "job": 436,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "patio",
+   "price": 130,
+   "perimeterM": 89.3,
+   "footprintM2": 353
+  },
+  {
+   "job": 435,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": 42.6,
+   "footprintM2": 109
+  },
+  {
+   "job": 435,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "rooftreatment",
+   "price": 250,
+   "perimeterM": 42.6,
+   "footprintM2": 109
+  },
+  {
+   "job": 435,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "deck",
+   "price": 200,
+   "perimeterM": 42.6,
+   "footprintM2": 109
+  },
+  {
+   "job": 498,
+   "outcome": "lost",
+   "date": "2026-11-15",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 57.4,
+   "footprintM2": 169
+  },
+  {
+   "job": 498,
+   "outcome": "lost",
+   "date": "2026-11-15",
+   "service": "windows",
+   "price": 160,
+   "perimeterM": 57.4,
+   "footprintM2": 169
+  },
+  {
+   "job": 430,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 66.5,
+   "footprintM2": 207
+  },
+  {
+   "job": 430,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 66.5,
+   "footprintM2": 207
+  },
+  {
+   "job": 429,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 55,
+   "footprintM2": 175
+  },
+  {
+   "job": 428,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "rooftreatment",
+   "price": 590,
+   "perimeterM": 68.2,
+   "footprintM2": 233
+  },
+  {
+   "job": 427,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "housewash",
+   "price": 510,
+   "perimeterM": 55.3,
+   "footprintM2": 148
+  },
+  {
+   "job": 427,
+   "outcome": "lost",
+   "date": "2026-10-15",
+   "service": "driveway",
+   "price": 270,
+   "perimeterM": 55.3,
+   "footprintM2": 148
+  },
+  {
+   "job": 422,
+   "outcome": "lost",
+   "date": "2026-10-14",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 55.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 422,
+   "outcome": "lost",
+   "date": "2026-10-14",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 55.1,
+   "footprintM2": 127
+  },
+  {
+   "job": 420,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 58.1,
+   "footprintM2": 196
+  },
+  {
+   "job": 420,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "windows",
+   "price": 220,
+   "perimeterM": 58.1,
+   "footprintM2": 196
+  },
+  {
+   "job": 417,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 417,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "rooftreatment",
+   "price": 400,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 417,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "windows",
+   "price": 210,
+   "perimeterM": 64.4,
+   "footprintM2": 191
+  },
+  {
+   "job": 415,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 63.1,
+   "footprintM2": 221
+  },
+  {
+   "job": 415,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "rooftreatment",
+   "price": 370,
+   "perimeterM": 63.1,
+   "footprintM2": 221
+  },
+  {
+   "job": 415,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "driveway",
+   "price": 120,
+   "perimeterM": 63.1,
+   "footprintM2": 221
+  },
+  {
+   "job": 415,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "patio",
+   "price": 200,
+   "perimeterM": 63.1,
+   "footprintM2": 221
+  },
+  {
+   "job": 414,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 59.1,
+   "footprintM2": 167
+  },
+  {
+   "job": 413,
+   "outcome": "lost",
+   "date": "2026-10-11",
+   "service": "housewash",
+   "price": 580,
+   "perimeterM": 56.6,
+   "footprintM2": 184
+  },
+  {
+   "job": 402,
+   "outcome": "lost",
+   "date": "2026-10-08",
+   "service": "driveway",
+   "price": 540,
+   "perimeterM": 46.4,
+   "footprintM2": 126
+  },
+  {
+   "job": 471,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 33.4,
+   "footprintM2": 69
+  },
+  {
+   "job": 399,
+   "outcome": "lost",
+   "date": "2026-10-05",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 68.1,
+   "footprintM2": 211,
+   "note": "incl window rinse"
+  },
+  {
+   "job": 399,
+   "outcome": "lost",
+   "date": "2026-10-05",
+   "service": "pergola",
+   "price": 100,
+   "perimeterM": 68.1,
+   "footprintM2": 211
+  },
+  {
+   "job": 397,
+   "outcome": "lost",
+   "date": "2026-10-05",
+   "service": "housewash",
+   "price": 650,
+   "perimeterM": 93.8,
+   "footprintM2": 298
+  },
+  {
+   "job": 472,
+   "outcome": "lost",
+   "date": "2026-10-30",
+   "service": "driveway",
+   "price": 300,
+   "perimeterM": 70.2,
+   "footprintM2": 256
+  },
+  {
+   "job": 472,
+   "outcome": "lost",
+   "date": "2026-10-30",
+   "service": "solar",
+   "price": 180,
+   "perimeterM": 70.2,
+   "footprintM2": 256
+  },
+  {
+   "job": 472,
+   "outcome": "lost",
+   "date": "2026-10-30",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 70.2,
+   "footprintM2": 256
+  },
+  {
+   "job": 472,
+   "outcome": "lost",
+   "date": "2026-10-30",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": 70.2,
+   "footprintM2": 256
+  },
+  {
+   "job": 394,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 58.8,
+   "footprintM2": 197
+  },
+  {
+   "job": 394,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "windows",
+   "price": 190,
+   "perimeterM": 58.8,
+   "footprintM2": 197
+  },
+  {
+   "job": 394,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 58.8,
+   "footprintM2": 197
+  },
+  {
+   "job": 394,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "gutter",
+   "price": 100,
+   "perimeterM": 58.8,
+   "footprintM2": 197
+  },
+  {
+   "job": 393,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 51.6,
+   "footprintM2": 154
+  },
+  {
+   "job": 393,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 51.6,
+   "footprintM2": 154
+  },
+  {
+   "job": 393,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "windows",
+   "price": 190,
+   "perimeterM": 51.6,
+   "footprintM2": 154
+  },
+  {
+   "job": 393,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "deck",
+   "price": 110,
+   "perimeterM": 51.6,
+   "footprintM2": 154
+  },
+  {
+   "job": 393,
+   "outcome": "lost",
+   "date": "2026-10-01",
+   "service": "pergola",
+   "price": 90,
+   "perimeterM": 51.6,
+   "footprintM2": 154,
+   "note": "louvres"
+  },
+  {
+   "job": 468,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 63.5,
+   "footprintM2": 150
+  },
+  {
+   "job": 468,
+   "outcome": "lost",
+   "date": "2026-10-29",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 63.5,
+   "footprintM2": 150
+  },
+  {
+   "job": 451,
+   "outcome": "lost",
+   "date": "2026-10-23",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 71.4,
+   "footprintM2": 230
+  },
+  {
+   "job": 451,
+   "outcome": "lost",
+   "date": "2026-10-23",
+   "service": "windows",
+   "price": 190,
+   "perimeterM": 71.4,
+   "footprintM2": 230
+  },
+  {
+   "job": 451,
+   "outcome": "lost",
+   "date": "2026-10-23",
+   "service": "driveway",
+   "price": 390,
+   "perimeterM": 71.4,
+   "footprintM2": 230
+  },
+  {
+   "job": 451,
+   "outcome": "lost",
+   "date": "2026-10-23",
+   "service": "path",
+   "price": 100,
+   "perimeterM": 71.4,
+   "footprintM2": 230
+  },
+  {
+   "job": 450,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 63.3,
+   "footprintM2": 196
+  },
+  {
+   "job": 450,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "pergola",
+   "price": 70,
+   "perimeterM": 63.3,
+   "footprintM2": 196
+  },
+  {
+   "job": 450,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 63.3,
+   "footprintM2": 196
+  },
+  {
+   "job": 450,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "gutter",
+   "price": 190,
+   "perimeterM": 63.3,
+   "footprintM2": 196
+  },
+  {
+   "job": 466,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "driveway",
+   "price": 140,
+   "perimeterM": 73.4,
+   "footprintM2": 260
+  },
+  {
+   "job": 466,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 73.4,
+   "footprintM2": 260
+  },
+  {
+   "job": 466,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "patio",
+   "price": 250,
+   "perimeterM": 73.4,
+   "footprintM2": 260,
+   "note": "patios and pathways"
+  },
+  {
+   "job": 465,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": 43.7,
+   "footprintM2": 111
+  },
+  {
+   "job": 465,
+   "outcome": "lost",
+   "date": "2026-10-28",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 43.7,
+   "footprintM2": 111
+  },
+  {
+   "job": 416,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 80,
+   "footprintM2": 240
+  },
+  {
+   "job": 416,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 80,
+   "footprintM2": 240
+  },
+  {
+   "job": 416,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "windows",
+   "price": 280,
+   "perimeterM": 80,
+   "footprintM2": 240,
+   "note": "both sides"
+  },
+  {
+   "job": 416,
+   "outcome": "lost",
+   "date": "2026-10-12",
+   "service": "deck",
+   "price": 230,
+   "perimeterM": 80,
+   "footprintM2": 240
+  },
+  {
+   "job": 454,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 41.4,
+   "footprintM2": 105
+  },
+  {
+   "job": 454,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "windows_int",
+   "price": 120,
+   "perimeterM": 41.4,
+   "footprintM2": 105
+  },
+  {
+   "job": 457,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 49.4,
+   "footprintM2": 120
+  },
+  {
+   "job": 457,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 49.4,
+   "footprintM2": 120
+  },
+  {
+   "job": 457,
+   "outcome": "lost",
+   "date": "2026-10-25",
+   "service": "patio",
+   "price": 250,
+   "perimeterM": 49.4,
+   "footprintM2": 120
+  },
+  {
+   "job": 449,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 57.2,
+   "footprintM2": 179
+  },
+  {
+   "job": 449,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 57.2,
+   "footprintM2": 179
+  },
+  {
+   "job": 449,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 57.2,
+   "footprintM2": 179
+  },
+  {
+   "job": 449,
+   "outcome": "lost",
+   "date": "2026-10-22",
+   "service": "poolglass",
+   "price": 150,
+   "perimeterM": 57.2,
+   "footprintM2": 179
+  },
+  {
+   "job": 418,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 50.9,
+   "footprintM2": 151
+  },
+  {
+   "job": 418,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 50.9,
+   "footprintM2": 151
+  },
+  {
+   "job": 418,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "gutter",
+   "price": 150,
+   "perimeterM": 50.9,
+   "footprintM2": 151
+  },
+  {
+   "job": 418,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "windows",
+   "price": 130,
+   "perimeterM": 50.9,
+   "footprintM2": 151
+  },
+  {
+   "job": 439,
+   "outcome": "lost",
+   "date": "2026-10-17",
+   "service": "driveway",
+   "price": 315,
+   "perimeterM": 75.6,
+   "footprintM2": 253,
+   "note": "215 m2 TurnKey draft"
+  },
+  {
+   "job": 400,
+   "outcome": "lost",
+   "date": "2026-10-07",
+   "service": "housewash",
+   "price": 570,
+   "perimeterM": 56.7,
+   "footprintM2": 138
+  },
+  {
+   "job": 400,
+   "outcome": "lost",
+   "date": "2026-10-07",
+   "service": "gutter",
+   "price": 230,
+   "perimeterM": 56.7,
+   "footprintM2": 138
+  },
+  {
+   "job": 423,
+   "outcome": "lost",
+   "date": "2026-10-14",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 83.5,
+   "footprintM2": 279
+  },
+  {
+   "job": 423,
+   "outcome": "lost",
+   "date": "2026-10-14",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 83.5,
+   "footprintM2": 279
+  },
+  {
+   "job": 423,
+   "outcome": "lost",
+   "date": "2026-10-14",
+   "service": "deck",
+   "price": 190,
+   "perimeterM": 83.5,
+   "footprintM2": 279
+  },
+  {
+   "job": 412,
+   "outcome": "lost",
+   "date": "2026-10-11",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 57.2,
+   "footprintM2": 192
+  },
+  {
+   "job": 412,
+   "outcome": "lost",
+   "date": "2026-10-11",
+   "service": "rooftreatment",
+   "price": 390,
+   "perimeterM": 57.2,
+   "footprintM2": 192
+  },
+  {
+   "job": 419,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 78.6,
+   "footprintM2": 271
+  },
+  {
+   "job": 419,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "rooftreatment",
+   "price": 420,
+   "perimeterM": 78.6,
+   "footprintM2": 271
+  },
+  {
+   "job": 419,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "windows",
+   "price": 210,
+   "perimeterM": 78.6,
+   "footprintM2": 271
+  },
+  {
+   "job": 419,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "path",
+   "price": 110,
+   "perimeterM": 78.6,
+   "footprintM2": 271
+  },
+  {
+   "job": 419,
+   "outcome": "lost",
+   "date": "2026-10-13",
+   "service": "deck",
+   "price": 150,
+   "perimeterM": 78.6,
+   "footprintM2": 271
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "windows",
+   "price": 150,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "driveway",
+   "price": 150,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "patio",
+   "price": 90,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 382,
+   "outcome": "lost",
+   "date": "2026-09-18",
+   "service": "deck",
+   "price": 60,
+   "perimeterM": 62.7,
+   "footprintM2": 191
+  },
+  {
+   "job": 332,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "housewash",
+   "price": 300,
+   "perimeterM": 48.1,
+   "footprintM2": 142
+  },
+  {
+   "job": 332,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "deck",
+   "price": 60,
+   "perimeterM": 48.1,
+   "footprintM2": 142
+  },
+  {
+   "job": 332,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "windows",
+   "price": 250,
+   "perimeterM": 48.1,
+   "footprintM2": 142,
+   "note": "both sides"
+  },
+  {
+   "job": 332,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "fence",
+   "price": 120,
+   "perimeterM": 48.1,
+   "footprintM2": 142
+  },
+  {
+   "job": 330,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 44.9,
+   "footprintM2": 122
+  },
+  {
+   "job": 330,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 44.9,
+   "footprintM2": 122
+  },
+  {
+   "job": 330,
+   "outcome": "lost",
+   "date": "2026-08-14",
+   "service": "windows",
+   "price": 190,
+   "perimeterM": 44.9,
+   "footprintM2": 122
+  },
+  {
+   "job": 325,
+   "outcome": "lost",
+   "date": "2026-08-12",
+   "service": "driveway",
+   "price": 320,
+   "perimeterM": 68.2,
+   "footprintM2": 204
+  },
+  {
+   "job": 325,
+   "outcome": "lost",
+   "date": "2026-08-12",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 68.2,
+   "footprintM2": 204
+  },
+  {
+   "job": 325,
+   "outcome": "lost",
+   "date": "2026-08-12",
+   "service": "patio",
+   "price": 30,
+   "perimeterM": 68.2,
+   "footprintM2": 204
+  },
+  {
+   "job": 321,
+   "outcome": "lost",
+   "date": "2026-08-10",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 55,
+   "footprintM2": 147
+  },
+  {
+   "job": 374,
+   "outcome": "lost",
+   "date": "2026-09-02",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 48.6,
+   "footprintM2": 145
+  },
+  {
+   "job": 374,
+   "outcome": "lost",
+   "date": "2026-09-02",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 48.6,
+   "footprintM2": 145
+  },
+  {
+   "job": 373,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 39.1,
+   "footprintM2": 91
+  },
+  {
+   "job": 373,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 39.1,
+   "footprintM2": 91
+  },
+  {
+   "job": 306,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 360,
+   "perimeterM": 62,
+   "footprintM2": 201
+  },
+  {
+   "job": 306,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "rooftreatment",
+   "price": 240,
+   "perimeterM": 62,
+   "footprintM2": 201
+  },
+  {
+   "job": 342,
+   "outcome": "lost",
+   "date": "2026-08-19",
+   "service": "path",
+   "price": 200,
+   "perimeterM": 86.8,
+   "footprintM2": 360
+  },
+  {
+   "job": 355,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 200,
+   "footprintM2": 751
+  },
+  {
+   "job": 355,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "rooftreatment",
+   "price": 390,
+   "perimeterM": 200,
+   "footprintM2": 751
+  },
+  {
+   "job": 355,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "windows",
+   "price": 310,
+   "perimeterM": 200,
+   "footprintM2": 751,
+   "note": "both sides"
+  },
+  {
+   "job": 319,
+   "outcome": "lost",
+   "date": "2026-08-08",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 50.5,
+   "footprintM2": 124
+  },
+  {
+   "job": 319,
+   "outcome": "lost",
+   "date": "2026-08-08",
+   "service": "windows",
+   "price": 150,
+   "perimeterM": 50.5,
+   "footprintM2": 124
+  },
+  {
+   "job": 319,
+   "outcome": "lost",
+   "date": "2026-08-08",
+   "service": "rooftreatment",
+   "price": 240,
+   "perimeterM": 50.5,
+   "footprintM2": 124
+  },
+  {
+   "job": 319,
+   "outcome": "lost",
+   "date": "2026-08-08",
+   "service": "gutter",
+   "price": 100,
+   "perimeterM": 50.5,
+   "footprintM2": 124
+  },
+  {
+   "job": 371,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 65.2,
+   "footprintM2": 175
+  },
+  {
+   "job": 371,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "rooftreatment",
+   "price": 280,
+   "perimeterM": 65.2,
+   "footprintM2": 175
+  },
+  {
+   "job": 371,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "deck",
+   "price": 290,
+   "perimeterM": 65.2,
+   "footprintM2": 175
+  },
+  {
+   "job": 371,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "driveway",
+   "price": 150,
+   "perimeterM": 65.2,
+   "footprintM2": 175
+  },
+  {
+   "job": 311,
+   "outcome": "lost",
+   "date": "2026-08-04",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 98.1,
+   "footprintM2": 308
+  },
+  {
+   "job": 311,
+   "outcome": "lost",
+   "date": "2026-08-04",
+   "service": "solar",
+   "price": 120,
+   "perimeterM": 98.1,
+   "footprintM2": 308
+  },
+  {
+   "job": 369,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 115.4,
+   "footprintM2": 499
+  },
+  {
+   "job": 369,
+   "outcome": "lost",
+   "date": "2026-08-31",
+   "service": "windows",
+   "price": 220,
+   "perimeterM": 115.4,
+   "footprintM2": 499
+  },
+  {
+   "job": 363,
+   "outcome": "lost",
+   "date": "2026-08-30",
+   "service": "housewash",
+   "price": 560,
+   "perimeterM": 51.7,
+   "footprintM2": 135
+  },
+  {
+   "job": 356,
+   "outcome": "lost",
+   "date": "2026-08-28",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 51.1,
+   "footprintM2": 145
+  },
+  {
+   "job": 304,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 302,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 370,
+   "perimeterM": 55.4,
+   "footprintM2": 161
+  },
+  {
+   "job": 301,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 56.1,
+   "footprintM2": 125
+  },
+  {
+   "job": 300,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 300,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "deck",
+   "price": 80,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 299,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "driveway",
+   "price": 150,
+   "perimeterM": 49.9,
+   "footprintM2": 131
+  },
+  {
+   "job": 299,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "fence",
+   "price": 220,
+   "perimeterM": 49.9,
+   "footprintM2": 131
+  },
+  {
+   "job": 299,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 380,
+   "perimeterM": 49.9,
+   "footprintM2": 131
+  },
+  {
+   "job": 299,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "patio",
+   "price": 90,
+   "perimeterM": 49.9,
+   "footprintM2": 131
+  },
+  {
+   "job": 298,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 360,
+   "perimeterM": 114.2,
+   "footprintM2": 424
+  },
+  {
+   "job": 298,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "deck",
+   "price": 50,
+   "perimeterM": 114.2,
+   "footprintM2": 424
+  },
+  {
+   "job": 297,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "housewash",
+   "price": 380,
+   "perimeterM": 48.5,
+   "footprintM2": 133
+  },
+  {
+   "job": 297,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 48.5,
+   "footprintM2": 133
+  },
+  {
+   "job": 297,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "deck",
+   "price": 50,
+   "perimeterM": 48.5,
+   "footprintM2": 133
+  },
+  {
+   "job": 297,
+   "outcome": "lost",
+   "date": "2026-07-30",
+   "service": "driveway",
+   "price": 50,
+   "perimeterM": 48.5,
+   "footprintM2": 133
+  },
+  {
+   "job": 353,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 76.8,
+   "footprintM2": 218
+  },
+  {
+   "job": 354,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 66.3,
+   "footprintM2": 197
+  },
+  {
+   "job": 354,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "windows",
+   "price": 260,
+   "perimeterM": 66.3,
+   "footprintM2": 197
+  },
+  {
+   "job": 354,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "driveway",
+   "price": 140,
+   "perimeterM": 66.3,
+   "footprintM2": 197
+  },
+  {
+   "job": 354,
+   "outcome": "lost",
+   "date": "2026-08-26",
+   "service": "fence",
+   "price": 200,
+   "perimeterM": 66.3,
+   "footprintM2": 197
+  },
+  {
+   "job": 294,
+   "outcome": "lost",
+   "date": "2026-07-27",
+   "service": "housewash",
+   "price": 370,
+   "perimeterM": 56.8,
+   "footprintM2": 116
+  },
+  {
+   "job": 290,
+   "outcome": "lost",
+   "date": "2026-07-26",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 64.4,
+   "footprintM2": 190
+  },
+  {
+   "job": 290,
+   "outcome": "lost",
+   "date": "2026-07-26",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 64.4,
+   "footprintM2": 190
+  },
+  {
+   "job": 286,
+   "outcome": "lost",
+   "date": "2026-07-23",
+   "service": "housewash",
+   "price": 380,
+   "perimeterM": 50.6,
+   "footprintM2": 141
+  },
+  {
+   "job": 343,
+   "outcome": "lost",
+   "date": "2026-08-20",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 70.8,
+   "footprintM2": 200
+  },
+  {
+   "job": 343,
+   "outcome": "lost",
+   "date": "2026-08-20",
+   "service": "windows",
+   "price": 140,
+   "perimeterM": 70.8,
+   "footprintM2": 200
+  },
+  {
+   "job": 343,
+   "outcome": "lost",
+   "date": "2026-08-20",
+   "service": "gutter",
+   "price": 160,
+   "perimeterM": 70.8,
+   "footprintM2": 200
+  },
+  {
+   "job": 283,
+   "outcome": "lost",
+   "date": "2026-07-21",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 48.6,
+   "footprintM2": 131
+  },
+  {
+   "job": 283,
+   "outcome": "lost",
+   "date": "2026-07-21",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 48.6,
+   "footprintM2": 131
+  },
+  {
+   "job": 280,
+   "outcome": "lost",
+   "date": "2026-07-20",
+   "service": "housewash",
+   "price": 370,
+   "perimeterM": 60.1,
+   "footprintM2": 192
+  },
+  {
+   "job": 280,
+   "outcome": "lost",
+   "date": "2026-07-20",
+   "service": "driveway",
+   "price": 450,
+   "perimeterM": 60.1,
+   "footprintM2": 192
+  },
+  {
+   "job": 280,
+   "outcome": "lost",
+   "date": "2026-07-20",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 60.1,
+   "footprintM2": 192
+  },
+  {
+   "job": 675,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "deck",
+   "price": 300,
+   "perimeterM": 44,
+   "footprintM2": 118
+  },
+  {
+   "job": 675,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "housewash",
+   "price": 465,
+   "perimeterM": 44,
+   "footprintM2": 118
+  },
+  {
+   "job": 675,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "windows",
+   "price": 187,
+   "perimeterM": 44,
+   "footprintM2": 118
+  },
+  {
+   "job": 674,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "housewash",
+   "price": 675,
+   "perimeterM": 74.4,
+   "footprintM2": 265
+  },
+  {
+   "job": 673,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 52.3,
+   "footprintM2": 156
+  },
+  {
+   "job": 673,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "rooftreatment",
+   "price": 200,
+   "perimeterM": 52.3,
+   "footprintM2": 156
+  },
+  {
+   "job": 673,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "windows",
+   "price": 176,
+   "perimeterM": 52.3,
+   "footprintM2": 156
+  },
+  {
+   "job": 672,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 76.5,
+   "footprintM2": 264
+  },
+  {
+   "job": 671,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "deck",
+   "price": 355,
+   "perimeterM": 102.8,
+   "footprintM2": 337
+  },
+  {
+   "job": 671,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "windows",
+   "price": 280,
+   "perimeterM": 102.8,
+   "footprintM2": 337
+  },
+  {
+   "job": 671,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "windows_int",
+   "price": 220,
+   "perimeterM": 102.8,
+   "footprintM2": 337
+  },
+  {
+   "job": 670,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "housewash",
+   "price": 435,
+   "perimeterM": 65,
+   "footprintM2": 168
+  },
+  {
+   "job": 670,
+   "outcome": "open",
+   "date": "2026-12-13",
+   "service": "rooftreatment",
+   "price": 287,
+   "perimeterM": 65,
+   "footprintM2": 168
+  },
+  {
+   "job": 667,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 43.2,
+   "footprintM2": 111
+  },
+  {
+   "job": 657,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 425,
+   "perimeterM": 54.7,
+   "footprintM2": 149
+  },
+  {
+   "job": 656,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 41.2,
+   "footprintM2": 102
+  },
+  {
+   "job": 655,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "windows",
+   "price": 240,
+   "perimeterM": 50.5,
+   "footprintM2": 140
+  },
+  {
+   "job": 655,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "windows_int",
+   "price": 170,
+   "perimeterM": 50.5,
+   "footprintM2": 140
+  },
+  {
+   "job": 653,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 47.9,
+   "footprintM2": 117
+  },
+  {
+   "job": 653,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "windows",
+   "price": 234,
+   "perimeterM": 47.9,
+   "footprintM2": 117
+  },
+  {
+   "job": 653,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "garage",
+   "price": 130,
+   "perimeterM": 47.9,
+   "footprintM2": 117
+  },
+  {
+   "job": 622,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 62.6,
+   "footprintM2": 196
+  },
+  {
+   "job": 622,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "rooftreatment",
+   "price": 230,
+   "perimeterM": 62.6,
+   "footprintM2": 196
+  },
+  {
+   "job": 636,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 43.4,
+   "footprintM2": 109
+  },
+  {
+   "job": 636,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "windows",
+   "price": 140,
+   "perimeterM": 43.4,
+   "footprintM2": 109
+  },
+  {
+   "job": 636,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "deck",
+   "price": 60,
+   "perimeterM": 43.4,
+   "footprintM2": 109
+  },
+  {
+   "job": 636,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "driveway",
+   "price": 320,
+   "perimeterM": 43.4,
+   "footprintM2": 109
+  },
+  {
+   "job": 632,
+   "outcome": "open",
+   "date": "2026-12-08",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 53.3,
+   "footprintM2": 158
+  },
+  {
+   "job": 623,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 67.9,
+   "footprintM2": 197
+  },
+  {
+   "job": 621,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "gutter",
+   "price": 185,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 621,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "driveway",
+   "price": 250,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 620,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 650,
+   "perimeterM": null,
+   "footprintM2": null
+  },
+  {
+   "job": 619,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 47.6,
+   "footprintM2": 122
+  },
+  {
+   "job": 619,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "rooftreatment",
+   "price": 210,
+   "perimeterM": 47.6,
+   "footprintM2": 122
+  },
+  {
+   "job": 618,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 515,
+   "perimeterM": 60.5,
+   "footprintM2": 176
+  },
+  {
+   "job": 617,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 500,
+   "perimeterM": 62.2,
+   "footprintM2": 191
+  },
+  {
+   "job": 617,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "windows",
+   "price": 230,
+   "perimeterM": 62.2,
+   "footprintM2": 191
+  },
+  {
+   "job": 37,
+   "outcome": "open",
+   "date": "2026-03-19",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 36.6,
+   "footprintM2": 76
+  },
+  {
+   "job": 110,
+   "outcome": "open",
+   "date": "2026-04-07",
+   "service": "housewash",
+   "price": 378,
+   "perimeterM": 52.3,
+   "footprintM2": 154
+  },
+  {
+   "job": 669,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 445,
+   "perimeterM": 65.9,
+   "footprintM2": 192,
+   "note": "House Wash"
+  },
+  {
+   "job": 668,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "windows",
+   "price": 210,
+   "perimeterM": 46.7,
+   "footprintM2": 114,
+   "note": "Exterior windows"
+  },
+  {
+   "job": 668,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "deck",
+   "price": 230,
+   "perimeterM": 46.7,
+   "footprintM2": 114,
+   "note": "Deck Cleaning"
+  },
+  {
+   "job": 668,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 46.7,
+   "footprintM2": 114,
+   "note": "House Wash"
+  },
+  {
+   "job": 666,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 66.4,
+   "footprintM2": 238,
+   "note": "House Wash"
+  },
+  {
+   "job": 664,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 48.8,
+   "footprintM2": 149,
+   "note": "House wash"
+  },
+  {
+   "job": 664,
+   "outcome": "open",
+   "date": "2026-12-12",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 48.8,
+   "footprintM2": 149,
+   "note": "Roof treatment"
+  },
+  {
+   "job": 652,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 43.3,
+   "footprintM2": 117,
+   "note": "House Wash"
+  },
+  {
+   "job": 652,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "rooftreatment",
+   "price": 300,
+   "perimeterM": 43.3,
+   "footprintM2": 117,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 649,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 390,
+   "perimeterM": 49,
+   "footprintM2": 122,
+   "note": "House Wash"
+  },
+  {
+   "job": 649,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "windows",
+   "price": 180,
+   "perimeterM": 49,
+   "footprintM2": 122,
+   "note": "Exterior windows"
+  },
+  {
+   "job": 640,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "deck",
+   "price": 135,
+   "perimeterM": 66.6,
+   "footprintM2": 216,
+   "note": "Deck Cleaning"
+  },
+  {
+   "job": 640,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "driveway",
+   "price": 320,
+   "perimeterM": 66.6,
+   "footprintM2": 216,
+   "note": "Driveway Cleaning"
+  },
+  {
+   "job": 640,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 66.6,
+   "footprintM2": 216,
+   "note": "House Wash"
+  },
+  {
+   "job": 648,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 220,
+   "perimeterM": 207.3,
+   "footprintM2": 1062,
+   "note": "Front face and side chemical soft wash"
+  },
+  {
+   "job": 650,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 62.3,
+   "footprintM2": 181,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 647,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "driveway",
+   "price": 190,
+   "perimeterM": 45.6,
+   "footprintM2": 115,
+   "note": "Driveway Cleaning"
+  },
+  {
+   "job": 647,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 45.6,
+   "footprintM2": 115,
+   "note": "House Wash"
+  },
+  {
+   "job": 646,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 430,
+   "perimeterM": 48.8,
+   "footprintM2": 135,
+   "note": "House wash"
+  },
+  {
+   "job": 645,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 56.7,
+   "footprintM2": 168,
+   "note": "House Wash"
+  },
+  {
+   "job": 645,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "rooftreatment",
+   "price": 160,
+   "perimeterM": 56.7,
+   "footprintM2": 168,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 644,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "rooftreatment",
+   "price": 350,
+   "perimeterM": 69.3,
+   "footprintM2": 225,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 644,
+   "outcome": "open",
+   "date": "2026-12-11",
+   "service": "gutter",
+   "price": 130,
+   "perimeterM": 69.3,
+   "footprintM2": 225,
+   "note": "Gutter Cleaning"
+  },
+  {
+   "job": 643,
+   "outcome": "open",
+   "date": "2026-12-10",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 86.8,
+   "footprintM2": 234,
+   "note": "House Wash"
+  },
+  {
+   "job": 642,
+   "outcome": "open",
+   "date": "2026-12-10",
+   "service": "housewash",
+   "price": 550,
+   "perimeterM": 85,
+   "footprintM2": 245,
+   "note": "House wash"
+  },
+  {
+   "job": 642,
+   "outcome": "open",
+   "date": "2026-12-10",
+   "service": "spider",
+   "price": 150,
+   "perimeterM": 85,
+   "footprintM2": 245,
+   "note": "Spider treatment"
+  },
+  {
+   "job": 641,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 43,
+   "footprintM2": 109,
+   "note": "House Wash"
+  },
+  {
+   "job": 639,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "windows_int",
+   "price": 180,
+   "perimeterM": 63.7,
+   "footprintM2": 197,
+   "note": "Interior windows"
+  },
+  {
+   "job": 639,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "windows",
+   "price": 270,
+   "perimeterM": 63.7,
+   "footprintM2": 197,
+   "note": "Exterior windows"
+  },
+  {
+   "job": 637,
+   "outcome": "open",
+   "date": "2026-12-09",
+   "service": "housewash",
+   "price": 480,
+   "perimeterM": 43.9,
+   "footprintM2": 92,
+   "note": "House Wash"
+  },
+  {
+   "job": 630,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 350,
+   "perimeterM": 48.2,
+   "footprintM2": 124,
+   "note": "House Wash"
+  },
+  {
+   "job": 630,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "rooftreatment",
+   "price": 219,
+   "perimeterM": 48.2,
+   "footprintM2": 124,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 628,
+   "outcome": "open",
+   "date": "2026-12-07",
+   "service": "housewash",
+   "price": 530,
+   "perimeterM": 148.7,
+   "footprintM2": 465,
+   "note": "House Wash"
+  },
+  {
+   "job": 616,
+   "outcome": "open",
+   "date": "2026-12-06",
+   "service": "housewash",
+   "price": 400,
+   "perimeterM": 75,
+   "footprintM2": 253,
+   "note": "House Wash"
+  },
+  {
+   "job": 616,
+   "outcome": "open",
+   "date": "2026-12-06",
+   "service": "rooftreatment",
+   "price": 330,
+   "perimeterM": 75,
+   "footprintM2": 253,
+   "note": "Roof Treatment"
+  },
+  {
+   "job": 537,
+   "outcome": "open",
+   "date": "2026-11-27",
+   "service": "housewash",
+   "price": 490,
+   "perimeterM": 63,
+   "footprintM2": 182,
+   "note": "House wash"
+  },
+  {
+   "job": 535,
+   "outcome": "open",
+   "date": "2026-11-26",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 58.1,
+   "footprintM2": 165,
+   "note": "House wash"
+  },
+  {
+   "job": 535,
+   "outcome": "open",
+   "date": "2026-11-26",
+   "service": "rooftreatment",
+   "price": 400,
+   "perimeterM": 58.1,
+   "footprintM2": 165,
+   "note": "Roof cleaning / treatment"
+  },
+  {
+   "job": 535,
+   "outcome": "open",
+   "date": "2026-11-26",
+   "service": "windows",
+   "price": 200,
+   "perimeterM": 58.1,
+   "footprintM2": 165,
+   "note": "Outside windows"
+  },
+  {
+   "job": 535,
+   "outcome": "open",
+   "date": "2026-11-26",
+   "service": "deck",
+   "price": 130,
+   "perimeterM": 58.1,
+   "footprintM2": 165,
+   "note": "Deck"
+  },
+  {
+   "job": 534,
+   "outcome": "open",
+   "date": "2026-11-25",
+   "service": "housewash",
+   "price": 450,
+   "perimeterM": 47.8,
+   "footprintM2": 124,
+   "note": "House wash"
+  },
+  {
+   "job": 534,
+   "outcome": "open",
+   "date": "2026-11-25",
+   "service": "rooftreatment",
+   "price": 330,
+   "perimeterM": 47.8,
+   "footprintM2": 124,
+   "note": "Roof cleaning / treatment"
+  }
+ ]
+}

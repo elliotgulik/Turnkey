@@ -11,6 +11,7 @@ import { installPostJobChecklist } from './postJobChecklist.js'
 import { installJobCalendar } from './jobCalendar.js'
 import { installExtensionTransfers } from './extensionTransfers.js'
 import { createPricingLearningRouter } from './pricingLearning.js'
+import { installAiAutomation } from './aiRoutes.js'
 import dotenv from 'dotenv'
 dotenv.config()
 
@@ -1422,6 +1423,9 @@ installJobWork(app,{db:authClient,requireBusiness})
 installJobCalendar(app,{db:authClient,requireBusiness,getGoogleCalendarToken,googleConfigured:googleCalendar.isConfigured})
 installExtensionTransfers(app,{db:authClient,requireBusiness})
 app.use('/api/pricing-learning',createPricingLearningRouter({db:authClient,requireBusiness}))
+// Duet AI automation (email assistant, quoting, duration ML, scheduling, approvals).
+// Defaults to Draft Only; nothing is sent or booked without an approval.
+const aiAutomation=installAiAutomation(app,{db:authClient,requireBusiness,readServiceM8List:salesPlatform.readList,startWorkers:STORAGE==='supabase',getValidAccessToken,gmail,salesPlatform,frontendOrigin,sendNotification})
 
 // ServiceM8 integration — all routes/logic in servicem8Routes.js,
 // servicem8Sync.js, servicem8Webhooks.js and providers/servicem8.js;

@@ -110,3 +110,7 @@ dialog.pj-picker[open]{position:fixed;inset:0;display:flex;flex-direction:column
 .pj-photo-grid{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .pj-photo-grid img{width:88px;height:88px;object-fit:cover;border-radius:8px}
 .pj-photo-group .btn{min-height:48px;white-space:normal}
+/* Crew storey correction */
+.pj-storey-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--tk-space-2);margin:var(--tk-space-2) 0}
+.pj-storey-grid label{display:grid;gap:4px;font-size:var(--tk-size-2)}
+.pj-storeys .btn{margin-top:var(--tk-space-2)}

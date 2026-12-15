@@ -7,7 +7,7 @@ COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 # These shared modules are imported by the backend using ../../ paths.
-COPY sales-metrics.js lead-identity.js lead-answer-utils.js pricing-engine.js /app/
+COPY sales-metrics.js lead-identity.js lead-answer-utils.js pricing-engine.js cost-engine.js post-office-weather.js /app/
 COPY --chown=node:node backend/src ./src
 RUN mkdir -p data && chown node:node data
 
