@@ -219,12 +219,21 @@ export function installJourneyRoutes(app, h) {
   app.get(`${base}/bookings`, ...guard, route(async (req) => ({ items: await unwrap(db.from('ai_bookings').select('*').eq('business_id', req.businessId).gte('start_utc', new Date(now() - 7 * 86400000).toISOString()).order('start_utc')) })))
 
   // ---------- manual assess (for staff to check a property) ----------
+  // Staff-only dry run: assess an address with the same providers a journey uses (LINZ when keyed,
+  // otherwise the open outline and geocoder sources) and, with quote: true, price it the same way.
+  // Nothing is saved to a job, sent or transferred.
   app.post(`${base}/assess`, ...guard, route(async (req) => {
-    if (!deps.linz.configured()) throw fail('LINZ_API_KEY is not set on the backend', 501)
     const address = String(req.body?.address || '').slice(0, 200)
     if (!address) throw fail('Address is required')
     const requested = Array.isArray(req.body?.services) ? req.body.services.filter((s) => s in SERVICE_TOLERANCE_PCT || s === 'commercial') : Object.keys(SERVICE_TOLERANCE_PCT)
-    return deps.assessor.run({ businessId: req.businessId, address, requested, customerAnswers: req.body?.answers || {} })
+    const answers = req.body?.answers || {}
+    const a = await deps.assessor.run({ businessId: req.businessId, address, requested, customerAnswers: answers })
+    if (!req.body?.quote) return a
+    const storeys = Number(answers.storeys) || a.attributes?.storeys?.value || null
+    const lines = requested.map((s) => { const q = a.quantities?.[s]; return { service: s, quantity: q?.quantity ?? null, unit: q?.unit, status: q?.status || 'unknown', uncertaintyPct: q?.uncertaintyPct } })
+    const quote = a.propertyMatch?.ambiguous ? { ok: false, reason: a.propertyMatch.reason || 'property match ambiguous' }
+      : await deps.quote.build({ businessId: req.businessId, lines, storeys: storeys || 1, access: answers.access || 'standard', lat: a.lat, lng: a.lng })
+    return { ...a, quote, storeysUsed: storeys, storeysSource: Number(answers.storeys) ? 'answer' : a.attributes?.storeys?.value != null ? 'assessed' : 'assumed single' }
   }))
 
   // ---------- outcomes from completed jobs ----------

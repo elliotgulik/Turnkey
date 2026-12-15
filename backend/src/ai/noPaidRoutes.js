@@ -137,7 +137,7 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
       const row = { jobId: job.id, status: job.status, address: address.replace(/\d+/, (m) => m[0] + '…'), historical: { lines: lines.map((l) => ({ service: l.svc, quantity: l.qty, storeys: l.storeys, priceInclGst: l.price })), totalInclGst: lines.reduce((s, l) => s + l.price, 0) }, outcome: null }
       try {
         const a = await deps.assessor.run({ businessId: req.businessId, address, requested: lines.map((l) => l.svc), customerAnswers: {} })
-        row.match = { ambiguous: !!a.propertyMatch?.ambiguous, sources: a.sources, unknowns: (a.unknowns || []).map((u) => u.attribute) }
+        row.match = { ambiguous: !!a.propertyMatch?.ambiguous, reason: a.propertyMatch?.reason || null, confidence: a.propertyMatch?.confidence ?? null, sources: a.sources, providersTried: a.providersTried || [], unknowns: (a.unknowns || []).map((u) => u.attribute) }
         const predicted = a.attributes?.storeys?.value ?? null
         const historicalStoreys = Number(lines.find((l) => l.storeys)?.storeys) || null
         // The booking form asks storeys, so the quoter's own record stands in for the customer's answer here.
