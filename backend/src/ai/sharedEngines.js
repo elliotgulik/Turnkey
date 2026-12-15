@@ -94,6 +94,8 @@ export function configuredEstimate(pricingConfig, f, { targetMargin, travel } = 
 export function rateCardLine(pricingConfig, line, f) {
   const { pricing } = loadEngines(pricingConfig)
   const [l] = toEngineLines({ ...f, lines: [line] })
+  const unit = v => ({ 'm²':'m2', sqm:'m2', lm:'m', panes:'count', pane:'count' })[v] || v
+  if (l && line.unit && unit(line.unit) !== unit(pricing.SERVICES[l.svc]?.unit)) return null
   return l ? pricing.lineTotal(l) * pricing.accessPremiumMult({ access: f.access }) : null
 }
 

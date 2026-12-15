@@ -227,7 +227,8 @@ export function installJourneyRoutes(app, h) {
     if (!address) throw fail('Address is required')
     const requested = Array.isArray(req.body?.services) ? req.body.services.filter((s) => s in SERVICE_TOLERANCE_PCT || s === 'commercial') : Object.keys(SERVICE_TOLERANCE_PCT)
     const answers = req.body?.answers || {}
-    const a = await deps.assessor.run({ businessId: req.businessId, address, requested, customerAnswers: answers })
+    const hint = Number.isFinite(Number(req.body?.hint?.lat)) && Number.isFinite(Number(req.body?.hint?.lng)) ? { lat: Number(req.body.hint.lat), lng: Number(req.body.hint.lng) } : undefined
+    const a = await deps.assessor.run({ businessId: req.businessId, address, requested, customerAnswers: answers, hint })
     if (!req.body?.quote) return a
     const storeys = Number(answers.storeys) || a.attributes?.storeys?.value || null
     const lines = requested.map((s) => { const q = a.quantities?.[s]; return { service: s, quantity: q?.quantity ?? null, unit: q?.unit, status: q?.status || 'unknown', uncertaintyPct: q?.uncertaintyPct } })

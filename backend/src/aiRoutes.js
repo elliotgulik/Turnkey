@@ -8,7 +8,8 @@ import { AUTOMATIONS, AUTOMATION_KEYS, MODES, DEFAULT_RULES, decide } from './ai
 import { resolveCostSettings, estimateJobCost, buildQuote, checkManualPrice } from './ai/quoteEngine.js'
 import { predictJob, priorModel, trainDuration, compareOutcome } from './ai/durationModel.js'
 import { fitPricing, comparables, acceptanceByBand, likelihoodFor } from './ai/pricingModel.js'
-import { selectPricingEvidence, normaliseAccess, hasKnownPriceBasis } from './ai/pricingEvidence.js'
+import { effortRates, effortLine } from './ai/effortPricing.js'
+import { selectPricingEvidence, normaliseAccess, hasKnownPriceBasis, pricingUnit } from './ai/pricingEvidence.js'
 import { pricingRecordsForJob, durationRecordForJob, durationRecordsFromWorkLogs, qualityReport } from './ai/historicalImport.js'
 import { createEmailAssistant } from './ai/emailAssistant.js'
 import { SERVICES, isKnownService } from './ai/serviceTaxonomy.js'
@@ -139,8 +140,17 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     if (f.lines.some((l) => l.quantity == null)) duration.factors.unshift('Some services have no measurement: duration is a minimum, not a full estimate')
     const records = (await pricingRecords(businessId)).filter(r => hasKnownPriceBasis(r) && r.features?.trainingPermitted !== false)
     const pModel = fitPricing(records, { now: now(), marginFloor: null })
-    const estimates = f.lines.map(line => selectPricingEvidence({ records, line, features: f, now: now(),
-      rateCard: (l, features) => rateCardLine(config, l, features) }))
+    const rates = effortRates(config)
+    const effort = (l, features) => effortLine(rates, { ...features, ...l, unit: pricingUnit(l.service, l.unit) })
+    const baseline = (l, features) => effort(l, features)?.priceInclGst ?? rateCardLine(config, l, features)
+    const estimates = f.lines.map(line => {
+      const selected = selectPricingEvidence({ records, line, features: f, now: now(), rateCard: baseline })
+      if (selected.selection === 'configured_rate_card' && effort(line, f)) {
+        selected.selection = 'calibrated_effort_rates'
+        selected.basis = 'Owner-calibrated size and effort rates; not yet independently validated'
+      }
+      return selected
+    })
     const cost = estimateJobCost({ lines: f.lines, labourMinutes: duration.labourMin, crew: duration.crew, ownerCrew: body.ownerCrew ?? 1, travelKm: body.travelKm, chemicals: configured.breakdown.chemicals, unsetChemicals: configured.unsetChemicals }, settings)
     const quote = buildQuote({
       lines: f.lines.map((l, i) => ({ ...l, historicalExGst: estimates[i].estimateExGst })),
@@ -187,7 +197,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       if(!f.access)b.missingAccess++
       if(!f.siteKey)b.missingPropertyGroup++
     }
-    return { policy:'measured_rate_card_until_independent_validation',services,
+    return { policy:'calibrated_size_rates_until_independent_validation',services,
       learnedModelRequirement:{minTrainingProperties:8,minEvaluationProperties:8,maxP90ErrorPct:20,minImprovementPct:10},
       note:'Counts describe available labels, not demonstrated accuracy. Historical lump sums do not establish a property-size rate.' }
   }))

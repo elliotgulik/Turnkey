@@ -22,6 +22,7 @@ import { createValidation } from './validation.js'
 import { findSlots, formatNz, nzDateString, DEFAULT_SCHEDULING_RULES } from './scheduling.js'
 import { createWeatherProvider, weatherSettingsFor } from './weatherProvider.js'
 import { SERVICES } from './serviceTaxonomy.js'
+import { effortRates, effortQuote } from './effortPricing.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const LABEL = Object.fromEntries(Object.entries(SERVICES || {}).map(([k, v]) => [k, v.label || k]))
@@ -179,36 +180,42 @@ export function createJourneyDeps(o) {
       const config = await unwrap(db.from('businesses').select('pricing_config,home_lat,home_lng').eq('id', p.businessId).maybeSingle())
       const home = config?.home_lat != null ? { lat: config.home_lat, lng: config.home_lng } : DEFAULT_SCHEDULING_RULES.homeBase
       const travelKm = p.lat != null ? haversineKm(home, { lat: p.lat, lng: p.lng }) * 1.35 : undefined
-      const r = await recommend(p.businessId, { lines: measured.map((l) => ({ service: l.service, quantity: l.quantity, unit:l.unit, sides:l.sides })), storeys: p.storeys, access: p.access, travelKm, ownerCrew: 1 })
-      const q = r.quote
-      // Report input uncertainty; this is not a measured prediction-error guarantee.
-      const total = q.recommendedExGst || 1
-      const lineUnc = measured.map((l, i) => ({ w: Math.max(0,r.historical.estimates[i]?.estimateExGst ?? total / measured.length), pct: l.uncertaintyPct }))
-      // The same outline or customer estimate can affect several lines together.
-      // Do not reduce shared uncertainty as if those errors were independent.
-      const unknownUncertainty=lineUnc.some(l=>!Number.isFinite(l.pct))
-      const uncertaintyPct = unknownUncertainty ? null : Math.round(lineUnc.reduce((t,x)=>t+x.w*x.pct,0)/Math.max(1,lineUnc.reduce((t,x)=>t+x.w,0))*10)/10
-      // Each line is its share of the recommended total, weighted by what this service has historically
-      // cost relative to the others, so the lines always sum to the price the customer is quoted.
-      const weights = measured.map((l, i) => Math.max(0, r.historical.estimates[i]?.estimateExGst ?? 0))
-      const wsum = weights.reduce((t, w) => t + w, 0)
-      const customerTotal = Math.ceil(q.customerTotalInclGst - 1e-9)
-      const lines = measured.map((l, i) => ({ ...l, label: LABEL[l.service] || l.service, historicalExGst: r.historical.estimates[i]?.estimateExGst ?? null, priceInclGst: Math.round(customerTotal * (wsum > 0 ? weights[i] / wsum : 1 / measured.length)) }))
-      // Keep the lines summing to the customer total (rounding).
-      const diff = customerTotal - lines.reduce((t, l) => t + l.priceInclGst, 0)
-      if (lines.length) lines[lines.length - 1].priceInclGst += diff
-      const unmeasured = p.lines.filter((l) => l.quantity == null).map((l) => l.service)
+      const r = await recommend(p.businessId, { lines: measured.map(l => ({ service: l.service, quantity: l.quantity, unit: l.unit, sides: l.sides })), storeys: p.storeys, access: p.access, travelKm, ownerCrew: 1 })
+      // Keep the owner's recent effort calibration. Each line's recommendation is
+      // either that baseline, its unit-compatible rate card, or validated history.
+      const eq = effortQuote(effortRates(config?.pricing_config), { lines: measured, storeys: p.storeys, access: p.access,
+        priceLine: l => {
+          const e = r.historical.estimates[measured.indexOf(l)]
+          return e?.estimateExGst > 0 ? { priceInclGst: e.estimateExGst * 1.15, basis: e.basis } : null
+        } })
+      if (eq.unpriced.length) return { ok: false, reason: `No unit-compatible price for ${eq.unpriced.join(', ')}` }
+      const q = { ...r.quote, ...eq }
+      const unknownUncertainty = eq.lines.some(l => !Number.isFinite(l.uncertaintyPct))
+      // Shared outline errors are correlated. Do not make several services look
+      // more precise than their inputs; this is not a validated error interval.
+      const uncertaintyPct = unknownUncertainty ? null : Math.round(eq.lines.reduce((t,l) => t + l.listInclGst*l.uncertaintyPct,0)/Math.max(1,eq.listTotalInclGst)*10)/10
+      const lines = eq.lines.map(l => ({ ...l, label: LABEL[l.service] || l.service }))
+      const costExGst = r.cost?.totalCost ?? q.estimatedCost
+      const operatingMargin = costExGst > 0 ? 1-costExGst/eq.recommendedExGst : null
+      const belowMinimum = eq.recommendedExGst < q.minimumExGst - 0.005
+      const escalations = [...r.escalations]
+      // Flag the calibrated price for review instead of silently raising it or
+      // claiming it meets the margin floor. Accepted customer prices stay saved.
+      if (belowMinimum) escalations.push('below_minimum_margin')
+      if (unknownUncertainty) escalations.push('uncertain_pricing')
+      const unmeasured = p.lines.filter(l => l.quantity == null).map(l => l.service)
       return {
-        ok: true, fingerprint: `${measured.map((l) => `${l.service}:${l.quantity}`).join('|')}:${customerTotal}`,
-        lines, recommendedExGst: Math.round(customerTotal/1.15*100)/100, gst: customerTotal-Math.round(customerTotal/1.15*100)/100, customerTotalInclGst: customerTotal, minimumExGst: q.minimumExGst, packageDiscountRate: q.packageDiscountRate,
-        belowMinimum: q.flags.includes('historical_below_minimum') && q.recommendedExGst < q.minimumExGst,
-        estimatedCost: q.estimatedCost, operatingMargin: q.estimatedCost != null ? 1-q.estimatedCost/(customerTotal/1.15) : q.operatingMargin, targetMargin: q.targetMargin,
+        ok: true, fingerprint: `${measured.map(l => `${l.service}:${l.quantity}`).join('|')}:${eq.customerTotalInclGst}`,
+        lines, recommendedExGst: q.recommendedExGst, gst: q.gst, customerTotalInclGst: q.customerTotalInclGst, minimumExGst: q.minimumExGst, packageDiscountRate: q.packageDiscountRate,
+        belowMinimum, pricingMethod: 'evidence_based_effort', listTotalInclGst: eq.listTotalInclGst,
+        estimatedCost: costExGst, operatingMargin, targetMargin: q.targetMargin,
         uncertaintyPct, confidenceScore: r.pricingConfidence === 'high' ? 1 : r.pricingConfidence === 'medium' ? 0.9 : 0.7, pricingConfidence: r.pricingConfidence,
         duration: { ...r.duration, uncertaintyPct },
-        reliable: !unknownUncertainty && measured.length===p.lines.length && measured.every((l) => ['measured','customer_reported'].includes(l.status)),
-        pricingEvidence:r.historical.estimates.map((e,i)=>({service:measured[i].service,selection:e.selection,basis:e.basis,validation:e.validation})),
-        assumptions: [p.storeys > 1 ? `${p.storeys}-storey home` : 'single-storey home', ...unmeasured.map((s) => `${LABEL[s] || s} not included: needs a measurement`), ...(r.escalations.includes('uncertain_pricing') ? ['Limited comparable history for this work'] : [])],
-        escalations: r.escalations, acceptance: r.acceptance, comparables: r.comparables?.length || 0,
+        reliable: !unknownUncertainty && measured.length === p.lines.length && measured.every(l => ['measured','customer_reported'].includes(l.status)),
+        pricingEvidence: r.historical.estimates.map((e,i) => ({ service: measured[i].service, selection:e.selection, basis:e.basis, validation:e.validation })),
+        assumptions: [p.storeys > 1 ? `${p.storeys}-storey home` : 'single-storey home', ...unmeasured.map(s => `${LABEL[s] || s} not included: needs a measurement`), ...(belowMinimum ? ['Calibrated price is below the configured target-margin floor; staff review required'] : [])],
+        escalations, acceptance: r.acceptance, comparables: r.comparables?.length || 0,
+
       }
     },
   }

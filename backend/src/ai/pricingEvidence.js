@@ -4,10 +4,11 @@
 import { fitPricing, estimateLine, usableForPricing } from './pricingModel.js'
 import { groupedChronologicalSplit, median, quantile, round } from './stats.js'
 
-const UNITS = { house_wash: 'm', roof_treatment: 'm2', driveway: 'm2', deck: 'm2', fence: 'm', gutter: 'm', windows: 'count', solar: 'count' }
+const UNITS = { house_wash: 'm', roof_treatment: 'm2', driveway: 'm2', deck: 'm2', fence: 'm', gutter: 'm', windows: 'count', solar: 'count', spider: 'm' }
 const HEIGHT_SENSITIVE = new Set(['house_wash', 'windows', 'gutter', 'spider'])
 export const normaliseAccess = value => ({ difficult: 'hard', steep: 'hard', hard: 'hard', easy: 'easy' })[value] || 'standard'
 const unit = v => ({ 'm²': 'm2', sqm: 'm2', lm: 'm', panes: 'count', pane: 'count', windows: 'count' })[v] || v
+export const pricingUnit = (service, value) => unit(value || UNITS[service])
 const at = r => Date.parse(r.occurredAt || r.occurred_at)
 
 export const hasKnownPriceBasis = r => r.source !== 'servicem8' || r.features?.priceBasis === 'servicem8_price_ex_tax_v2'
@@ -17,7 +18,7 @@ export function selectPricingEvidence({ records = [], line, features = {}, rateC
     .map(r => ({ ...r, occurredAt: new Date(at(r)).toISOString() }))
   const referenceModel = fitPricing(records, { now })
   const reference = estimateLine(referenceModel, line)
-  const service = line.service, expectedUnit = unit(line.unit || UNITS[service])
+  const service = line.service, expectedUnit = pricingUnit(service, line.unit)
   const eligible = records.filter(r => {
     const f = r.features || {}
     return (r.service || f.service) === service && usableForPricing(r) && r.reliability === 'verified' &&
