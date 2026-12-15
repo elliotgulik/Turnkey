@@ -1276,10 +1276,23 @@ test('quote mode accepts draft quote and quoting opportunity without inventing s
   const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
   const res=await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
   assert.equal(res.statusCode,202);await f.worker.transfer(structuredClone(f.db.tables.integration_tasks[0]));
-  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.quotes[0].status,'sent');assert.equal(f.db.tables.jobs[0].status,'quoted');
   assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
   const remote=[...f.objects.entries()].find(([p])=>p.startsWith('/job/'))[1];
   assert.equal(remote.status,'Quote');assert.equal(remote.quote_sent,undefined);
+});
+
+test('quote stage only advances after every transfer lane succeeds and preserves viewed quotes',async()=>{
+  const f=quoteHandoffFixture();f.db.tables.quotes[0].status='draft';f.db.tables.jobs[0].status='quoting';
+  await f.route('POST','/api/sales/servicem8/handoff',handoffRequest(f.jobId,{mode:'quote'}));
+  const task=structuredClone(f.db.tables.integration_tasks[0]);
+  f.db.fail=(table,op)=>table==='external_object_mappings'&&op==='update';
+  await assert.rejects(f.worker.transfer(task));
+  assert.equal(f.db.tables.quotes[0].status,'draft');assert.equal(f.db.tables.jobs[0].status,'quoting');
+  f.db.fail=null;f.db.tables.quotes[0].status='viewed';
+  await f.worker.transfer(task);
+  assert.equal(f.db.tables.quotes[0].status,'viewed');assert.equal(f.db.tables.jobs[0].status,'quoted');
+  assert.equal(f.db.tables.jobs[0].details.quoteSentAt,undefined);
 });
 
 test('changed draft-to-approved prices are blocked before promotion or line writes, including automatic trigger payloads',async()=>{
@@ -2564,7 +2577,7 @@ test('Duet: after a recorded acceptance the approved transfer promotes the same 
 test('Duet: an existing ServiceM8 client with the same name is adopted instead of failing the transfer; two of them are reported', async () => {
   const f = duetQuoteFixture();
   f.rejectDuplicateCompany = true; // ServiceM8 behaviour observed live: 400 on a second active client with the same name
-  f.objects.set('/company/01a26df5-7cea-7b43-afc0-13eefc884eab.json', { uuid: '01a26df5-7cea-7b43-afc0-13eefc884eab', name: 'Elliot Test', address: '', billing_address: 'PO Box 9', active: 1 });
+  f.objects.set('/company/01a26df5-7cea-7b43-afc0-13eefc884eab.json', { uuid: '01a26df5-7cea-7b43-afc0-13eefc884eab', name: 'Elliot Test', address: '40 Eversleigh Road, Belmont', billing_address: 'PO Box 9', active: 1 });
   const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
   await runQueued(f, handoffKey);
   assert.equal(f.calls.filter((c) => c.path === '/company.json' && c.method === 'POST').length, 0, 'no create attempted');
@@ -2575,12 +2588,12 @@ test('Duet: an existing ServiceM8 client with the same name is adopted instead o
   assert.equal(f.remote('/jobmaterial/').length, 3);
   const map = f.db.tables.external_object_mappings.find((m) => m.object_type === 'company');
   assert.equal(map.external_uuid, '01a26df5-7cea-7b43-afc0-13eefc884eab'); assert.ok(map.synced_at);
-  // a second customer with the same name but no matching address: ambiguous, so a person decides
+  // Two clients with the same identity evidence require a person's decision.
   const g = duetQuoteFixture();
-  g.objects.set('/company/a.json', { uuid: id(901), name: 'Elliot Test', address: 'Somewhere else', active: 1 });
-  g.objects.set('/company/b.json', { uuid: id(902), name: 'Elliot Test', address: 'Another place', active: 1 });
+  g.objects.set('/company/a.json', { uuid: id(901), name: 'Elliot Test', address: '40 Eversleigh Road, Belmont', active: 1 });
+  g.objects.set('/company/b.json', { uuid: id(902), name: 'Elliot Test', address: '40 Eversleigh Road, Belmont', active: 1 });
   const second = await g.worker.queueHandoff('A', { jobId: g.jobId, mode: 'quote' });
-  await assert.rejects(g.worker.transfer(g.db.tables.integration_tasks.find((t) => t.dedupe_key === second.handoffKey)), /2 active clients named "Elliot Test"/);
+  await assert.rejects(g.worker.transfer(g.db.tables.integration_tasks.find((t) => t.dedupe_key === second.handoffKey)), /2 matching clients named "Elliot Test"/);
   assert.equal(g.remote('/job/').length, 0, 'nothing created while the client is ambiguous');
 });
 
@@ -2588,7 +2601,7 @@ test('Duet: when the create itself returns 400 for a duplicate name, the transfe
   const f = duetQuoteFixture();
   f.rejectDuplicateCompany = true;
   const key = '/company/' + id(903) + '.json';
-  f.objects.set(key, { uuid: id(903), name: 'Elliot Test', address: '', active: 1 });
+  f.objects.set(key, { uuid: id(903), name: 'Elliot Test', address: '40 Eversleigh Road, Belmont', active: 1 });
   const { handoffKey } = await f.worker.queueHandoff('A', { jobId: f.jobId, mode: 'quote' });
   const task = f.db.tables.integration_tasks.find((t) => t.dedupe_key === handoffKey);
   // the first lookup misses (ServiceM8 matched the name more loosely than an exact filter), the POST is refused, the fallback lookup finds it
@@ -2599,4 +2612,28 @@ test('Duet: when the create itself returns 400 for a duplicate name, the transfe
   assert.ok(f.calls.slice(before).some((c) => c.path === '/company.json' && c.method === 'POST'), 'the create was attempted and refused');
   assert.equal(f.remote('/job/')[0].company_uuid, id(903));
   assert.equal(f.remote('/jobmaterial/').length, 3); assert.equal(f.pdfs.length, 1);
+});
+
+
+test('same-name different customer gets a distinct ServiceM8 client and keeps original contact names on retry', async () => {
+  const f = duetQuoteFixture();
+  f.rejectDuplicateCompany = true;
+  const oldUuid = id(910), oldCustomer = id(911);
+  const original = { uuid: oldUuid, name: 'Elliot Test', address: '86 Other Road', billing_address: 'Existing billing', active: 1 };
+  f.objects.set('/company/' + oldUuid + '.json', structuredClone(original));
+  f.db.tables.external_object_mappings = [{ business_id: 'A', connection_generation: id(2), object_type: 'company', local_id: oldCustomer, external_uuid: oldUuid, synced_at: '2026-01-01T00:00:00Z' }];
+  const {handoffKey} = await f.worker.queueHandoff('A', {jobId:f.jobId,mode:'quote'});
+  await runQueued(f,handoffKey);
+  const job = f.remote('/job/')[0];
+  assert.notEqual(job.company_uuid,oldUuid);
+  const created=f.objects.get('/company/'+job.company_uuid+'.json');
+  assert.equal(created.name,'Elliot Test (40 Eversleigh Road, Belmont)');
+  assert.deepEqual(f.objects.get('/company/'+oldUuid+'.json'),original);
+  for(const c of f.remote('/jobcontact/')) { assert.equal(c.first,'Elliot'); assert.equal(c.last,'Test'); }
+  assert.equal(f.remote('/jobmaterial/').length,3);
+  assert.equal(f.remote('/jobmaterial/').reduce((sum,l)=>sum+Math.round(Number(l.displayed_amount)*100),0),79900);
+  await runQueued(f,handoffKey);
+  assert.equal(f.remote('/company/').length,2);
+  assert.equal(f.objects.get('/company/'+job.company_uuid+'.json').name,created.name);
+  assert.deepEqual(f.objects.get('/company/'+oldUuid+'.json'),original);
 });

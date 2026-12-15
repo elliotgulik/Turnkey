@@ -1802,7 +1802,13 @@
             result=await api('/api/sales/servicem8/handoff-status?key='+encodeURIComponent(handoffKey),{cache:'no-store'});
             if(peopleScope()!==handoffScope)throw Error('Your account changed. Reopen the customer.');
             if(result.ready||result.state==='succeeded'){
-              if(!approved&&['new','contacted','qualified','quoting','followup','quoted'].includes(r.stage))r.stage='quoted';
+              if(!approved&&['new','contacted','qualified','quoting','followup','quoted'].includes(r.stage)){
+                r.stage='quoted';
+                if(!['accepted','viewed'].includes(r.quoteStatus))r.quoteStatus='sent';
+                saveState();
+                render();
+                renderActive();
+              }
               toast((r.name||'Quote')+' saved to ServiceM8. Use Send Quote there to email the customer.');return result;
             }
             if(result.state==='failed')throw Error(result.message||'ServiceM8 could not finish the transfer. Your prices are saved; retry to resume it.');
