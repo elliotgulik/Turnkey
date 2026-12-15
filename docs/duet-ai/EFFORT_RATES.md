@@ -18,6 +18,9 @@ homes when tested on 15 Dec 2026.
 | Patio, deck | m² | $0 | $6.00 | 1.0 | $150 |
 | Fence | m | $0 | $4.00 | 1.0 | $150 |
 
+Review floor: a quote is flagged `below_minimum_margin` only when its operating margin
+is more than 5 points under the business target margin (40% for Nova, `ai_global_controls`).
+
 Package discount: 10% off two services, 15% off three or more, matching Nova's
 public offer. Minimum call-out $120.
 

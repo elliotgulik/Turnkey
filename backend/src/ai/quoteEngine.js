@@ -29,7 +29,7 @@ export const DEFAULT_COSTS = Object.freeze({
   otherDirect: 0,
   overheadsMonthly: 0,
   jobsPerMonth: 40,
-  targetMargin: 0.55,
+  targetMargin: 0.40, // Nova's floor (15 Dec 2026); quotes get MARGIN_LEEWAY below it before review
   packageDiscounts: { 2: 0.10, 3: 0.15 }, // Nova offers: 10% off 2 services, 15% off 3+
 })
 
@@ -56,6 +56,15 @@ export function resolveCostSettings(pricingConfig = {}, overrides = {}) {
     packageDiscounts: ai.packageDiscounts || DEFAULT_COSTS.packageDiscounts,
     ...overrides,
   }
+}
+
+/** Leeway under the target margin before a quote is flagged for review. */
+export const MARGIN_LEEWAY = 0.05
+
+/** True when an operating margin sits further below the target than the leeway allows. */
+export function belowMarginFloor(operatingMargin, targetMargin, leeway = MARGIN_LEEWAY) {
+  if (!Number.isFinite(operatingMargin) || !Number.isFinite(targetMargin)) return false
+  return operatingMargin < targetMargin - leeway - 1e-9
 }
 
 export function minimumPrice(totalCost, targetMargin) {
