@@ -20,7 +20,7 @@ test('Duet registers every route at startup and authenticates crew corrections',
     const clarifyPost = app._router.stack.find(layer => layer.route?.path === '/api/ai/clarify/:token' && layer.route.methods.post)
     assert.ok(clarifyGet && clarifyPost, 'public clarification form routes are installed')
     assert.notEqual(clarifyGet.route.stack[0].handle, requireBusiness, 'the customer form needs no staff sign-in')
-    for (const path of ['/api/ai/templates', '/api/ai/ai-usage', '/api/ai/import/report', '/api/ai/settings/review', '/api/ai/validation/historical']) {
+    for (const path of ['/api/ai/quote/accuracy', '/api/ai/templates', '/api/ai/ai-usage', '/api/ai/import/report', '/api/ai/settings/review', '/api/ai/validation/historical']) {
       const layer = app._router.stack.find(l => l.route?.path === path)
       assert.ok(layer, `${path} is installed`)
       assert.equal(layer.route.stack[0].handle, requireBusiness, `${path} requires sign-in`)

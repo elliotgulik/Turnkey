@@ -63,7 +63,8 @@ export function assembleStoreys(evidence = []) {
   for (const s of seen) { const e = bySide[s]; if (e.levels >= 2 && (e.slope === 'steep' || e.exposedBasement)) difficultAccess.push({ side: s, why: e.exposedBasement ? 'exposed lower level' : 'two or more levels on a steep slope' }); else if (e.levels >= 3) difficultAccess.push({ side: s, why: 'three or more exposed levels' }) }
   const sources = [...new Set(evidence.filter((e) => e && SOURCE_RANK[e.source]).map((e) => e.source))]
   // Uncertainty: unseen sides on anything not staff-verified; the rear is never assumed to match the front.
-  const verified = basis === 'staff_verified_whole' || seen.some((s) => bySide[s].source === 'staff_verified')
+  const verified = basis === 'staff_verified_whole' || (basis === 'staff_verified' && strongestWhole?.source === 'staff_verified') ||
+    (seen.length === SIDES.length && seen.every(s => bySide[s].source === 'staff_verified'))
   const uncertainty = classification === 'unknown' ? 'no evidence' : verified ? 'staff verified' : unseenSides.length ? `${unseenSides.join(', ')} not seen; the rear may have a lower level` : 'all sides seen in imagery or reported by the customer'
   return {
     classification, maxExposedLevels: maxExposed, cleaningHeightRange: cleaningHeightRange(maxExposed),

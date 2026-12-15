@@ -39,3 +39,12 @@ test('unknown services are reported, not priced, and business overrides replace 
   assert.equal(rates.house_wash.setup, DEFAULT_EFFORT_RATES.house_wash.setup)
   assert.equal(rates.bogus, undefined)
 })
+
+
+test('effort prices preserve dimensions, fence faces and difficult access',()=>{
+ assert.equal(effortLine(DEFAULT_EFFORT_RATES,{service:'windows',quantity:20,unit:'count'}),null,'a perimeter rate cannot price panes')
+ const one=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:1}).priceInclGst
+ const both=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:2}).priceInclGst
+ const hard=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:2,access:'hard'}).priceInclGst
+ assert.equal(one,200);assert.equal(both,400);assert.equal(hard,460)
+})

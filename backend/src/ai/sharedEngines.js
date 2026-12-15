@@ -50,6 +50,7 @@ export function loadEngines(pricingConfig = {}) {
 export function toEngineLines(f) {
   return (f.lines || []).filter((l) => ENGINE_SVC[l.service] && l.quantity > 0).map((l) => ({
     svc: ENGINE_SVC[l.service], qty: l.quantity, storeys: l.service === 'house_wash' ? f.storeys || 1 : undefined,
+    ...(l.service === 'fence' ? { sides: l.sides } : {}),
   }))
 }
 
@@ -93,7 +94,9 @@ export function configuredEstimate(pricingConfig, f, { targetMargin, travel } = 
 export function rateCardLine(pricingConfig, line, f) {
   const { pricing } = loadEngines(pricingConfig)
   const [l] = toEngineLines({ ...f, lines: [line] })
-  return l ? pricing.lineTotal(l) : null
+  const unit = v => ({ 'm²':'m2', sqm:'m2', lm:'m', panes:'count', pane:'count' })[v] || v
+  if (l && line.unit && unit(line.unit) !== unit(pricing.SERVICES[l.svc]?.unit)) return null
+  return l ? pricing.lineTotal(l) * pricing.accessPremiumMult({ access: f.access }) : null
 }
 
 /** Planning-prior parameters from the business's configured productivity rates. */

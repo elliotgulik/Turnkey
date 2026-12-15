@@ -41,6 +41,7 @@ test('a staff-verified fact outranks imagery and the customer; same tier prefers
     { side: 'front', levels: 2, source: 'imagery', provider: 'google_street_view', date: '2024-06', confidence: 0.6 },
     { side: 'front', levels: 2, source: 'staff_verified', provider: 'crew_closeout', date: '2026-12-13', confidence: 1 },
   ])
+  assert.equal(s.verified, false, 'one verified facade does not verify the unseen sides')
   assert.equal(s.elevations.front.source, 'staff_verified'); assert.equal(s.elevations.front.levels, 2)
   const imagery = assembleStoreys([{ side: 'front', levels: 1, source: 'imagery', date: '2019-01', confidence: 0.9 }, { side: 'front', levels: 2, source: 'imagery', date: '2024-06', confidence: 0.6 }])
   assert.equal(imagery.elevations.front.levels, 2)

@@ -178,10 +178,11 @@ export function createQuoteWorkflow(d) {
           })
           let blocking = (a.unknowns || []).filter((u) => u.ask)
           // Business rule (Elliot, 13 Dec 2026): a missing or unusable address is never guessed around.
-          // Ask the customer for it and quote once they answer; everything else may be estimated.
+          // Ask the customer for it and quote once they answer. Other unknowns also need
+          // confirmation unless the caller explicitly requests a labelled rough estimate.
           const noAddress = blocking.find((u) => u.attribute === 'property')
           if (noAddress) { run.checkpoints = { ...run.checkpoints, assess_partial: a }; await askForAddress(noAddress.why || 'Address could not be found'); return }
-          if (blocking.length && inputs().estimate !== false) {
+          if (blocking.length && inputs().estimate === true) {
             // Business rule (13 Dec 2026): when unsure, make a labelled best guess and let the quote say so.
             const est = estimateUnknowns(a.attributes || {}, ctx.requested, { notes: ctx.lead.notes })
             const quantities = Object.fromEntries(ctx.requested.map((svc) => [svc, quantityFor(svc, est.attributes, { ...answersFrom(ctx.lead), ...inputs() })]))
@@ -205,7 +206,7 @@ export function createQuoteWorkflow(d) {
         let q = c().price
         if (!q || q.assessmentAt !== a.at) {
           q = await trace.span('price', async () => {
-            const lines = ctx.requested.map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
+            const lines = ctx.requested.map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, sides:a.quantities?.[s]?.sides, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
             const built = await d.quote.build({ businessId, customerId: ctx.lead.customerId, lines, storeys: a.attributes?.storeys?.value ?? 1, access: a.attributes?.access?.value || 'standard', roofComplexity: a.attributes?.roof_complexity?.value, lat: a.lat, lng: a.lng })
             if (!built.ok) throw Object.assign(new Error(built.reason || 'Quote could not be produced'), { permanent: true })
             return { ...built, pricedAt: iso(), assessmentAt: a.at, pricingBasis: 'businesses.pricing_config at pricedAt via pricing-engine.js / cost-engine.js' }

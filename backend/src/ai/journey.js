@@ -507,6 +507,8 @@ export function createJourneyEngine(deps) {
     data(j).timings = { ...(data(j).timings || {}), assess: { ms: now() - t0, reused, at: iso() } }
     if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
     const unknowns = [...(a.unknowns || [])]
+    if(storeys?.decision?.action==='review')return escalate(j,storeys.decision.why||'Storey evidence needs review',{key:'storeys'})
+    if(storeys?.decision?.action==='ask'&&!unknowns.some(u=>u.attribute==='storeys'))unknowns.push({attribute:'storeys',why:storeys.decision.why,ask:'question',question:STOREY_QUESTION})
     if (unknowns.some((u) => !u.ask)) return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
     const storeyKnown = a.attributes?.storeys?.value >= 1
     if (!storeyKnown && requested.some((s) => STOREY_SENSITIVE.includes(s)) && !unknowns.some((u) => u.attribute === 'storeys')) unknowns.push({ attribute: 'storeys', why: storeys?.decision?.why || 'storeys unknown', ask: 'question', question: STOREY_QUESTION })
@@ -523,7 +525,7 @@ export function createJourneyEngine(deps) {
   async function stepQuote(j) {
     const a = data(j).assessment
     const f = data(j).facts
-    const lines = (data(j).requested || []).map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
+    const lines = (data(j).requested || []).map((s) => ({ service: s, quantity: a.quantities?.[s]?.quantity ?? null, unit: a.quantities?.[s]?.unit, sides:a.quantities?.[s]?.sides, status: a.quantities?.[s]?.status, uncertaintyPct: a.quantities?.[s]?.uncertaintyPct }))
     const storeysKnown = a.attributes?.storeys?.value ?? (Number(f.storeys) >= 1 ? Number(f.storeys) : null)
     if (storeysKnown == null && (data(j).requested || []).some((s) => STOREY_SENSITIVE.includes(s))) return escalate(j, 'Storeys are unknown and the price depends on them; Duet does not assume single storey', { key: 'storeys' })
     const tq = now()
@@ -532,7 +534,7 @@ export function createJourneyEngine(deps) {
     data(j).timings = { ...(data(j).timings || {}), price: { ms: now() - tq, at: iso() } }
     data(j).metrics = { ...(data(j).metrics || {}), quoteReadyAt: iso() }
     if (!q.ok) return escalate(j, q.reason || 'Quote could not be produced automatically', { key: 'quote', kind: 'pricing_anomaly', quote: q })
-    const esc = []
+    const esc = [...(q.escalations || [])]
     if (q.belowMinimum) esc.push('below_minimum_margin')
     if ((data(j).requested || []).includes('commercial')) esc.push('commercial')
     const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null

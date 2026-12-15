@@ -262,7 +262,13 @@ test('ServiceM8 lines become ex-GST pricing records without personal data', () =
   const job = { uuid: 'j1', status: 'Completed', quote_date: '2026-11-22 17:35:38', lat: -36.8890404, lng: 174.76283, job_address: '2 Example Road', company_name: 'Someone' }
   const recs = pricingRecordsForJob(job, [{ uuid: 'm1', name: 'Housewash', description: 'Softwash on house', quantity: 1, price: 400 }, { uuid: 'm2', name: '007', description: 'Deck Softwash', quantity: 1, price: 580 }])
   assert.equal(recs.length, 2)
-  assert.equal(recs[0].target.priceExGst, 347.83)
+  assert.equal(recs[0].target.priceExGst, 400)
+  assert.equal(recs[0].features.priceBasis, 'servicem8_price_ex_tax_v2')
+  for (const inclusive of [0, 1]) {
+    const [line] = pricingRecordsForJob(job, [{ name: 'Housewash', price: 500, quantity: 2, displayed_amount: 575, displayed_amount_is_tax_inclusive: inclusive }])
+    assert.equal(line.target.priceExGst, 1000, 'price is ex-tax regardless of display mode')
+    assert.equal(line.features.quantityVerified, false)
+  }
   assert.equal(recs[1].service, 'deck')
   assert.equal(recs[0].features.quantity, null)
   assert.equal(recs[0].features.lat, -36.89)

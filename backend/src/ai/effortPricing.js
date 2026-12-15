@@ -38,31 +38,33 @@ export function effortRates(pricingConfig) {
 }
 
 /** Price one measured line, incl. GST, or null when the service has no effort rate. */
-export function effortLine(rates, { service, quantity, storeys = 1 }) {
+export function effortLine(rates, { service, quantity, unit, sides = 1, access = 'standard', storeys = 1 }) {
   const r = rates[service]
-  if (!r || !(quantity > 0)) return null
+  if (!r || !(quantity > 0) || (unit && unit !== r.unit)) return null
   const sf = r.storeyFactor ** Math.max(0, (Number(storeys) || 1) - 1)
-  const raw = r.setup + r.rate * quantity * sf
+  const faces = service === 'fence' && Number(sides) === 2 ? 2 : 1
+  const accessMult = ['hard', 'difficult', 'steep'].includes(access) ? 1.15 : 1
+  const raw = (r.setup + r.rate * quantity * sf * faces) * accessMult
   const priceInclGst = Math.round(Math.max(r.min, raw))
-  return { priceInclGst, basis: `$${r.setup} setup + $${r.rate}/${r.unit} × ${quantity} ${r.unit}${sf !== 1 ? ` × ${sf.toFixed(2)} (${storeys} storeys)` : ''}${raw < r.min ? `, minimum $${r.min}` : ''}` }
+  return { priceInclGst, basis: `$${r.setup} setup + $${r.rate}/${r.unit} × ${quantity} ${r.unit}${sf !== 1 ? ` × ${sf.toFixed(2)} (${storeys} storeys)` : ''}${faces > 1 ? ` × ${faces} fence faces` : ''}${accessMult !== 1 ? ` × ${accessMult} access` : ''}${raw < r.min ? `, minimum $${r.min}` : ''}` }
 }
 
 /**
  * Price a job from measured lines. Returns the line prices, the package
  * discount Nova offers for multi-service jobs, and the customer total.
  */
-export function effortQuote(rates, { lines, storeys = 1, applyPackageDiscount = true }) {
+export function effortQuote(rates, { lines, storeys = 1, access = 'standard', applyPackageDiscount = true, priceLine = null }) {
   const priced = []
   const unpriced = []
   for (const l of lines) {
-    const e = effortLine(rates, { service: l.service, quantity: l.quantity, storeys })
+    const e = priceLine ? priceLine(l) : effortLine(rates, { ...l, storeys, access })
     if (e) priced.push({ ...l, listInclGst: e.priceInclGst, basis: e.basis })
     else unpriced.push(l.service)
   }
   const distinct = new Set(priced.map((l) => l.service)).size
   const discountRate = applyPackageDiscount ? (PACKAGE_DISCOUNT.find(([n]) => distinct >= n)?.[1] ?? 0) : 0
   const listTotal = priced.reduce((t, l) => t + l.listInclGst, 0)
-  const customerTotal = Math.max(priced.length ? CALLOUT_MIN_INCL_GST : 0, Math.round(listTotal * (1 - discountRate)))
+  const customerTotal = Math.max(priced.length ? CALLOUT_MIN_INCL_GST : 0, Math.ceil(listTotal * (1 - discountRate) - 1e-9))
   // Lines are their share of the discounted total, so they always add up to it.
   const out = priced.map((l) => ({ ...l, priceInclGst: Math.round(l.listInclGst * (1 - discountRate)) }))
   const diff = customerTotal - out.reduce((t, l) => t + l.priceInclGst, 0)

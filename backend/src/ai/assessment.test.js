@@ -130,3 +130,18 @@ test('validation scoring and verdicts separate demonstrated from insufficient', 
   const impact = await impactOnQuote(async (q) => ({ ok: true, customerTotalInclGst: 10 * (q.perimeter_m?.value ?? q.perimeter_m), duration: { elapsedMin: 3 * (q.perimeter_m?.value ?? q.perimeter_m) } }), [{ propertyType: 't', truthQuantities: { perimeter_m: 40 }, predictedQuantities: { perimeter_m: 44 } }])
   assert.equal(impact.rows[0].priceErrPct, 10)
 })
+
+
+test('a smaller building containing the address pin wins over a larger neighbouring roof', async () => {
+  const neighbour = RECT.map(([x,y]) => [LNG + (x-LNG)*2 + dLng*2, LAT + (y-LAT)*2])
+  const assessor = createAssessor({linz:fakeLinz({buildings:[neighbour,RECT]})})
+  const result = await assessor.run({businessId:'b',address:'12 Example Street, Takapuna',requested:['house_wash']})
+  assert.equal(result.attributes.footprint_m2.evidence.buildingId,'b1')
+  assert.ok(result.unknowns.some(u=>u.attribute==='building_scope'))
+})
+test('a measured fence length does not silently assume one face', () => {
+  const q=quantityFor('fence',{fence_m:{value:20,status:'measured',source:'site_visit'}})
+  assert.equal(q.attribute,'fence_sides');assert.equal(q.ask,'question')
+  const both=quantityFor('fence',{fence_m:{value:20,status:'measured'},fence_sides:{value:2}})
+  assert.equal(both.sides,2);assert.equal(both.ask,undefined)
+})

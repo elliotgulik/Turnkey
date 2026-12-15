@@ -18,7 +18,6 @@ const siteKey = (id) => (id ? createHash('sha256').update('duet-site:' + String(
 import { classifyLine } from './serviceTaxonomy.js'
 import { nzDateString } from './scheduling.js'
 
-const GST = 1.15
 const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : null)
 const ts = (v) => {
   if (!v || String(v).startsWith('0000')) return null
@@ -45,10 +44,11 @@ export function pricingRecordsForJob(job, materials) {
     const text = `${m.name || ''} ${m.description || ''}`.trim()
     const cls = classifyLine(text)
     const qty = n(m.quantity) ?? 1
-    const unitIncl = n(m.price)
-    if (unitIncl == null || unitIncl <= 0) continue
-    // ServiceM8 prices here are GST inclusive (15% GST on Income).
-    const priceExGst = Math.round(((unitIncl * qty) / GST) * 100) / 100
+    const unitExGst = n(m.price)
+    if (unitExGst == null || unitExGst <= 0 || !(qty > 0)) continue
+    // ServiceM8 jobmaterial.price is the unit price EXCLUDING tax.
+    // displayed_amount may include tax; it must not change the price field basis.
+    const priceExGst = Math.round(unitExGst * qty * 100) / 100
     const flags = []
     if (hasDiscount) flags.push('discounted')
     if (cls.needsReview) flags.push('service_unclear')
@@ -58,7 +58,9 @@ export function pricingRecordsForJob(job, materials) {
       dataset: 'pricing', source: 'servicem8', source_ref: `${job.uuid}:${m.uuid || records.length}`,
       occurred_at: new Date(occurredAt).toISOString(), service: cls.service === 'unknown' ? 'other' : cls.service,
       features: {
+        priceBasis: 'servicem8_price_ex_tax_v2', quantityVerified: false,
         service: cls.service, quantity: measured ? qty : null, unit: measured ? null : 'lump', serviceCount,
+        siteKey: siteKey(job.company_uuid || job.uuid),
         month: new Date(occurredAt).getUTCMonth() + 1, lat: coarse(n(job.lat)), lng: coarse(n(job.lng)),
       },
       target: { priceExGst, accepted: acceptanceFromStatus(job) },

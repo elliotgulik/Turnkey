@@ -201,9 +201,9 @@ test('partial failures are reported as what they are: queued is not verified, di
   assert.equal(m.transfer.verified, false)
 })
 
-test('services nobody can measure from above stop for a person: windows ask for a pane count, the measurable line is not guessed around', async () => {
+test('default accuracy mode asks for missing panes instead of inventing them', async () => {
   const h = harness({ providers: { levels: 2 }, services: [{ service_id: 'housewash' }, { name: 'Exterior Window Clean' }] })
-  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', inputs: { estimate: false }, wait: true })
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
   assert.equal(out.status, 'needs_input')
   assert.deepEqual(out.needs.items.map((i) => i.attribute), ['windows_count'])
   assert.equal(h.builds.length, 0)
@@ -212,9 +212,9 @@ test('services nobody can measure from above stop for a person: windows ask for 
   assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').quantity, 18)
 })
 
-test('default: unsure means a labelled best guess, and the quote says it is a rough estimate to be confirmed on the day', async () => {
+test('explicit rough-estimate mode labels guesses and never caches them as measurements', async () => {
   const h = harness({ services: [{ service_id: 'housewash' }, { name: 'Exterior Window Clean' }] })
-  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', wait: true })
+  const out = await h.wf.start({ businessId: 'biz', jobId: 'job1', inputs:{estimate:true}, wait: true })
   assert.equal(out.status, 'succeeded', out.error)
   assert.equal(out.assessment.storeys, 2, 'storeys read from the enquiry text')
   assert.equal(h.builds[0].lines.find((l) => l.service === 'windows').quantity, 20)
@@ -260,6 +260,7 @@ test('property cache: canonical keys, suitability rules and invalidation', async
   const saved = await cache.save({ businessId: 'b', key: 'k', address: 'a', assessment, measurementSource: 'osm_overpass', imageryDate: '2024-01-01', evidenceHash: 'h1', confidence: 0.9, scope: ['house_wash'] })
   assert.equal(saved.quantities.house_wash.priceInclGst, undefined, 'prices are stripped before caching')
   assert.equal((await cache.findReusable({ businessId: 'b', key: 'k', requested: ['house_wash'] })).hit, true)
+  assert.equal(cache.unsuitable({ ...saved, quantities: { house_wash: { quantity: 60, status: 'estimated' } } }, { requested: ['house_wash'] }), 'no measured quantity for house_wash')
   assert.equal((await cache.findReusable({ businessId: 'b', key: 'k', requested: ['house_wash', 'driveway'] })).reason, 'no measured quantity for driveway')
   assert.equal((await cache.findReusable({ businessId: 'b', key: 'k', requested: ['house_wash'], evidenceHash: 'h2' })).reason, 'evidence changed')
   t += 400 * 86400000

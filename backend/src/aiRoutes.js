@@ -7,7 +7,9 @@
 import { AUTOMATIONS, AUTOMATION_KEYS, MODES, DEFAULT_RULES, decide } from './ai/automationPolicy.js'
 import { resolveCostSettings, estimateJobCost, buildQuote, checkManualPrice } from './ai/quoteEngine.js'
 import { predictJob, priorModel, trainDuration, compareOutcome } from './ai/durationModel.js'
-import { fitPricing, estimateLine, comparables, acceptanceByBand, likelihoodFor } from './ai/pricingModel.js'
+import { fitPricing, comparables, acceptanceByBand, likelihoodFor } from './ai/pricingModel.js'
+import { effortRates, effortLine } from './ai/effortPricing.js'
+import { selectPricingEvidence, normaliseAccess, hasKnownPriceBasis, pricingUnit } from './ai/pricingEvidence.js'
 import { pricingRecordsForJob, durationRecordForJob, durationRecordsFromWorkLogs, qualityReport } from './ai/historicalImport.js'
 import { createEmailAssistant } from './ai/emailAssistant.js'
 import { SERVICES, isKnownService } from './ai/serviceTaxonomy.js'
@@ -102,7 +104,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     return priorModel(p.rates, p.setupMin, p.baseCrew)
   }
   async function pricingRecords(businessId) {
-    return (await pageAll(() => db.from('ml_training_records').select('source_ref,occurred_at,service,features,target,reliability,quality_flags,review_status')
+    return (await pageAll(() => db.from('ml_training_records').select('source,source_ref,occurred_at,service,features,target,reliability,quality_flags,review_status')
       .eq('business_id', businessId).eq('dataset', 'pricing').order('occurred_at')))
       .map((r) => ({ ...r, occurredAt: r.occurred_at }))
   }
@@ -115,11 +117,12 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       if (!isKnownService(l.service)) throw fail(`Unknown service: ${String(l.service).slice(0, 40)}`)
       const q = l.quantity == null || l.quantity === '' ? null : Number(l.quantity)
       if (q != null && !(q >= 0 && q < 100000)) throw fail('Quantities must be positive numbers')
-      return { service: l.service, quantity: q, label: SERVICES[l.service].label }
+      if(l.sides != null && ![1,2].includes(Number(l.sides)))throw fail('Fence sides must be 1 or 2')
+      return { service: l.service, quantity: q, unit: l.unit || null, ...(l.sides != null ? { sides: Number(l.sides) } : {}), label: SERVICES[l.service].label }
     })
     const storeys = body.storeys == null ? 1 : Math.round(Number(body.storeys))
     if (!(storeys >= 1 && storeys <= 6)) throw fail('Storeys must be 1 to 6')
-    const access = ['easy', 'standard', 'hard'].includes(body.access) ? body.access : 'standard'
+    const access = normaliseAccess(body.access)
     const crew = Math.max(1, Math.min(6, Math.round(Number(body.crew) || 2)))
     return { lines: clean, storeys, access, crew, roofComplexity: body.roofComplexity || null }
   }
@@ -135,14 +138,18 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     const configured = configuredEstimate(config, { ...f, lines: f.lines.map((l) => ({ ...l, quantity: l.quantity ?? 0 })) }, { targetMargin: target, travel: Number.isFinite(body.travelKm) ? { km: body.travelKm } : null })
     const duration = predictJob(model, { ...f, lines: f.lines.map((l) => ({ ...l, quantity: l.quantity ?? 0 })) })
     if (f.lines.some((l) => l.quantity == null)) duration.factors.unshift('Some services have no measurement: duration is a minimum, not a full estimate')
-    const records = await pricingRecords(businessId)
+    const records = (await pricingRecords(businessId)).filter(r => hasKnownPriceBasis(r) && r.features?.trainingPermitted !== false)
     const pModel = fitPricing(records, { now: now(), marginFloor: null })
-    const estimates = f.lines.map((l) => {
-      const e = estimateLine(pModel, l)
-      if (e.estimateExGst != null || !(l.quantity > 0)) return e
-      // No reliable history: fall back to the configured rate card, clearly labelled.
-      const lineCard = rateCardLine(config, l, f)
-      return lineCard ? { ...e, estimateExGst: Math.round((lineCard / 1.15) * 100) / 100, low: null, high: null, confidence: 'low', basis: 'configured rate card (pricing-engine.js), no comparable history' } : e
+    const rates = effortRates(config)
+    const effort = (l, features) => effortLine(rates, { ...features, ...l, unit: pricingUnit(l.service, l.unit) })
+    const baseline = (l, features) => effort(l, features)?.priceInclGst ?? rateCardLine(config, l, features)
+    const estimates = f.lines.map(line => {
+      const selected = selectPricingEvidence({ records, line, features: f, now: now(), rateCard: baseline })
+      if (selected.selection === 'configured_rate_card' && effort(line, f)) {
+        selected.selection = 'calibrated_effort_rates'
+        selected.basis = 'Owner-calibrated size and effort rates; not yet independently validated'
+      }
+      return selected
     })
     const cost = estimateJobCost({ lines: f.lines, labourMinutes: duration.labourMin, crew: duration.crew, ownerCrew: body.ownerCrew ?? 1, travelKm: body.travelKm, chemicals: configured.breakdown.chemicals, unsetChemicals: configured.unsetChemicals }, settings)
     const quote = buildQuote({
@@ -174,6 +181,25 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     await db.from('ml_predictions').insert({ business_id: req.businessId, model_kind: 'duration', model_version_id: out.duration.modelVersion ? (await activeModel(req.businessId, 'duration'))?.id : null, quote_ref: req.body?.quoteRef || null, inputs: out.inputs, prediction: out.duration })
     await log(req.businessId, { automation: 'quote_generation', stage: 'quote_generated', outcome: 'success', actor: req.userId, summary: `Recommended $${out.quote.recommendedExGst} ex GST (minimum $${out.quote.minimumExGst})`, detail: { quoteRef: req.body?.quoteRef || null, recommendedExGst: out.quote.recommendedExGst, confidence: out.pricingConfidence } })
     return out
+  }))
+
+  app.get(`${base}/quote/accuracy`, ...guard, route(async (req) => {
+    const records = await pricingRecords(req.businessId)
+    const services = {}
+    for(const r of records){
+      const f=r.features||{},s=r.service||f.service
+      const b=services[s]||= { records:0, measured:0, missingQuantity:0, missingUnit:0, missingStoreys:0, missingAccess:0, missingPropertyGroup:0, unverifiedQuantity:0, legacyTaxBasis:0 }
+      if(f.quantityVerified!==true)b.unverifiedQuantity++
+      if(!hasKnownPriceBasis(r))b.legacyTaxBasis++
+      b.records++;if(f.quantity>0)b.measured++;else b.missingQuantity++
+      if(!f.unit||f.unit==='lump')b.missingUnit++
+      if(!(f.storeys>=1))b.missingStoreys++
+      if(!f.access)b.missingAccess++
+      if(!f.siteKey)b.missingPropertyGroup++
+    }
+    return { policy:'calibrated_size_rates_until_independent_validation',services,
+      learnedModelRequirement:{minTrainingProperties:8,minEvaluationProperties:8,maxP90ErrorPct:20,minImprovementPct:10},
+      note:'Counts describe available labels, not demonstrated accuracy. Historical lump sums do not establish a property-size rate.' }
   }))
 
   app.post(`${base}/duration/predict`, ...guard, route(async (req) => {

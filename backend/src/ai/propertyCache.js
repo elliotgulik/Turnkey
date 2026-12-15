@@ -53,7 +53,7 @@ export function createPropertyCache({ db, now = () => Date.now() }) {
     if (ageDays > maxAge) return `older than ${maxAge} days`
     if (fresh && row.evidence_hash && fresh !== row.evidence_hash) return 'evidence changed'
     const q = row.quantities || {}
-    const missing = requested.filter((s) => !q[s] || q[s].quantity == null || q[s].status === 'unknown')
+    const missing = requested.filter((s) => !q[s] || q[s].quantity == null || !['measured', 'inferred', 'customer_reported'].includes(q[s].status))
     if (missing.length) return `no measured quantity for ${missing.join(', ')}`
     const storeys = row.attributes?.storeys
     if (requested.some((s) => STOREY_SERVICES.includes(s)) && (!storeys || storeys.status === 'unknown')) return 'storeys unknown'
