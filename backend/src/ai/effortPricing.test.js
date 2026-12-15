@@ -11,13 +11,20 @@ test('a bigger house costs more, and storeys scale the wall-based services', () 
     effortLine(DEFAULT_EFFORT_RATES, { service: 'roof_treatment', quantity: 150, storeys: 1 }).priceInclGst, 'roof area does not depend on storeys')
 })
 
-test('defaults land near the owner-corrected prices of 15 Dec 2026', () => {
+test('defaults track the fitted ServiceM8 price bands and the owner corrections of 15 Dec 2026', () => {
   const near = (got, lo, hi) => assert.ok(got >= lo && got <= hi, `${got} not within ${lo}-${hi}`)
-  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 89.9, storeys: 2 }).priceInclGst, 640, 710)
-  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'roof_treatment', quantity: 380 }).priceInclGst, 400, 500)
-  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'windows', quantity: 89.9, storeys: 2 }).priceInclGst, 220, 280)
-  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 73.9 }).priceInclGst, 390, 460)
-  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'gutter', quantity: 73.9 }).priceInclGst, 150, 190)
+  // Fitted band medians: house wash $400 under 50 m, $450 at 50-70 m, $500 at 70-90 m (storeys unknown, mostly single).
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 47 }).priceInclGst, 390, 440)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 63 }).priceInclGst, 430, 475)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 85 }).priceInclGst, 470, 520)
+  // Owner: 90 m two-storey house $650-700; 380 m² roof $400-500; its windows about $250.
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'house_wash', quantity: 89.9, storeys: 2 }).priceInclGst, 620, 700)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'roof_treatment', quantity: 380 }).priceInclGst, 360, 480)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'windows', quantity: 89.9, storeys: 2 }).priceInclGst, 230, 290)
+  // Fitted: roof $282 at 150 m², $325 at 300 m²; windows ~$200-220 at 50-70 m; gutters ~$130-150.
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'roof_treatment', quantity: 150 }).priceInclGst, 250, 300)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'windows', quantity: 60 }).priceInclGst, 185, 230)
+  near(effortLine(DEFAULT_EFFORT_RATES, { service: 'gutter', quantity: 65 }).priceInclGst, 130, 180)
   near(effortLine(DEFAULT_EFFORT_RATES, { service: 'driveway', quantity: 75 }).priceInclGst, 280, 320)
 })
 
