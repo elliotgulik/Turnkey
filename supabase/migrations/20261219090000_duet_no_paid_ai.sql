@@ -3,7 +3,7 @@
 
 create table if not exists public.ai_message_templates (
   id uuid primary key default gen_random_uuid(),
-  business_id uuid not null references public.businesses(id) on delete cascade,
+  business_id text not null references public.businesses(id) on delete cascade,
   kind text not null check (kind in ('acknowledgement','questions','nudge','quote','slots','confirmation','reschedule','intake_link')),
   subject text not null,
   body text not null,
@@ -27,7 +27,7 @@ create policy ai_tenant_read on public.ai_message_templates for select to authen
 -- single-use and bound to one journey.
 create table if not exists public.ai_clarifications (
   token text primary key,
-  business_id uuid not null references public.businesses(id) on delete cascade,
+  business_id text not null references public.businesses(id) on delete cascade,
   journey_id uuid not null references public.ai_journeys(id) on delete cascade,
   purpose text not null check (purpose in ('details','slots')),
   fields jsonb not null default '[]'::jsonb,
