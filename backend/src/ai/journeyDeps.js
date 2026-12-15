@@ -185,10 +185,15 @@ export function createJourneyDeps(o) {
       const total = q.recommendedExGst || 1
       const lineUnc = measured.map((l, i) => ({ w: (r.historical.estimates[i]?.estimateExGst ?? total / measured.length) / total, pct: l.uncertaintyPct ?? 0 }))
       const uncertaintyPct = Math.round(Math.sqrt(lineUnc.reduce((t, x) => t + (x.w * x.pct) ** 2, 0)) * 10) / 10
-      const lines = measured.map((l, i) => ({ ...l, label: LABEL[l.service] || l.service, priceInclGst: Math.round((r.historical.estimates[i]?.estimateExGst ?? total / measured.length) * (1 - q.packageDiscountRate) * 1.15) }))
+      // Each line is its share of the recommended total, weighted by what this service has historically
+      // cost relative to the others, so the lines always sum to the price the customer is quoted.
+      const weights = measured.map((l, i) => Math.max(0, r.historical.estimates[i]?.estimateExGst ?? 0))
+      const wsum = weights.reduce((t, w) => t + w, 0)
+      const customerTotal = Math.round(q.customerTotalInclGst)
+      const lines = measured.map((l, i) => ({ ...l, label: LABEL[l.service] || l.service, historicalExGst: r.historical.estimates[i]?.estimateExGst ?? null, priceInclGst: Math.round(customerTotal * (wsum > 0 ? weights[i] / wsum : 1 / measured.length)) }))
       // Keep the lines summing to the customer total (rounding).
       const diff = Math.round(q.customerTotalInclGst) - lines.reduce((t, l) => t + l.priceInclGst, 0)
-      if (lines.length && Math.abs(diff) <= lines.length * 2) lines[lines.length - 1].priceInclGst += diff
+      if (lines.length) lines[lines.length - 1].priceInclGst += diff
       const unmeasured = p.lines.filter((l) => l.quantity == null).map((l) => l.service)
       return {
         ok: true, fingerprint: `${measured.map((l) => `${l.service}:${l.quantity}`).join('|')}:${q.customerTotalInclGst}`,

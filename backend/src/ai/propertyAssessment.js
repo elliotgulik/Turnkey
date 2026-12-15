@@ -61,7 +61,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
       // The geocoder only runs when LINZ is not the source: unset, or failing (a bad key, an outage). LINZ answers are authoritative when present.
       const linzUsable = linzFound && !linzFound.error
       const geoFound = !linzUsable && geocoder && p.hint?.lat == null ? await limit(() => geocoder.geocode(p.address)).catch(() => []) : null
-      if (linzFound?.error) { providersTried.push(`linz_addresses:error`); console.warn('[assess] LINZ address lookup failed:', linzFound.error); linzFound = null }
+      if (linzFound?.error) { providersTried.push(`linz_addresses:error (${linzFound.error.slice(0, 120)})`); console.warn('[assess] LINZ address lookup failed:', linzFound.error); linzFound = null }
       if (linzFound) {
         providersTried.push('linz_addresses')
         const found = linzFound
@@ -91,7 +91,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
         } else if (precise.length > 1) propertyMatch = { ambiguous: true, confidence: 0.3, reason: `${precise.length} geocoder matches`, candidates: precise.map((g) => g.full) }
         else propertyMatch = { ambiguous: true, confidence: 0, reason: 'Address not found by the geocoder' }
       }
-      if (providersTried.includes('linz_addresses:error') && propertyMatch.ambiguous) propertyMatch.reason = `LINZ lookup failed; ${propertyMatch.reason}`
+      if (providersTried.some((t) => t.startsWith('linz_addresses:error')) && propertyMatch.ambiguous) propertyMatch.reason = `LINZ lookup failed; ${propertyMatch.reason}`
     }
     if (propertyMatch.ambiguous) return { attributes, quantities: {}, unknowns, lat, lng, sources: [...sources], propertyMatch, assessmentId: null, providersTried }
 
