@@ -400,10 +400,11 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       }
       // One row per (dataset, source, source_ref): a repeated key inside one upsert chunk is a Postgres error.
       const unique = [...new Map(records.map((r) => [`${r.dataset}|${r.source}|${r.source_ref}`, r])).values()]
+      // Upsert keeps staff corrections: corrected rows are skipped. Read them once; an in() list of
+      // hundreds of refs makes a URL the API gateway rejects with a bare 400.
+      const corrected = new Set((await pageAll(() => db.from('ml_training_records').select('source,source_ref').eq('business_id', businessId).not('corrected_at', 'is', null))).map((r) => r.source + r.source_ref))
       for (let i = 0; i < unique.length; i += 500) {
-        // Upsert keeps staff corrections: corrected rows are skipped below.
         const chunk = unique.slice(i, i + 500).map((r) => ({ business_id: businessId, ...r }))
-        const corrected = new Set((await unwrap(db.from('ml_training_records').select('source,source_ref').eq('business_id', businessId).not('corrected_at', 'is', null).in('source_ref', chunk.map((r) => r.source_ref)))).map((r) => r.source + r.source_ref))
         const rows = chunk.filter((r) => !corrected.has(r.source + r.source_ref))
         if (rows.length) await unwrap(db.from('ml_training_records').upsert(rows, { onConflict: 'business_id,dataset,source,source_ref' }))
       }
