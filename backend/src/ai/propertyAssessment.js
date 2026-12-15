@@ -57,11 +57,11 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
     if (!linzOn && !geocoder && !p.hint?.lat) {
       propertyMatch = { ambiguous: false, confidence: 0, reason: 'LINZ_API_KEY not configured: no outline data' }
     } else if (p.address) {
-      const [linzFound, geoFound] = await Promise.all([
-        linzOn ? limit(() => linz.findAddress(p.address)).catch(() => ({ candidates: [], parsed: null })) : null,
-        // The geocoder only runs when it is the sole source: LINZ answers are authoritative when present.
-        !linzOn && geocoder && p.hint?.lat == null ? limit(() => geocoder.geocode(p.address)).catch(() => []) : null,
-      ])
+      let linzFound = linzOn ? await limit(() => linz.findAddress(p.address)).catch((e) => ({ candidates: [], parsed: null, error: String(e?.message || e).slice(0, 200) })) : null
+      // The geocoder only runs when LINZ is not the source: unset, or failing (a bad key, an outage). LINZ answers are authoritative when present.
+      const linzUsable = linzFound && !linzFound.error
+      const geoFound = !linzUsable && geocoder && p.hint?.lat == null ? await limit(() => geocoder.geocode(p.address)).catch(() => []) : null
+      if (linzFound?.error) { providersTried.push(`linz_addresses:error`); console.warn('[assess] LINZ address lookup failed:', linzFound.error); linzFound = null }
       if (linzFound) {
         providersTried.push('linz_addresses')
         const found = linzFound
@@ -91,6 +91,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
         } else if (precise.length > 1) propertyMatch = { ambiguous: true, confidence: 0.3, reason: `${precise.length} geocoder matches`, candidates: precise.map((g) => g.full) }
         else propertyMatch = { ambiguous: true, confidence: 0, reason: 'Address not found by the geocoder' }
       }
+      if (providersTried.includes('linz_addresses:error') && propertyMatch.ambiguous) propertyMatch.reason = `LINZ lookup failed; ${propertyMatch.reason}`
     }
     if (propertyMatch.ambiguous) return { attributes, quantities: {}, unknowns, lat, lng, sources: [...sources], propertyMatch, assessmentId: null, providersTried }
 
