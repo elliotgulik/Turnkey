@@ -12,6 +12,10 @@ import { createAssessor, SERVICE_TOLERANCE_PCT } from './propertyAssessment.js'
 import { createArcgisOutlines, createOverpassOutlines, createNominatimGeocoder } from './outlineProviders.js'
 import { createPropertyCache, propertyKey } from './propertyCache.js'
 import { createStoreyAssessor, createStreetViewProvider } from './storeys.js'
+import { createAiProvider } from './aiProvider.js'
+import { createTemplateComposer } from './templates.js'
+import { deterministicTriage } from './deterministicTriage.js'
+import { createClarifications } from './clarifications.js'
 import { createQuoteWorkflow, runContext } from './quoteWorkflow.js'
 import { createTracedFetch, createRateLimiter } from './concurrency.js'
 import { createValidation } from './validation.js'
@@ -44,16 +48,19 @@ export function createJourneyDeps(o) {
     'data.linz.govt.nz': createRateLimiter({ perSecond: 8, concurrent: 4, now }),
   } })
   const linz = o.linz || createLinz({ fetchImpl })
-  const vision = o.vision || (assistant.describeProperty ? { describeProperty: assistant.describeProperty } : null)
+  // Paid inference is opt-in (DUET_AI_PROVIDER). Off means every routine step runs on deterministic code and templates.
+  const ai = o.ai || createAiProvider({ assistant: assistant || null, now })
+  const vision = o.vision !== undefined ? o.vision : (ai.enabled('imagery') ? { describeProperty: ai.describeProperty } : null)
   const validation = createValidation({ db, assessor: null, now })
   const outlines = o.outlines || [createArcgisOutlines({ fetchImpl }), createOverpassOutlines({ fetchImpl })]
   const geocoder = o.geocoder === undefined ? createNominatimGeocoder({ fetchImpl }) : o.geocoder
   const assessor = createAssessor({ db, linz, vision, now, validation, outlines, geocoder })
   const cache = { ...createPropertyCache({ db, now }), key: propertyKey }
   const streetView = o.streetView === undefined ? createStreetViewProvider({ fetchImpl }) : o.streetView
-  const storeys = o.storeys || createStoreyAssessor({ streetView, vision: assistant.describeElevation ? assistant : null, now })
+  const storeys = o.storeys || createStoreyAssessor({ streetView, vision: ai.enabled('imagery') ? ai : null, now })
   validation.assessor = assessor
   const records = createRecords({ db, frontendOrigin: o.frontendOrigin, now })
+  const clarify = o.clarify || createClarifications({ db, now, publicOrigin: o.frontendOrigin })
   const outbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
   const booking = o.booking || createBookingWriter({ db, sm8: o.salesPlatform, now })
   // TurnKey's own ServiceM8 transfer (queueHandoff/handoffStatus on the sales platform), never a parallel export.
@@ -109,7 +116,7 @@ export function createJourneyDeps(o) {
     const d = j.data || {}
     const customer = j.customer_id ? await unwrap(db.from('customers').select('id,name,address').eq('business_id', j.business_id).eq('id', j.customer_id).maybeSingle()) : null
     const thread = email.thread_id ? await unwrap(db.from('emails').select('direction,sent_at,body_text,snippet').eq('business_id', j.business_id).eq('thread_id', email.thread_id).lt('sent_at', email.sent_at).order('sent_at').limit(10)) : []
-    const t = await assistant.triage({
+    const t = !ai.enabled('triage') ? deterministicTriage({ subject: email.subject || '', bodyText: email.body_text || email.snippet || '', journey: { state: j.state } }) : await ai.triage({
       subject: email.subject || '', from: email.from_address || '', bodyText: email.body_text || email.snippet || '',
       thread: thread.map((m) => ({ direction: m.direction, sentAt: m.sent_at, text: m.body_text || m.snippet || '' })), customer,
       journey: { state: j.state, askedQuestions: (d.questions?.asked || []).map((q) => q.question || q.key), offeredSlots: (d.slots?.offered || []).map((s) => ({ option: s.option, label: s.label })), quoteTotalInclGst: d.quote?.customerTotalInclGst, requestedServices: d.requested || [] },
@@ -120,7 +127,9 @@ export function createJourneyDeps(o) {
   }
 
   // ---------- compose ----------
+  const templates = o.templates || createTemplateComposer({ db, senderName, labels: LABEL, prepInstructions })
   async function compose(j, kind, ctx) {
+    if (!ai.enabled('compose')) return templates.compose(j, kind, ctx)
     const d = j.data || {}
     const first = (d.facts?.name || '').split(' ')[0] || null
     const sender = await senderName(j.business_id)
@@ -157,7 +166,7 @@ export function createJourneyDeps(o) {
         facts = base; instructions = String(ctx.instructions || 'Reply helpfully using only the facts.')
     }
     const styleExamples = await o.styleExamples?.(j.business_id).catch(() => []) || []
-    const r = await assistant.compose({ kind, senderName: sender, customerFirstName: first, facts, instructions, subject: d.subject || null, styleExamples })
+    const r = await ai.compose({ kind, senderName: sender, customerFirstName: first, facts, instructions, subject: d.subject || null, styleExamples })
     await recordSpend(j.business_id, 'compose', r.usage, r.model, j.id).catch(() => {})
     return r
   }
@@ -197,6 +206,12 @@ export function createJourneyDeps(o) {
 
   // ---------- slots ----------
   const slots = {
+    /** Re-check the forecast for one chosen slot right before booking. unknown:true means it could not be checked. */
+    async weatherForSlot({ businessId, lat, lng, slot }) {
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { unknown: true, reason: 'no coordinates' }
+      const wx = await weatherFor(businessId)
+      return wx.forDate(lat, lng, nzDateString(new Date(slot.startUtc)))
+    },
     async find(p) {
       const staffRows = await unwrap(db.from('ai_staff_profiles').select('*').eq('business_id', p.businessId).eq('active', true))
       if (!staffRows.length) return { slots: [], rejected: { crew: 1 }, horizonDays: 14, reason: 'No crew profiles' }
@@ -223,7 +238,7 @@ export function createJourneyDeps(o) {
   const workflow = o.workflow || createQuoteWorkflow({ db, now, assess: assessor, cache, quote, records: { createQuote: records.createQuote }, handoff, readList: o.salesPlatform?.readList, settingsMap })
 
   return {
-    store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView,
+    store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView, ai, templates, clarify,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
     email: outbound, slots, booking, validation, assessor, linz, outbound,

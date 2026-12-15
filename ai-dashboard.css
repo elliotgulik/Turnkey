@@ -108,3 +108,7 @@
 .ops-pill-succeeded{border-color:var(--tk-signal,#0f7d6b);color:var(--tk-signal,#0f7d6b)}
 .ops-pill-failed{border-color:var(--tk-alert);color:var(--tk-alert)}
 .ops-pill-running{border-color:var(--tk-ink)}
+.ops-tpl{border-top:1px solid var(--tk-rule);padding:var(--tk-space-2) 0}
+.ops-tpl summary{cursor:pointer;font-weight:600}
+.ops-tpl label{display:grid;gap:4px;margin:var(--tk-space-2) 0;font-size:var(--tk-size-2)}
+.ops-tpl input,.ops-tpl textarea{font:inherit;padding:var(--tk-space-1) var(--tk-space-2);border:1px solid var(--tk-rule);border-radius:6px;width:100%;box-sizing:border-box}

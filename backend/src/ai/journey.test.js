@@ -441,3 +441,91 @@ test('a driveway-only enquiry does not wait on storeys', async () => {
   const { journey } = await h.engine.onInboundLead('biz', { id: 'job-dw', email: 'd@example.com', name: 'Dee', address: '5 Test Road, Howick', requested: ['driveway'] })
   assert.equal(journey.state, 'quote_sent')
 })
+
+// ---------- no paid AI: templates, secure forms, deterministic reading (15 Dec 2026) ----------
+import { createTemplateComposer as _tplComposer } from './templates.js'
+import { deterministicTriage as _detTriage } from './deterministicTriage.js'
+function noAi(h) {
+  const tpl = _tplComposer({ db: null, senderName: async () => 'Elliot', labels: { house_wash: 'House wash', driveway: 'Driveway clean' }, prepInstructions: () => ['Leave a tap available.'] })
+  h.deps.compose = (j, kind, ctx) => tpl.compose(j, kind, ctx)
+  h.deps.triage = async (j, email) => ({ ..._detTriage({ subject: email.subject, bodyText: email.body_text, journey: { state: j.state } }), selectedSlot: null, acceptance: null, scopeChange: [], photos: [], preferredTimes: [] })
+  h.forms = []
+  h.deps.clarify = { create: async (p) => { const token = 'tok' + (h.forms.length + 1); h.forms.push({ token, ...p }); return { token, url: `https://turnkeycrm.net/clarify.html?t=${token}` } } }
+  h.deps.ai = { enabled: () => false, usage: () => ({ paidCallsToday: 0 }) }
+  return h
+}
+const measured = () => ({ attributes: {}, quantities: { house_wash: { quantity: 62, unit: 'm', status: 'measured', uncertaintyPct: 6 } }, unknowns: [], lat: -36.9, lng: 174.9, propertyMatch: { ambiguous: false } })
+
+test('no paid AI: a complete structured lead reaches quote_sent on templates alone, zero inference calls', async () => {
+  const h = noAi(harness())
+  h.deps.assess.run = async () => measured()
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-t', email: 'a@example.com', name: 'Alesha Marnewick', address: '106 Nelson Street, Howick', requested: ['house_wash'], propertyDetails: { storeys: 'two', rear_lower_level: 'no', access: [] } })
+  assert.equal(journey.state, 'quote_sent', journey.blocked_reason + ' ' + JSON.stringify(h.logs.filter((l) => l.outcome === 'failed').map((l) => l.summary)))
+  const quoteMail = h.sent.find((m) => m.kind === 'quote')
+  assert.ok(quoteMail); assert.match(quoteMail.bodyText, /Hi Alesha,/); assert.match(quoteMail.bodyText, /Total: \$800 incl\. GST/); assert.match(quoteMail.bodyText, /quote\.html\?t=tok/)
+  assert.equal(journey.data.facts.storeys_source, 'customer')
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported')
+  assert.equal(h.forms.length, 0, 'nothing to ask')
+})
+
+test('no paid AI: unknown storeys sends the template question with a secure form link; the form answer resumes the same journey', async () => {
+  const h = noAi(harness())
+  h.deps.assess.run = async () => measured()
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-u', email: 'm@example.com', name: 'Murti', address: '5 Example Street, Drury', requested: ['house_wash'] })
+  assert.equal(journey.state, 'awaiting_info')
+  const q = h.sent.find((m) => m.kind === 'questions')
+  assert.match(q.bodyText, /Is your house one or two storeys on every side/); assert.match(q.bodyText, /clarify\.html\?t=tok1/)
+  assert.deepEqual(h.forms[0].items.map((i) => i.key), ['storeys'])
+  assert.equal(h.forms[0].journeyId, journey.id)
+  // customer completes the form (validated by the route; the engine gets clean answers)
+  await h.engine.onStructuredAnswers(journey.id, { purpose: 'details', answers: { storeys: 'split', rear_lower_level: 'yes' } })
+  assert.equal(journey.state, 'assessing'); assert.equal(journey.waiting_on, null)
+  await h.engine.advance(journey)
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(journey.data.assessment.attributes.storeys.value, 2, 'lower level at the back counts as two exposed levels')
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported')
+})
+
+test('no paid AI: a free-text reply during a journey goes to a person instead of being interpreted', async () => {
+  const h = noAi(harness())
+  h.deps.assess.run = async () => measured()
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-r', email: 'r@example.com', name: 'Ria', address: '7 Example Street, Howick', requested: ['house_wash'] })
+  assert.equal(journey.state, 'awaiting_info')
+  await h.engine.onInboundEmail('biz', { ...h.email('e-reply'), from_address: 'r@example.com', subject: 'Re: details', body_text: 'two storeys, go ahead and book us' })
+  assert.equal(journey.state, 'escalated')
+  assert.match(journey.blocked_reason, /needs a person/)
+  assert.ok(h.approvals.some((a) => a.kind === 'customer_reply'))
+})
+
+test('no paid AI: a brand-new email enquiry gets the intake link, not a guess', async () => {
+  const h = noAi(harness())
+  const { journey } = await h.engine.onInboundEmail('biz', { ...h.email('e-new'), from_address: 'New Person <n@example.com>', subject: 'quote?', body_text: 'hi can you do my place' })
+  assert.equal(journey.state, 'awaiting_info')
+  const q = h.sent.find((m) => m.kind === 'questions')
+  assert.match(q.bodyText, /clarify\.html/); assert.match(q.bodyText, /full street address/)
+})
+
+test('slot choice comes from the secure form; an unknown forecast leaves the booking unconfirmed', async () => {
+  const h = noAi(harness())
+  h.deps.assess.run = async () => measured()
+  const origFind = h.deps.slots.find
+  h.deps.slots.find = async (p) => { const r = await origFind(p); r.slots = r.slots.map((s) => ({ ...s, reasons: ['weather not checked'] })); return r }
+  h.deps.slots.weatherForSlot = async () => ({ unknown: true })
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-w', email: 'w@example.com', name: 'Wen', address: '9 Example Street, Howick', requested: ['house_wash'], propertyDetails: { storeys: 'one', rear_lower_level: 'no' } })
+  assert.equal(journey.state, 'quote_sent')
+  await h.engine.onQuoteAccepted(journey.id)
+  assert.equal(journey.state, 'slots_offered')
+  const slotForm = h.forms.find((f) => f.purpose === 'slots')
+  assert.ok(slotForm); assert.equal(slotForm.slots.length, 3)
+  assert.match(h.sent.find((m) => m.kind === 'slots').bodyText, /1\. Option 1/)
+  await h.engine.onStructuredAnswers(journey.id, { purpose: 'slots', answers: { slot: 2 } })
+  assert.equal(journey.state, 'booking'); assert.equal(journey.data.slots.selected, 2)
+  await h.engine.advance(journey)
+  assert.equal(journey.state, 'escalated'); assert.match(journey.blocked_reason, /Weather could not be checked/)
+  assert.equal(h.bookings.length, 0, 'nothing written to ServiceM8')
+  // once the forecast is available and fine, the same choice books
+  h.deps.slots.weatherForSlot = async () => ({ suitable: true })
+  journey.state = 'booking'; journey.waiting_on = null; await h.engine.advance(journey)
+  assert.equal(journey.state, 'confirmed'); assert.equal(h.bookings.length, 1)
+  assert.match(h.sent.find((m) => m.kind === 'confirmation').bodyText, /Leave a tap available/)
+})

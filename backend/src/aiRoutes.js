@@ -391,9 +391,11 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
         for (let i = 0; i < ids.length; i += 200) jobs.push(...await unwrap(db.from('jobs').select('id,details').eq('business_id', businessId).in('id', ids.slice(i, i + 200))))
         records.push(...durationRecordsFromWorkLogs(logs, new Map(jobs.map((j) => [j.id, j]))))
       }
-      for (let i = 0; i < records.length; i += 500) {
+      // One row per (dataset, source, source_ref): a repeated key inside one upsert chunk is a Postgres error.
+      const unique = [...new Map(records.map((r) => [`${r.dataset}|${r.source}|${r.source_ref}`, r])).values()]
+      for (let i = 0; i < unique.length; i += 500) {
         // Upsert keeps staff corrections: corrected rows are skipped below.
-        const chunk = records.slice(i, i + 500).map((r) => ({ business_id: businessId, ...r }))
+        const chunk = unique.slice(i, i + 500).map((r) => ({ business_id: businessId, ...r }))
         const corrected = new Set((await unwrap(db.from('ml_training_records').select('source,source_ref').eq('business_id', businessId).not('corrected_at', 'is', null).in('source_ref', chunk.map((r) => r.source_ref)))).map((r) => r.source + r.source_ref))
         const rows = chunk.filter((r) => !corrected.has(r.source + r.source_ref))
         if (rows.length) await unwrap(db.from('ml_training_records').upsert(rows, { onConflict: 'business_id,dataset,source,source_ref' }))
@@ -402,7 +404,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       await log(businessId, { automation: 'ml_training', stage: 'data_imported', outcome: 'success', actor, summary: `Imported ${quality.pricing.lines} price lines and ${quality.duration.jobs} completed jobs (${quality.duration.verified} with verified times)`, detail: { quality, seconds: Math.round((now() - started) / 1000), servicem8: !!readServiceM8List } })
       return quality
     } catch (e) {
-      await log(businessId, { automation: 'ml_training', stage: 'data_imported', outcome: 'failed', actor, summary: `Import failed: ${e.status ? e.message : 'unexpected error'}` }).catch(() => {})
+      await log(businessId, { automation: 'ml_training', stage: 'data_imported', outcome: 'failed', actor, summary: `Import failed: ${String(e.code || e.message || 'unexpected error').slice(0, 200)}`, detail: { code: e.code || null, message: String(e.message || '').slice(0, 500), hint: e.hint || null } }).catch(() => {})
       throw e
     } finally { importRunning.delete(businessId) }
   }
@@ -592,14 +594,15 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
   }
 
   app.post(`${base}/email/triage/:emailId`, ...guard, route(async (req) => {
-    if (!assistant.isConfigured()) throw fail('ANTHROPIC_API_KEY is not set on the backend', 501)
+    if (!aiTriageOn()) throw fail('Paid AI is off (DUET_AI_PROVIDER); replies are read by a person and new enquiries get the intake link', 501)
     return triageEmail(req.businessId, req.params.emailId)
   }))
 
   // Background worker: triage new inbound customer email for businesses with the assistant on.
   let ticking = false
+  const aiTriageOn = () => !!journeys?.deps?.ai?.enabled('triage')
   async function tick() {
-    if (ticking || !assistant.isConfigured()) return
+    if (ticking || !aiTriageOn()) return
     ticking = true
     try {
       const enabled = await unwrap(db.from('ai_automation_settings').select('business_id').eq('automation', 'email_assistant').eq('enabled', true).limit(500))
