@@ -78,7 +78,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
         } else propertyMatch = { ambiguous: true, confidence: 0, reason: 'Address not found in LINZ addresses' }
         if (addr) { lat = addr.lat; lng = addr.lng; sources.add('linz_addresses') }
       }
-      if (lat == null && !propertyMatch.ambiguous && p.hint?.lat != null && p.hint?.lng != null) {
+      if (lat == null && p.hint?.lat != null && p.hint?.lng != null && (!propertyMatch.ambiguous || /not found/i.test(propertyMatch.reason || ''))) {
         lat = Number(p.hint.lat); lng = Number(p.hint.lng); sources.add('lead_map_pin')
         propertyMatch = { ambiguous: false, confidence: 0.8, reason: 'Lead map pin', full: p.address }
       }
