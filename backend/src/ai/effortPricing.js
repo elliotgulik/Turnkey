@@ -18,7 +18,9 @@
 export const DEFAULT_EFFORT_RATES = Object.freeze({
   house_wash: { unit: 'm', setup: 330, rate: 1.9, storeyFactor: 1.9, min: 350 },
   roof_treatment: { unit: 'm2', setup: 190, rate: 0.5, storeyFactor: 1.0, min: 250 },
-  windows: { unit: 'm', setup: 130, rate: 1.2, storeyFactor: 1.3, min: 140 },
+  // countAsM: a customer-reported window count is priced as that many metres of wall each
+  // (ServiceM8 history: ~58 m of wall for a typical 14-window home).
+  windows: { unit: 'm', setup: 130, rate: 1.2, storeyFactor: 1.3, min: 140, countAsM: 4 },
   gutter: { unit: 'm', setup: 100, rate: 1.0, storeyFactor: 1.2, min: 130 },
   spider: { unit: 'm', setup: 90, rate: 0.8, storeyFactor: 1.2, min: 120 },
   driveway: { unit: 'm2', setup: 0, rate: 4, storeyFactor: 1.0, min: 150 },
@@ -41,6 +43,7 @@ export function effortRates(pricingConfig) {
 /** Price one measured line, incl. GST, or null when the service has no effort rate. */
 export function effortLine(rates, { service, quantity, unit, sides = 1, access = 'standard', storeys = 1 }) {
   const r = rates[service]
+  if (r && unit === 'count' && r.countAsM > 0 && quantity > 0) { quantity = Math.round(quantity * r.countAsM * 10) / 10; unit = r.unit }
   if (!r || !(quantity > 0) || (unit && unit !== r.unit)) return null
   const sf = r.storeyFactor ** Math.max(0, (Number(storeys) || 1) - 1)
   const faces = service === 'fence' && Number(sides) === 2 ? 2 : 1

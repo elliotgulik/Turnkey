@@ -119,7 +119,26 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     return { buffer, mediaType: 'image/webp', z, x, y, metresPerPixel: metresPerPixel(lat, z) }
   }
 
-  return { configured, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
+  /** Diagnostic: which configured layers the key can actually query over WFS. Never returns the key. */
+  async function capabilities() {
+    const fingerprint = apiKey ? `${apiKey.length} chars, starts ${apiKey.slice(0, 3)}…` : null
+    if (!apiKey) return { configured: false, fingerprint, ok: false, error: 'LINZ_API_KEY is not set' }
+    const url = `https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?service=WFS&version=2.0.0&request=GetCapabilities`
+    const ctl = new AbortController()
+    const t = setTimeout(() => ctl.abort(), timeoutMs)
+    try {
+      const r = await fetchImpl(url, { headers: { accept: 'application/xml' }, signal: ctl.signal })
+      const body = await r.text()
+      if (!r.ok) return { configured: true, fingerprint, ok: false, status: r.status, error: (body.match(/<ows:ExceptionText>([^<]*)/)?.[1] || body.replace(/<[^>]+>/g, ' ').trim()).slice(0, 200) }
+      const ids = new Set([...body.matchAll(/<(?:wfs:)?Name>(?:[a-z0-9_]+:)?layer-(\d+)<\/(?:wfs:)?Name>/g)].map((m) => m[1]))
+      const wanted = Object.fromEntries(Object.entries(layers).map(([k, id]) => [k, { layer: id, visible: ids.has(String(id)) }]))
+      return { configured: true, fingerprint, ok: ids.size > 0, status: r.status, visibleLayers: ids.size, layers: wanted, hasWhitespace: apiKey !== apiKey.trim() }
+    } catch (e) {
+      return { configured: true, fingerprint, ok: false, error: e.message }
+    } finally { clearTimeout(t) }
+  }
+
+  return { configured, capabilities, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
 }
 
 // ---------------- pure helpers ----------------
