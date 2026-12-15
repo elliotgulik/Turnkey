@@ -120,6 +120,8 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
   // ---------- historical validation batch (no sends, no ServiceM8 writes) ----------
   app.post(`${base}/validation/historical`, ...guard, route(async (req) => {
     const limit = Math.max(1, Math.min(40, Number(req.body?.limit) || 20))
+    const offset = Math.max(0, Math.min(5000, Number(req.body?.offset) || 0))
+    let skipped = 0
     const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at,customer:customers!jobs_customer_id_fkey(address,suburb)').eq('business_id', req.businessId).in('status', ['completed', 'quoted', 'scheduled', 'accepted', 'won', 'cancelled']).or('details->>source.is.null,details->>source.neq.duet_ai').order('created_at', { ascending: false }).limit(1500))
     const t0 = now()
     const rows = []
@@ -133,10 +135,15 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
       const address = clean.join(', ')
       const lines = (d.services || []).map((s) => ({ svc: AI_SVC[s.svc] || s.svc, qty: Number(s.qty) || null, storeys: s.storeys || d.storeys || null, price: Number(s.fixedPrice) || null })).filter((l) => l.svc && l.price > 0)
       if (!address || !/\d/.test(address) || !lines.length) continue
+      if (skipped < offset) { skipped++; continue }
       const started = now()
       const row = { jobId: job.id, status: job.status, address: address.replace(/\d+/, (m) => m[0] + '…'), historical: { lines: lines.map((l) => ({ service: l.svc, quantity: l.qty, storeys: l.storeys, priceInclGst: l.price })), totalInclGst: lines.reduce((s, l) => s + l.price, 0) }, outcome: null }
       try {
         const a = await deps.assessor.run({ businessId: req.businessId, address, requested: lines.map((l) => l.svc), customerAnswers: {} })
+        // Every row keeps its measurements, so a saved run can be used to fit effort rates against the historical prices.
+        row.measured = Object.fromEntries(Object.entries(a.quantities || {}).map(([k, q]) => [k, { quantity: q.quantity ?? null, unit: q.unit || null, status: q.status || 'unknown' }]))
+        row.attributes = Object.fromEntries(['footprint_m2', 'perimeter_m', 'roof_surface_m2', 'building_count', 'roof_complexity'].filter((k) => a.attributes?.[k]).map((k) => [k, a.attributes[k].value]))
+        row.coords = a.lat != null ? { lat: a.lat, lng: a.lng } : null
         row.match = { ambiguous: !!a.propertyMatch?.ambiguous, reason: a.propertyMatch?.reason || null, confidence: a.propertyMatch?.confidence ?? null, sources: a.sources, providersTried: a.providersTried || [], unknowns: (a.unknowns || []).map((u) => u.attribute) }
         const predicted = a.attributes?.storeys?.value ?? null
         const historicalStoreys = Number(lines.find((l) => l.storeys)?.storeys) || null
