@@ -68,7 +68,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
   // ---------- shared state helpers ----------
   async function globalControls(businessId) {
     const row = await unwrap(db.from('ai_global_controls').select('*').eq('business_id', businessId).maybeSingle())
-    return row || { business_id: businessId, emergency_stop: false, target_margin: 0.55, shadow_mode: true }
+    return row || { business_id: businessId, emergency_stop: false, target_margin: 0.40, shadow_mode: true }
   }
   async function settingsMap(businessId) {
     const rows = await unwrap(db.from('ai_automation_settings').select('*').eq('business_id', businessId))

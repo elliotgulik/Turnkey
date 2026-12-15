@@ -55,3 +55,12 @@ test('effort prices preserve dimensions, fence faces and difficult access',()=>{
  const hard=effortLine(DEFAULT_EFFORT_RATES,{service:'fence',quantity:50,unit:'m',sides:2,access:'hard'}).priceInclGst
  assert.equal(one,200);assert.equal(both,400);assert.equal(hard,460)
 })
+
+test('margin floor flags only quotes more than the leeway under the target', async () => {
+  const { belowMarginFloor, MARGIN_LEEWAY } = await import('./quoteEngine.js')
+  assert.equal(MARGIN_LEEWAY, 0.05)
+  assert.equal(belowMarginFloor(0.37, 0.40), false)
+  assert.equal(belowMarginFloor(0.35, 0.40), false)
+  assert.equal(belowMarginFloor(0.34, 0.40), true)
+  assert.equal(belowMarginFloor(null, 0.40), false)
+})

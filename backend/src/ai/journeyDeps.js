@@ -2,6 +2,7 @@
 // Claude triage/compose, LINZ assessment, the shared pricing engines, Gmail
 // sending, ServiceM8 booking, staff profiles and the autonomy gate.
 // journey.js never imports any of this; tests inject fakes instead.
+import { belowMarginFloor } from './quoteEngine.js'
 import { gateAction } from './automationPolicy.js'
 import { createOutbound } from './outbound.js'
 import { createRecords } from './quoteRecord.js'
@@ -197,7 +198,8 @@ export function createJourneyDeps(o) {
       const lines = eq.lines.map(l => ({ ...l, label: LABEL[l.service] || l.service }))
       const costExGst = r.cost?.totalCost ?? q.estimatedCost
       const operatingMargin = costExGst > 0 ? 1-costExGst/eq.recommendedExGst : null
-      const belowMinimum = eq.recommendedExGst < q.minimumExGst - 0.005
+      // Below the floor only when the margin misses the target by more than the leeway.
+      const belowMinimum = belowMarginFloor(operatingMargin, q.targetMargin)
       const escalations = [...r.escalations]
       // Flag the calibrated price for review instead of silently raising it or
       // claiming it meets the margin floor. Accepted customer prices stay saved.
