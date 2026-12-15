@@ -102,7 +102,7 @@ test('LINZ client builds WFS requests and parses features with an injected fetch
   const urls = []
   const fetchImpl = async (url) => {
     urls.push(url)
-    if (url.includes('layer-105689')) return { ok: true, json: async () => ({ features: [{ id: 'x', properties: { address_id: 1, full_address: '12 Example Street, Takapuna', unit_value: null }, geometry: { type: 'Point', coordinates: [LNG, LAT] } }] }) }
+    if (url.includes('layer-123113')) return { ok: true, json: async () => ({ features: [{ id: 'x', properties: { address_id: 1, full_address: '12 Example Street, Takapuna', unit_value: null }, geometry: { type: 'Point', coordinates: [LNG, LAT] } }] }) }
     if (url.includes('raster.json')) return { ok: true, json: async () => ({ rasterQuery: { layers: { 106411: { bands: [{ value: 26.4 }] } } } }) }
     return { ok: true, json: async () => ({ features: [] }) }
   }
