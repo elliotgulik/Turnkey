@@ -592,14 +592,15 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
   }
 
   app.post(`${base}/email/triage/:emailId`, ...guard, route(async (req) => {
-    if (!assistant.isConfigured()) throw fail('ANTHROPIC_API_KEY is not set on the backend', 501)
+    if (!aiTriageOn()) throw fail('Paid AI is off (DUET_AI_PROVIDER); replies are read by a person and new enquiries get the intake link', 501)
     return triageEmail(req.businessId, req.params.emailId)
   }))
 
   // Background worker: triage new inbound customer email for businesses with the assistant on.
   let ticking = false
+  const aiTriageOn = () => !!journeys?.deps?.ai?.enabled('triage')
   async function tick() {
-    if (ticking || !assistant.isConfigured()) return
+    if (ticking || !aiTriageOn()) return
     ticking = true
     try {
       const enabled = await unwrap(db.from('ai_automation_settings').select('business_id').eq('automation', 'email_assistant').eq('enabled', true).limit(500))

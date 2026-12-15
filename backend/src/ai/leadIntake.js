@@ -48,7 +48,7 @@ export function leadFromJob(job) {
     id: job.id, businessId: job.business_id, customerId: job.customer_id || c.id || null, status: job.status || 'new',
     name: str(c.name) || str(d.name), email: str(c.email) || str(d.email), phone: str(c.phone) || str(d.phone), address,
     source: str(c.source) || str(d.source) || str(d.importedFrom) || 'online form', notes: str(d.notes) || str(c.notes),
-    requested: requestedServicesFromLead(d), submittedAt: submitted || job.created_at || null,
+    requested: requestedServicesFromLead(d), submittedAt: submitted || job.created_at || null, propertyDetails: d.propertyDetails && typeof d.propertyDetails === 'object' ? d.propertyDetails : null,
   }
 }
 

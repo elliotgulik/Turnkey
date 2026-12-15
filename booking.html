@@ -124,6 +124,10 @@
   .map-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 16px;border-bottom:1px solid var(--line)}
   .tool-label{font-size:13px;font-weight:600;margin-right:2px}
   .svc-pick{display:flex;gap:6px;flex-wrap:wrap}
+  .prop-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  @media (max-width:560px){.prop-grid{grid-template-columns:1fr}}
+  .prop-checks{display:grid;gap:6px;margin-top:8px}
+  .check-row.small{font-size:13.5px}
   .svc-btn{font-size:12.5px;font-weight:600;padding:7px 12px;border-radius:980px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink-soft);display:flex;align-items:center;gap:6px;transition:all .15s}
   .svc-btn .sw{width:11px;height:11px;border-radius:3px}
   .svc-btn.sel{border-color:currentColor}
@@ -535,6 +539,7 @@ function initPlacesAutocomplete(){
       <div class="field"><label for="c-email">Email *</label><input id="c-email" type="email" placeholder="sarah@email.com"></div>
       <div class="field"><label for="c-phone">Phone *</label><input id="c-phone" type="tel" placeholder="021 555 0123"></div>
       <div class="field full"><label for="c-addr">Job address *</label><input id="c-addr" placeholder="12 Hurstmere Road, Takapuna"></div>
+      <div class="field"><label for="c-unit">Unit or flat <span style="color:var(--ink-faint);font-weight:400">(if any)</span></label><input id="c-unit" placeholder="e.g. 2" maxlength="20" autocomplete="off"></div>
       <!-- Quick-enquiry only — the map flow already knows the service(s)
            from what was drawn (plus the windows add-on toggle alongside it). -->
       <div class="field full hidden" id="c-service-field">
@@ -545,6 +550,23 @@ function initPlacesAutocomplete(){
              sees confirmation of their choices without scrolling back up.
              Populated by renderSelectedServicesSummary(). -->
         <div class="sel-summary" id="quick-sel-summary"></div>
+      </div>
+      <!-- Property details: shown only when a selected service is priced or crewed by
+           height (house wash, gutters, windows, spider, roof). Customer-reported, never
+           treated as verified; a quote goes out only once these are known. -->
+      <div class="field full hidden" id="c-property-field">
+        <label>About the house <span style="color:var(--ink-faint);font-weight:400">(helps us quote accurately)</span></label>
+        <div class="prop-grid">
+          <div class="field quick-only-field" id="c-storeys-field"><label for="c-storeys">How many storeys? *</label><select id="c-storeys"><option value="">Select…</option><option value="one">One</option><option value="two">Two</option><option value="three_plus">Three or more</option><option value="split">Split level</option><option value="unsure">Not sure</option></select></div>
+          <div class="field"><label for="c-rear">Lower level at the back not visible from the street? *</label><select id="c-rear"><option value="">Select…</option><option value="no">No</option><option value="yes">Yes</option><option value="unsure">Not sure</option></select></div>
+        </div>
+        <div class="prop-checks" role="group" aria-label="Access">
+          <label class="check-row small"><input type="checkbox" class="c-access" value="steep_driveway"><span>Steep driveway or no vehicle access</span></label>
+          <label class="check-row small"><input type="checkbox" class="c-access" value="locked_gate"><span>Locked gate</span></label>
+          <label class="check-row small"><input type="checkbox" class="c-access" value="dogs"><span>Dogs on the property</span></label>
+          <label class="check-row small"><input type="checkbox" class="c-access" value="no_outside_tap"><span>No outside tap</span></label>
+          <label class="check-row small"><input type="checkbox" id="c-detached"><span>Include a detached garage or sleepout</span></label>
+        </div>
       </div>
       <div class="field full"><label for="c-notes">Anything else you want us to know? <span style="color:var(--ink-faint);font-weight:400">(optional)</span></label><textarea id="c-notes" rows="2" placeholder="e.g. heavy moss on the south side, dog in the yard"></textarea></div>
       <div class="field map-only-field"><label for="c-timing">Preferred timing</label><select id="c-timing"><option>As soon as possible</option><option>Within 2 weeks</option><option>This month</option><option>Just getting a price</option></select></div>
@@ -1133,6 +1155,7 @@ let flowMode = null; // null | 'map' | 'quick'
 let windowsRequested = false;
 function chooseFlow(mode){
   flowMode=mode;
+  showPropertyDetails();
   document.getElementById('mode-choice').classList.add('hidden');
   if(mode==='map'){
     document.querySelector('.hero').classList.remove('hidden');
@@ -1166,6 +1189,7 @@ function backToChoiceFromBuilder(){
 function toggleWindowsAddon(){
   windowsRequested=!windowsRequested;
   buildSvcPicker();
+  showPropertyDetails();
   const note=document.getElementById('windows-addon-note');
   if(note)note.classList.toggle('hidden',!windowsRequested);
   updateEstimate();
@@ -1228,6 +1252,27 @@ function toggleQuickService(key){
   else quickSelectedServices.add(key);
   buildQuickServicePicker();
   renderSelectedServicesSummary();
+  showPropertyDetails();
+}
+// Storey-sensitive services: height changes price, equipment and crew.
+const STOREY_SENSITIVE=new Set(['housewash','gutter','spider','windows','roof']);
+function propertyDetailsRelevant(){
+  const quick=flowMode==='quick'&&[...quickSelectedServices].some(k=>STOREY_SENSITIVE.has(k));
+  const mapped=flowMode!=='quick'&&(areas.some(a=>a.svc==='housewash')||windowsRequested);
+  return quick||mapped;
+}
+function showPropertyDetails(){
+  const field=document.getElementById('c-property-field');if(!field)return;
+  const on=propertyDetailsRelevant();
+  field.classList.toggle('hidden',!on);
+  // The map flow already asks storeys with its own selector; only the rear/access questions remain.
+  const st=document.getElementById('c-storeys-field');if(st)st.classList.toggle('hidden',flowMode!=='quick');
+}
+function propertyDetailsPayload(){
+  if(!propertyDetailsRelevant())return null;
+  const storeys=flowMode==='quick'?document.getElementById('c-storeys').value:({1:'one',2:'two',3:'three_plus'}[houseStoreys]||null);
+  const access=[...document.querySelectorAll('.c-access:checked')].map(i=>i.value);
+  return {unit:document.getElementById('c-unit').value.trim()||null,storeys:storeys||null,rear_lower_level:document.getElementById('c-rear').value||null,access,detached_buildings:document.getElementById('c-detached').checked?'yes':'no',reported_by:'customer'};
 }
 // Shared "Your selected services" recap — quick-enquiry reads from
 // quickSelectedServices (the multi-select grid), the map flow reads the
@@ -1291,6 +1336,7 @@ function setStoreys(n){
 function showStoreyRow(){
   const hasHw=areas.some(a=>a.svc==='housewash');
   document.getElementById('storey-row').style.display=hasHw?'flex':'none';
+  showPropertyDetails();
 }
 
 let drawing = [];      // current polygon points being drawn (SVG pixel space, current zoom)
@@ -1809,7 +1855,7 @@ function buildPayload(){
       lastName:document.getElementById('c-last-name').value.trim(),
       phone:document.getElementById('c-phone').value.trim(),
       email:document.getElementById('c-email').value.trim(),
-      address:document.getElementById('c-addr').value.trim(),
+      address:(document.getElementById('c-unit').value.trim()?document.getElementById('c-unit').value.trim()+'/':'')+document.getElementById('c-addr').value.trim(),
       timing:isMapped?document.getElementById('c-timing').value:'As soon as possible',
       // "How did you find us?" is asked (and required) in both flows now,
       // so this always carries the customer's real answer — it's no longer
@@ -1831,6 +1877,7 @@ function buildPayload(){
     preferredDate:document.getElementById('c-date').value||null,
     preferredWindow:isMapped?document.getElementById('c-window').value:'Anytime',
     photos:selectedPhotos,
+    propertyDetails:propertyDetailsPayload(),
     submittedAt:new Date().toISOString()
   };
 }
@@ -1855,6 +1902,11 @@ function validateDetailsForm(){
   if(!email)return{msg:'Please add an email so we can send your quote',fieldId:'c-email'};
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return{msg:'That email address doesn’t look right — please check it',fieldId:'c-email'};
   if(!addr)return{msg:'Please add the property address',fieldId:'c-addr'};
+  if(!/\d/.test(addr))return{msg:'Please include the street number in the address',fieldId:'c-addr'};
+  if(propertyDetailsRelevant()){
+    if(flowMode==='quick'&&!document.getElementById('c-storeys').value)return{msg:'Please tell us how many storeys the house is (or pick Not sure)',fieldId:'c-storeys'};
+    if(!document.getElementById('c-rear').value)return{msg:'Please tell us whether the back has a lower level (or pick Not sure)',fieldId:'c-rear'};
+  }
   if(!source)return{msg:'Please let us know how you found us',fieldId:'c-source'};
   if(flowMode==='quick'&&!quickSelectedServices.size)return{msg:'Please choose at least one service you need',fieldId:'c-service-picker'};
   if(!document.getElementById('c-terms').checked)return{msg:'Please accept the Terms & Conditions to continue',fieldId:'c-terms'};
