@@ -120,7 +120,7 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
   // ---------- historical validation batch (no sends, no ServiceM8 writes) ----------
   app.post(`${base}/validation/historical`, ...guard, route(async (req) => {
     const limit = Math.max(1, Math.min(40, Number(req.body?.limit) || 20))
-    const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at,customer:customers!jobs_customer_id_fkey(address,suburb)').eq('business_id', req.businessId).in('status', ['completed', 'quoted', 'scheduled', 'accepted', 'cancelled']).neq('details->>source', 'duet_ai').order('created_at', { ascending: false }).limit(400))
+    const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at,customer:customers!jobs_customer_id_fkey(address,suburb)').eq('business_id', req.businessId).in('status', ['completed', 'quoted', 'scheduled', 'accepted', 'won', 'cancelled']).or('details->>source.is.null,details->>source.neq.duet_ai').order('created_at', { ascending: false }).limit(1500))
     const t0 = now()
     const rows = []
     for (const job of jobs) {
