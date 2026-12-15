@@ -377,7 +377,7 @@
   // ---------- operations: the background worker, its queue and measured latency ----------
   const ms = (v) => (v == null ? '—' : v < 1000 ? `${v} ms` : v < 60000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v / 60000)} min`)
   async function renderOperations(body) {
-    const [st, ev] = await Promise.all([api('/worker/status'), api('/worker/events')])
+    const [st, ev, usage, tpl] = await Promise.all([api('/worker/status'), api('/worker/events'), api('/ai-usage').catch(() => null), api('/templates').catch(() => null)])
     const q = st.queue, l = st.latency
     body.innerHTML = `
       ${st.alerts.length ? `<div class="ops-alerts">${st.alerts.map((a) => `<p class="ops-alert ops-alert-${esc(a.level)}"><strong>${esc(a.code.replace(/_/g, ' '))}</strong> ${esc(a.message)}</p>`).join('')}</div>` : '<p class="ops-ok">No alerts. The worker is reporting and nothing is waiting.</p>'}
@@ -386,12 +386,24 @@
         <section class="ops-card"><h3>Queue</h3><table class="ops-kv"><tr><td>Waiting</td><td>${q.pending}</td></tr><tr><td>Running</td><td>${q.running}</td></tr><tr><td>Oldest waiting</td><td>${q.oldestPendingAgeSec == null ? '—' : esc(ms(q.oldestPendingAgeSec * 1000))}</td></tr><tr><td>Needs attention</td><td>${q.dead}</td></tr><tr><td>Done (7 days)</td><td>${q.succeeded7d}</td></tr><tr><td>Skipped (7 days)</td><td>${q.skipped7d}</td></tr></table></section>
         <section class="ops-card"><h3>Measured latency</h3><table class="ops-kv"><tr><td>Lead saved → processing started (p50 / p95)</td><td>${esc(ms(l.leadSavedToProcessingStartMs.p50))} / ${esc(ms(l.leadSavedToProcessingStartMs.p95))}</td></tr><tr><td>Started within 5 s</td><td>${l.leadSavedToProcessingStartMs.within5sPct == null ? '—' : esc(l.leadSavedToProcessingStartMs.within5sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToProcessingStartMs.n})</span></td></tr><tr><td>Lead saved → quote ready (p50 / p95)</td><td>${esc(ms(l.leadSavedToQuoteReadyMs.p50))} / ${esc(ms(l.leadSavedToQuoteReadyMs.p95))}</td></tr><tr><td>Quote ready within 60 s</td><td>${l.leadSavedToQuoteReadyMs.within60sPct == null ? '—' : esc(l.leadSavedToQuoteReadyMs.within60sPct + '%')} <span class="ai-muted">(n=${l.leadSavedToQuoteReadyMs.n})</span></td></tr>${Object.entries(l.stages || {}).map(([k, v]) => `<tr><td>Stage: ${esc(k)}</td><td>${esc(ms(v.avgMs))} <span class="ai-muted">avg, n=${v.n}</span></td></tr>`).join('')}</table><p class="ai-muted">${esc(l.note)}</p></section>
       </div>
+      ${usage ? `<section class="ops-card"><h3>Paid AI</h3><table class="ops-kv"><tr><td>Mode</td><td>${esc(usage.provider.mode === 'none' ? 'Off: deterministic code and templates only' : 'Anthropic for unusual emails and imagery')}</td></tr><tr><td>Customer messages</td><td>${esc(usage.provider.compose === 'llm' ? 'Model-written' : 'Templates')}</td></tr><tr><td>Paid calls today</td><td>${usage.provider.paidCallsToday ?? 0}${usage.provider.maxCallsPerDay ? ` / ${usage.provider.maxCallsPerDay}` : ''}</td></tr><tr><td>Logged this month</td><td>${usage.thisMonth.calls} calls, ~$${usage.thisMonth.estNzd} NZD</td></tr></table><p class="ai-muted">${esc(usage.provider.reason || '')}</p></section>` : ''}
+      ${tpl ? `<section class="ops-card"><h3>Message templates</h3><p class="ai-muted">Filled only from the saved quote, assessment and booking. Placeholders in braces must stay; an edit that leaves one out is refused.</p>
+        ${tpl.items.map((t) => `<details class="ops-tpl"><summary>${esc(t.kind.replace(/_/g, ' '))}${t.override ? ' <span class="ai-muted">(edited)</span>' : ''}</summary>
+          <label>Subject <input data-tpl-subject="${esc(t.kind)}" value="${esc((t.override || t.default).subject)}"></label>
+          <label>Body <textarea data-tpl-body="${esc(t.kind)}" rows="10">${esc((t.override || t.default).body)}</textarea></label>
+          <p class="ai-muted">Allowed: ${t.placeholders.map(esc).join(' ')}</p>
+          <button class="btn ghost" data-tpl-save="${esc(t.kind)}">Save</button> <span class="ai-muted" data-tpl-status="${esc(t.kind)}"></span></details>`).join('')}</section>` : ''}
       <section class="ops-card"><h3>Recent lead events</h3>
         <p><button class="btn ghost" data-ops-sweep>Run a sweep now</button></p>
         <div class="ai-table"><table><thead><tr><th>When</th><th>Source</th><th>Origin</th><th>State</th><th>Attempts</th><th>Detail</th><th></th></tr></thead><tbody>
         ${ev.items.map((e) => `<tr><td>${esc(when(e.created_at))}</td><td>${esc(e.source || '')}</td><td>${esc(e.origin)}</td><td><span class="ops-pill ops-pill-${esc(e.state)}">${esc(e.state)}${e.state === 'failed' && e.attempts >= st.maxAttempts ? ' (stopped)' : ''}</span></td><td>${e.attempts}</td><td class="ai-muted">${esc(e.last_error || e.skip_reason || (e.journey_id ? 'journey ' + e.journey_id.slice(0, 8) : ''))}</td><td>${['failed', 'skipped'].includes(e.state) ? `<button class="btn ghost" data-ops-retry="${esc(e.id)}">Retry</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="ai-muted">No lead events yet.</td></tr>'}
         </tbody></table></div></section>`
     body.querySelector('[data-ops-sweep]').addEventListener('click', async () => { await post('/worker/sweep'); render() })
+    body.querySelectorAll('[data-tpl-save]').forEach((b) => b.addEventListener('click', async () => {
+      const kind = b.dataset.tplSave, status = body.querySelector(`[data-tpl-status="${kind}"]`)
+      status.textContent = 'Saving…'
+      try { await post(`/templates/${encodeURIComponent(kind)}`, { subject: body.querySelector(`[data-tpl-subject="${kind}"]`).value, body: body.querySelector(`[data-tpl-body="${kind}"]`).value }, 'PUT'); status.textContent = 'Saved' } catch (e) { status.textContent = e.message }
+    }))
     body.querySelectorAll('[data-ops-retry]').forEach((b) => b.addEventListener('click', async () => { await post(`/worker/events/${encodeURIComponent(b.dataset.opsRetry)}/retry`); render() }))
   }
 

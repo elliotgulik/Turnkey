@@ -19,6 +19,7 @@
 
 export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'assessing', 'quoting', 'quote_sent', 'accepted', 'slots_offered', 'booking', 'confirmed', 'closed', 'escalated', 'failed', 'declined'])
 export const MAX_QUESTION_ROUNDS = 2
+import { assembleStoreys, evidenceFromAttributes, evidenceFromCustomerAnswer, storeyDecision } from './storeys.js'
 import { contactReviewReason } from './handoffSync.js'
 
 export const SLOT_OFFER_COUNT = 3
@@ -30,6 +31,22 @@ const REQUIRED_FOR_QUOTE = ['property_address', 'services']
 export function hasStreetAddress(a) { return /\d/.test(String(a || '')) }
 const STOREY_QUESTION = 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.'
 const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
+/** Structured property details from the booking form or clarification form become customer-reported facts. */
+export function factsFromPropertyDetails(pd = {}) {
+  const f = {}
+  if (!pd || typeof pd !== 'object') return f
+  if (pd.unit) f.unit = String(pd.unit).slice(0, 20)
+  const s = pd.storeys, rear = pd.rear_lower_level ?? pd.rearLowerLevel
+  if (s && s !== 'unsure') {
+    const front = s === 'one' || s === '1' || s === 1 ? 'single storey' : s === 'two' || s === '2' || s === 2 ? 'two storey' : s === 'three_plus' || s === '3' || s === 3 ? 'three storey' : 'split level'
+    f.storeys = rear === 'yes' || rear === true ? `${front} at the front with a lower level at the back` : s === 'split' ? 'split level' : `${front} on every side`
+    f.storeys_source = 'customer'
+  } else if (rear === 'yes' || rear === true) { f.storeys = 'lower level at the back'; f.storeys_source = 'customer' }
+  const access = Array.isArray(pd.access) ? pd.access.filter((a) => a && a !== 'none') : []
+  if (access.length) f.access_requirements = access.map((a) => String(a).replace(/_/g, ' ')).join(', ')
+  if (pd.detached_buildings === 'yes' || pd.detachedBuildings === true || pd.detached_buildings === true) f.detached_buildings = true
+  return f
+}
 
 /**
  * @typedef {object} Journey
@@ -230,6 +247,7 @@ export function createJourneyEngine(deps) {
     if (lead.address && !f.property_address) f.property_address = lead.address
     if (lead.notes && !f.special_instructions) f.special_instructions = lead.notes
     if (lead.requested?.length) data(j).requested = uniq([...(data(j).requested || []), ...lead.requested])
+    for (const [k, v] of Object.entries(factsFromPropertyDetails(lead.propertyDetails))) if (f[k] == null) f[k] = v
     data(j).lead = { ...(data(j).lead || {}), jobId: lead.id || null, eventId: lead.leadEventId || null, source: lead.source || null }
     data(j).metrics = { ...(data(j).metrics || {}), leadSavedAt: lead.leadSavedAt || lead.submittedAt || null, processingStartedAt: lead.processingStartedAt || iso() }
     data(j).lastTriage = { category: 'quote_request', confidence: 1, summary: `Lead asked for ${(lead.requested || []).join(', ') || 'unspecified services'}`, escalations: [], at: iso() }
@@ -249,6 +267,7 @@ export function createJourneyEngine(deps) {
     data(j).lastTriage = { category: t.category, confidence: t.confidence, summary: t.summary, escalations: t.escalations, at: iso() }
     await activity(j, 'email_classified', 'success', `${t.category} (${Math.round(t.confidence * 100)}%): ${t.summary}`)
     if (t.category === 'spam') { await save(j, { waiting_on: null }); if (j.state === 'new') await setState(j, 'closed', { blocked_reason: 'spam' }); return }
+    if (t.escalations.includes('needs_review')) return escalate(j, `Customer reply needs a person (automated reading is off): ${t.summary}`, { key: `review:${email.id}`, kind: 'customer_reply', priority: 'normal' })
     if (t.injectionSuspected || t.escalations.some((e) => ['complaint', 'damage', 'refund', 'prompt_injection'].includes(e))) {
       return escalate(j, t.escalations.includes('prompt_injection') ? 'Email contains instructions aimed at the assistant' : `Customer message needs a person (${t.escalations.join(', ')})`, { kind: t.escalations.includes('complaint') ? 'complaint' : 'failed_automation', key: email.id, emailId: email.id, triage: t })
     }
@@ -295,6 +314,39 @@ export function createJourneyEngine(deps) {
     if (x.services?.length) data(j).requested = uniq([...(data(j).requested || []), ...x.services.filter((s) => s !== 'other')])
     for (const [k, v] of Object.entries(t.answers || {})) if (v != null && v !== '') f[k] = v
     if (t.photos?.length) { f.photos = [...(f.photos || []), ...t.photos] }
+  }
+
+  /**
+   * Answers from a secure form (clarification or slot choice). The authoritative
+   * structured reply: applied to the journey and queued for the worker; nothing
+   * is inferred from prose. Returns the journey, or null if it is not waiting.
+   */
+  async function onStructuredAnswers(journeyId, { purpose, answers = {} }) {
+    const j = await store.getJourney(journeyId)
+    if (!j) return null
+    const f = data(j).facts
+    if (purpose === 'slots') {
+      if (!['slots_offered', 'accepted'].includes(j.state) || !data(j).slots?.offered) { await activity(j, 'form_answer_ignored', 'info', 'Slot choice arrived but no offer is open'); return j }
+      if (answers.slot != null && data(j).slots.offered.some((o) => o.option === Number(answers.slot))) { data(j).slots.selected = Number(answers.slot); await activity(j, 'slot_chosen', 'success', `Customer chose option ${answers.slot} on the booking form`); await setState(j, 'booking', { waiting_on: null, next_action_at: iso() }) }
+      else if (answers.preferred_times) { f.preferred_times = [String(answers.preferred_times)]; data(j).slots = null; await activity(j, 'slot_preference', 'info', `Customer asked for other times: ${answers.preferred_times}`); await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() }) }
+      return j
+    }
+    const pending = {}
+    if (answers.property_address) f.property_address = answers.unit ? `${answers.unit}/${answers.property_address}` : answers.property_address
+    if (answers.services?.length) data(j).requested = uniq([...(data(j).requested || []), ...answers.services.filter((s) => s !== 'other')])
+    Object.assign(f, factsFromPropertyDetails(answers))
+    if (f.storeys && f.storeys_source === 'customer') pending.storeys = f.storeys
+    if (answers.perimeter_m) pending.perimeter_m = answers.perimeter_m
+    if (answers.footprint_m2) pending.footprint_m2 = answers.footprint_m2
+    if (answers.preferred_times) f.preferred_times = [String(answers.preferred_times)]
+    if (answers.notes) f.special_instructions = [f.special_instructions, String(answers.notes)].filter(Boolean).join(' · ')
+    data(j).questions.pendingAnswers = { ...(data(j).questions.pendingAnswers || {}), ...pending }
+    data(j).questions.answeredForm = { at: iso(), keys: Object.keys(answers) }
+    await activity(j, 'form_answered', 'success', `Customer answered on the form: ${Object.keys(answers).join(', ')}`)
+    if (j.state === 'awaiting_info') await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() })
+    else if (['new', 'identified', 'escalated'].includes(j.state)) await setState(j, 'identified', { waiting_on: null, next_action_at: iso() })
+    else await save(j, { next_action_at: iso() })
+    return j
   }
 
   /** Approval decided in the inbox. */
@@ -391,7 +443,12 @@ export function createJourneyEngine(deps) {
     if (!fresh.length && q.rounds > 0) return escalate(j, 'Customer did not provide the information needed', { key: 'noinfo' })
     if (q.rounds >= MAX_QUESTION_ROUNDS) return escalate(j, `Still missing ${items.map((i) => i.key).join(', ')} after ${q.rounds} rounds of questions`, { key: 'rounds' })
     const round = q.rounds + 1
-    const message = await deps.compose(j, 'questions', { items, round })
+    let clarifyUrl = null
+    if (deps.clarify?.create) {
+      const form = await deps.clarify.create({ businessId: j.business_id, journeyId: j.id, purpose: 'details', items })
+      clarifyUrl = form.url; q.openForm = { token: form.token, round, at: iso() }
+    }
+    const message = await deps.compose(j, 'questions', { items, round, clarifyUrl })
     const performed = await guarded(j, 'ask_customer', {
       confidence: data(j).lastTriage?.confidence ?? 0.9, category: data(j).lastTriage?.category || 'new_enquiry', escalations: message.needsHuman ? ['low_confidence'] : [],
       title: `Ask ${data(j).facts.name || j.email_address || 'customer'} for ${items.map((i) => i.key.replace(/_/g, ' ')).join(', ')}`,
@@ -437,8 +494,10 @@ export function createJourneyEngine(deps) {
     if (!a) a = await deps.assess.run({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, address: f.property_address, requested, customerAnswers: { ...f, ...answers }, photos: f.photos || [] })
     // Storeys per elevation (imagery, records, customer answer); never defaults to single storey.
     let storeys = null
-    if (deps.storeys?.assess) {
-      storeys = await deps.storeys.assess({ lat: a.lat, lng: a.lng, attributes: a.attributes || {}, answers: { ...f, ...answers }, customerAnswer: answers.storeys ?? f.storeys ?? null, requested, verified: f.storeysVerified || [] }).catch((e) => ({ classification: 'unknown', unseenSides: ['front', 'rear', 'left', 'right'], sources: [], error: e.code || e.message, decision: { action: 'ask', question: STOREY_QUESTION, why: 'storey assessment failed' } }))
+    // Without imagery providers the per-elevation model still assembles the customer's own answer and any structured records; nothing defaults.
+    const storeyAssess = deps.storeys?.assess || (async ({ attributes, answers: ans, customerAnswer, requested: req }) => { const st = assembleStoreys([...evidenceFromAttributes(attributes, ans), ...evidenceFromCustomerAnswer(customerAnswer)]); return { ...st, decision: storeyDecision({ storeys: st, requested: req }) } })
+    {
+      storeys = await storeyAssess({ lat: a.lat, lng: a.lng, attributes: a.attributes || {}, answers: { ...f, ...answers }, customerAnswer: answers.storeys ?? f.storeys ?? null, requested, verified: f.storeysVerified || [] }).catch((e) => ({ classification: 'unknown', unseenSides: ['front', 'rear', 'left', 'right'], sources: [], error: e.code || e.message, decision: { action: 'ask', question: STOREY_QUESTION, why: 'storey assessment failed' } }))
       if (storeys.classification !== 'unknown' && storeys.maxExposedLevels != null && !(a.attributes?.storeys?.value >= 1 && a.attributes.storeys.status === 'measured')) {
         a.attributes = { ...(a.attributes || {}), storeys: { value: storeys.maxExposedLevels, unit: 'storeys', status: storeys.verified ? 'measured' : storeys.sources.includes('customer') && !storeys.sources.includes('imagery') ? 'customer_reported' : 'inferred', source: storeys.basis || storeys.sources[0] || 'storeys', evidence: { classification: storeys.classification, unseenSides: storeys.unseenSides } } }
         a.unknowns = (a.unknowns || []).filter((u) => u.attribute !== 'storeys')
@@ -528,10 +587,12 @@ export function createJourneyEngine(deps) {
     if (data(j).acceptance && !handoffState(j).approved) await queueHandoff(j, 'approved')
     const found = await deps.slots.find({ businessId: j.business_id, journeyId: j.id, job: { lat: a.lat, lng: a.lng, elapsedMin: q.duration?.recommendedBookingMin || q.duration?.elapsedMin || 180, crew: q.duration?.crew || 2, services: data(j).requested || [], valueExGst: q.recommendedExGst, commercial: (data(j).requested || []).includes('commercial') }, preferences: parsePreferences(f.preferred_times), fromDate: deps.todayNz ? deps.todayNz() : iso().slice(0, 10) })
     if (!found.slots?.length) return escalate(j, `No bookable slot in the next ${found.horizonDays || 14} days (${Object.entries(found.rejected || {}).map(([k, v]) => `${k}: ${v}`).join(', ')})`, { key: 'noslots', kind: 'schedule_conflict' })
-    const offered = found.slots.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score }))
+    const offered = found.slots.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score, reasons: s.reasons || [] }))
     const round = (data(j).slotRounds = (data(j).slotRounds || 0) + 1)
     data(j).slots = { offered, offeredAt: iso(), selected: null, round }
-    const message = await deps.compose(j, 'slots', { slots: offered, quote: q })
+    let slotUrl = null
+    if (deps.clarify?.create) { const form = await deps.clarify.create({ businessId: j.business_id, journeyId: j.id, purpose: 'slots', slots: offered }); slotUrl = form.url; data(j).slots.formToken = form.token }
+    const message = await deps.compose(j, 'slots', { slots: offered, quote: q, slotUrl })
     const performed = await guarded(j, 'offer_slots', {
       confidence: 0.95, category: 'booking_request', valueInclGst: q.customerTotalInclGst, title: `Offer ${offered.length} appointment times to ${f.name || j.email_address}`,
       payload: { approvalKind: 'booking_proposal', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `slots:r${round}`, slots: offered },
@@ -563,6 +624,12 @@ export function createJourneyEngine(deps) {
     const s = data(j).slots, q = data(j).quote, f = data(j).facts
     const chosen = s?.offered?.find((o) => o.option === Number(s.selected)) || s?.offered?.find((o) => o.startUtc === s.selected)
     if (!chosen) { data(j).slots = null; return setState(j, 'accepted', { waiting_on: null }) }
+    if (chosen.reasons?.includes('weather not checked')) {
+      // Re-check now; if the forecast is still unavailable the booking stays unconfirmed and a person decides.
+      const wx = deps.slots.weatherForSlot ? await deps.slots.weatherForSlot({ businessId: j.business_id, lat: data(j).assessment?.lat, lng: data(j).assessment?.lng, slot: chosen }).catch(() => ({ unknown: true })) : { unknown: true }
+      if (wx.unknown) return escalate(j, `Weather could not be checked for ${chosen.label}; booking left unconfirmed`, { key: `weather:${chosen.startUtc}`, kind: 'schedule_review', priority: 'normal', slot: chosen })
+      if (wx.suitable === false) { data(j).slots = null; await activity(j, 'slot_weather', 'info', `${chosen.label} now looks unsuitable (${wx.reason || 'weather'}); offering new times`); return setState(j, 'accepted', { waiting_on: null }) }
+    }
     const performed = await guarded(j, 'create_booking', {
       confidence: 0.95, category: 'booking_request', valueInclGst: q.customerTotalInclGst, kind: 'booking',
       title: `Book ${f.name || j.email_address} for ${chosen.label}`,
@@ -697,7 +764,7 @@ export function createJourneyEngine(deps) {
   /** The lead's own job, when the journey started from one, so the quote lands on it rather than on a new job. */
   function leadJobId(j) { return j.channel === 'web_lead' ? (data(j).lead?.jobId || j.job_id || null) : null }
 
-  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, advance, tick, tickOne, STATES }
+  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, onStructuredAnswers, advance, tick, tickOne, STATES }
 }
 
 // ---------- small pure helpers ----------

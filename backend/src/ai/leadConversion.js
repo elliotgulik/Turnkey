@@ -58,6 +58,7 @@ export function recordFromLeadPayload(payload, { leadId, now = () => Date.now() 
     areaPolys: (payload.areas || []).filter((a) => a.points?.length).map((a, i) => ({ id: `a${now()}_${i}`, service: a.service, size: a.size, unit: a.unit, points: a.points, geoPts: a.geoPts || null, notes: '', photoPaths: [] })),
     mapCenter: payload.mapCenter || null, preferredDate: payload.preferredDate || null, preferredWindow: payload.preferredWindow || null,
     pendingPhotos: (payload.photos || []).slice(),
+    propertyDetails: payload.propertyDetails && typeof payload.propertyDetails === 'object' ? payload.propertyDetails : null,
     requestSubmittedAt: sid, historicalImport: !!payload.historicalImport,
     duetConverted: true, // tells the jobs trigger this row is the evented lead, not a second enquiry
   }

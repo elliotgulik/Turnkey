@@ -4,6 +4,7 @@
 import { createJourneyEngine } from './ai/journey.js'
 import { createJourneyDeps } from './ai/journeyDeps.js'
 import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
+import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { createLeadConverter } from './ai/leadConversion.js'
 import { assembleStoreys, storeyPriceImpact, SIDES, STOREY_PIPELINE_VERSION } from './ai/storeys.js'
 import { scoreStoreys, calibration } from './ai/storeyEval.js'
@@ -420,6 +421,8 @@ export function installJourneyRoutes(app, h) {
     await log(req.businessId, { automation: 'property_measurement', stage: 'storeys_corrected', outcome: 'info', actor: req.userId, job_id: job.id, summary: `Crew recorded ${truth.classification}${prediction ? ` (Duet had ${prediction.classification})` : ''} at ${address}`, detail: { assembled: assembleStoreys(verifiedEvidence) } })
     return { item: saved, predictionWas: prediction }
   }))
+
+  installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now })
 
   // ---------- worker ----------
   let running = false

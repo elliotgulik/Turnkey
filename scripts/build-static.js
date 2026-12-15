@@ -51,6 +51,7 @@ const assets = [
   "sales-experience.css",
   "booking.html",
   "quote.html",
+  "clarify.html",
   "measure.html",
   "measure.js",
   "measure.css",
