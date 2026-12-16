@@ -102,3 +102,7 @@ Approvals tab sends them from the connected Gmail on approval; only autonomous m
 with live actions sends them unseen, and then a note goes on the job. The status
 change to Unsuccessful is not a customer message, so it happens on the decline itself.
 `POST /api/ai/quote-replies/scan {dryRun:true}` shows how recent replies would be read.
+
+Questions and unclear replies park as `customer_reply` items ("Customer reply to answer") with the
+customer's words and the ServiceM8 job number; answer from the job, then press "Done, I've replied".
+Needs migration `20261222090000_duet_customer_reply_kind.sql` (adds the kind to the check constraint).
