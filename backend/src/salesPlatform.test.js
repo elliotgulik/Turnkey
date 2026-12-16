@@ -992,17 +992,21 @@ test('webhooks route refreshes all subscriptions from stored credentials, return
   const before={api_key_enc:connection.api_key_enc,auto_handoff:connection.auto_handoff,webhook_enc:connection.webhook_enc,webhook_token_hash:connection.webhook_token_hash};
   const {route}=setup(db,async(url,opts)=>{
     calls.push({url,body:new URLSearchParams(opts.body)});
-    assert.equal(url,'https://api.servicem8.com/webhook_subscriptions/object');assert.equal(opts.method,'POST');
+    assert.ok(['https://api.servicem8.com/webhook_subscriptions/object','https://api.servicem8.com/webhook_subscriptions/event'].includes(url),url);assert.equal(opts.method,'POST');
     assert.equal(opts.headers['X-API-Key'],'synthetic-private-key');return response({});
   });
   let res=await route('POST','/api/sales/servicem8/webhooks',owner);
   assert.equal(res.statusCode,200);assert.equal(res.body.webhookSubscribed,true);assert.ok(res.body.webhookSubscribedAt);
   assert.equal(res.body.credentialsReady,true);assert.equal(res.body.lastError,null);
-  assert.deepEqual(calls.map(c=>c.body.get('object')),['job','jobpayment','jobactivity']);
-  assert.deepEqual(calls.map(c=>c.body.get('unique_id')),[`turnkey-${id(2)}-job`,`turnkey-${id(2)}-jobpayment`,`turnkey-${id(2)}-jobactivity`]);
+  const objectCalls=calls.filter(c=>c.url.endsWith('/object')),eventCalls=calls.filter(c=>c.url.endsWith('/event'));
+  assert.deepEqual(objectCalls.map(c=>c.body.get('object')),['job','jobpayment','jobactivity']);
+  assert.deepEqual(objectCalls.map(c=>c.body.get('unique_id')),[`turnkey-${id(2)}-job`,`turnkey-${id(2)}-jobpayment`,`turnkey-${id(2)}-jobactivity`]);
+  // Arrivals and departures for time on jobs (ai/jobTime.js) are event subscriptions on the same callback.
+  assert.deepEqual(eventCalls.map(c=>c.body.get('event')),['job.checked_in','job.checked_out']);
+  assert.deepEqual(eventCalls.map(c=>c.body.get('unique_id')),[`turnkey-${id(2)}-job.checked_in`,`turnkey-${id(2)}-job.checked_out`]);
   assert.ok(calls.every(c=>c.body.get('callback_url').startsWith('https://backend.example/api/servicem8/webhook/')));
   res=await route('POST','/api/sales/servicem8/webhooks',owner);
-  assert.equal(res.statusCode,200);assert.equal(calls.length,6);
+  assert.equal(res.statusCode,200);assert.equal(calls.length,10);
   for(const [key,value] of Object.entries(before))assert.equal(connection[key],value);
   assert.equal(db.tables.integration_tasks,undefined);assert.equal(db.tables.jobs,undefined);
   assert.doesNotMatch(JSON.stringify(res.body),/synthetic-private-key|_enc|webhook_token_hash|dddddddd/);

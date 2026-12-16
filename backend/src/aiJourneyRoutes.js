@@ -5,6 +5,7 @@ import { createJourneyEngine } from './ai/journey.js'
 import { createJourneyDeps } from './ai/journeyDeps.js'
 import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
 import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
+import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
 import { createLeadConverter } from './ai/leadConversion.js'
 import { assembleStoreys, storeyPriceImpact, SIDES, STOREY_PIPELINE_VERSION } from './ai/storeys.js'
 import { scoreStoreys, calibration } from './ai/storeyEval.js'
@@ -453,7 +454,70 @@ export function installJourneyRoutes(app, h) {
     return { item: saved, predictionWas: prediction }
   }))
 
-  installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now })
+  installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now, readServiceM8List: h.readServiceM8List || null, salesPlatform: h.salesPlatform || null, enqueueApproval })
+
+  // ---------- time on jobs (ServiceM8 check-ins and crew positions) ----------
+  const geocodeCache = new Map()
+  async function coordsFor(address) {
+    if (!address || !deps.geocoder) return null
+    if (!geocodeCache.has(address)) geocodeCache.set(address, deps.geocoder.geocode(address).then((r) => (r?.[0] && Number.isFinite(r[0].lat) ? { lat: r[0].lat, lng: r[0].lng } : null), () => null))
+    return geocodeCache.get(address)
+  }
+  async function jobTimeReport(businessId, { from, to }) {
+    const [events, bookings] = await Promise.all([
+      unwrap(db.from('ai_job_time_events').select('event,job_uuid,staff_uuid,at,lat,lng,source').eq('business_id', businessId).gte('at', from).lte('at', to).order('at')),
+      unwrap(db.from('calendar_events').select('external_id,title,start_time,end_time,details').eq('business_id', businessId).eq('source', 'servicem8').gte('start_time', from).lte('start_time', to).order('start_time')),
+    ])
+    const checkins = sessionsFromCheckins(events)
+    const pings = events.filter((e) => e.event === 'location')
+    const byJob = new Map()
+    for (const b of bookings) { const k = b.details?.jobUuid; if (!k) continue; const j = byJob.get(k) || { jobUuid: k, title: b.details?.personName || b.title, address: b.details?.address || '', scheduledMin: 0, staff: b.details?.assignedStaff || [], dayStartUtc: b.start_time, dayEndUtc: b.end_time }; j.scheduledMin += Math.max(0, Math.round((Date.parse(b.end_time) - Date.parse(b.start_time)) / 60000)); j.dayStartUtc = j.dayStartUtc < b.start_time ? j.dayStartUtc : b.start_time; j.dayEndUtc = j.dayEndUtc > b.end_time ? j.dayEndUtc : b.end_time; byJob.set(k, j) }
+    for (const s of checkins) if (!byJob.has(s.job_uuid)) byJob.set(s.job_uuid, { jobUuid: s.job_uuid, title: 'Job ' + s.job_uuid.slice(0, 8), address: '', scheduledMin: 0, staff: [], dayStartUtc: s.startAt, dayEndUtc: s.endAt || s.startAt })
+    const jobs = []
+    for (const j of byJob.values()) {
+      let sessions = checkins.filter((s) => s.job_uuid === j.jobUuid)
+      if (!sessions.length && pings.length && j.address) {
+        const c = await coordsFor(j.address)
+        if (c) sessions = sessionsFromLocations(pings, { job_uuid: j.jobUuid, ...c, dayStartUtc: new Date(Date.parse(j.dayStartUtc) - 2 * 3600000).toISOString(), dayEndUtc: new Date(Date.parse(j.dayEndUtc) + 4 * 3600000).toISOString() })
+      }
+      const sum = summariseJob(sessions)
+      jobs.push({ ...j, actual: sum, variancePct: sum.elapsedMin != null && j.scheduledMin ? Math.round(((sum.elapsedMin - j.scheduledMin) / j.scheduledMin) * 100) : null, sessions: sessions.map((s) => ({ staff: s.staff_uuid, startAt: s.startAt, endAt: s.endAt, minutes: s.minutes, source: s.source, open: s.open })) })
+    }
+    const measured = jobs.filter((j) => j.actual.elapsedMin != null)
+    return {
+      jobs: jobs.sort((a, b) => String(b.dayStartUtc).localeCompare(String(a.dayStartUtc))),
+      totals: { jobs: jobs.length, measured: measured.length, fromCheckins: measured.filter((j) => j.actual.source === 'checkin').length, fromLocations: measured.filter((j) => j.actual.source === 'location').length, avgVariancePct: measured.filter((j) => j.variancePct != null).length ? Math.round(measured.filter((j) => j.variancePct != null).reduce((n, j) => n + j.variancePct, 0) / measured.filter((j) => j.variancePct != null).length) : null },
+      events: { checkins: events.filter((e) => e.event === 'checked_in').length, checkouts: events.filter((e) => e.event === 'checked_out').length, locations: pings.length, lastLocationAt: pings.at(-1)?.at || null },
+    }
+  }
+  app.get(`${base}/job-time`, ...guard, route(async (req) => {
+    const to = req.query.to ? new Date(String(req.query.to)) : new Date(now()), from = req.query.from ? new Date(String(req.query.from)) : new Date(to.getTime() - 14 * 86400000)
+    if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) throw fail('from and to must be dates')
+    const g = await globalControls(req.businessId)
+    const staff = h.readServiceM8List && g.track_crew_location ? await h.readServiceM8List(req.businessId, '/staff.json?$filter=' + encodeURIComponent('active eq 1')).catch(() => []) : []
+    return { ...(await jobTimeReport(req.businessId, { from: from.toISOString(), to: to.toISOString() })), tracking: !!g.track_crew_location, servicem8: !!h.readServiceM8List,
+      crew: staff.map((s) => ({ uuid: s.uuid, name: [s.first, s.last].filter(Boolean).join(' '), lat: Number(s.lat) || null, lng: Number(s.lng) || null, at: s.geo_timestamp || null, navigatingTo: s.navigating_to_job_uuid || null })) }
+  }))
+  app.put(`${base}/job-time/settings`, ...guard, route(async (req) => {
+    owner(req)
+    const on = req.body?.trackCrewLocation === true
+    await unwrap(db.from('ai_global_controls').upsert({ business_id: req.businessId, track_crew_location: on, updated_at: new Date(now()).toISOString() }, { onConflict: 'business_id' }))
+    await log(req.businessId, { automation: 'duration_prediction', stage: 'tracking_setting', outcome: 'info', actor: req.userId, summary: `Crew position tracking turned ${on ? 'on' : 'off'}` })
+    return { trackCrewLocation: on }
+  }))
+  /** Store each crew member's last-known position; same geo_timestamp twice is stored once. */
+  async function pollCrewLocations() {
+    if (!h.readServiceM8List) return 0
+    const on = await unwrap(db.from('ai_global_controls').select('business_id').eq('track_crew_location', true).limit(200))
+    let n = 0
+    for (const { business_id: businessId } of on) {
+      const staff = await h.readServiceM8List(businessId, '/staff.json?$filter=' + encodeURIComponent('active eq 1')).catch(() => null)
+      if (!staff) continue
+      const rows = locationRowsFromStaff(staff, { now }).map((r) => ({ ...r, business_id: businessId }))
+      if (rows.length) { const { error } = await db.from('ai_job_time_events').upsert(rows, { onConflict: 'business_id,staff_uuid,at', ignoreDuplicates: true }); if (!error) n += rows.length }
+    }
+    return n
+  }
 
   // ---------- worker ----------
   let running = false
@@ -475,12 +539,13 @@ export function installJourneyRoutes(app, h) {
           }
         }
         await engine.tick(businessId).catch((e) => console.warn('[AI journeys]', businessId, e.code || e.message))
+        if (Math.floor(now() / 60000) % 5 === 0) await pollCrewLocations().catch((e) => console.warn('[AI job time]', e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent
       }
     } catch (e) { console.warn('[AI journey worker]', e.code || e.message) } finally { running = false }
   }
 
-  return { engine, deps, tick, captureOutcomes, readinessFor, worker, converter }
+  return { engine, deps, tick, captureOutcomes, readinessFor, worker, converter, jobTimeReport, pollCrewLocations }
 }
 
 function looksLikeCustomer(email) {

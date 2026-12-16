@@ -12,6 +12,7 @@ import express from 'express'
 import crypto from 'node:crypto'
 import * as sm8 from './providers/servicem8.js'
 import { performServiceM8Handoff } from './servicem8Sync.js'
+import { eventRowsFromWebhook } from './ai/jobTime.js'
 import { parseWebhookRequest, processServiceM8Event } from './servicem8Webhooks.js'
 import { encryptToken, decryptToken } from './crypto.js'
 
@@ -249,7 +250,19 @@ export function createServiceM8Router({ authClient, requireBusiness, oauthStateS
       // per developer.servicem8.com/docs/webhooks-overview.
       return res.status(200).send(parsed.challenge)
     }
-    if (parsed.kind !== 'event') return res.sendStatus(200) // unrecognised shape — ack anyway, nothing to retry
+    if (parsed.kind !== 'event') {
+      // Event subscriptions (job.checked_in / job.checked_out) arrive in a shape the
+      // docs do not spell out; whatever we can read is kept, the whole body with it.
+      const rows = eventRowsFromWebhook(req.body)
+      if (rows.length) {
+        res.status(200).json({ received: true })
+        const tokenHash = hashToken(req.params.token)
+        const { data } = await authClient.from('servicem8_connections').select('business_id').eq('webhook_token_hash', tokenHash).maybeSingle()
+        if (data?.business_id) await authClient.from('ai_job_time_events').insert(rows.map((r) => ({ ...r, business_id: data.business_id }))).then(({ error }) => { if (error) console.warn('[ServiceM8 webhook] job time event not stored', error.code || error.message) })
+        return
+      }
+      return res.sendStatus(200) // unrecognised shape — ack anyway, nothing to retry
+    }
 
     // Ack fast, same reasoning as this backend's existing Stripe/Meta
     // webhook handlers — a downstream failure shouldn't make ServiceM8

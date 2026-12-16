@@ -460,6 +460,7 @@ export function installSalesPlatform(
     );
     return generation;
   }
+  const JOB_TIME_EVENTS = ["job.checked_in", "job.checked_out"];
   async function subscribe(businessId, objects = ["job", "jobpayment", "jobactivity"]) {
     const c = await conn(businessId);
     if (!c) throw fail("Connect ServiceM8 before connecting status updates.", 409);
@@ -482,6 +483,17 @@ export function installSalesPlatform(
           unique_id: "turnkey-" + c.generation + "-" + object,
         }),
       });
+    }
+    // Event subscriptions (not field changes): a staff member arriving at or leaving a job
+    // site, for measuring time on jobs (ai/jobTime.js). Best effort: an account that cannot
+    // register them keeps its object subscriptions.
+    for (const event of JOB_TIME_EVENTS) {
+      try {
+        await call(businessId, "/webhook_subscriptions/event", {
+          base: "https://api.servicem8.com", generation, method: "POST",
+          body: new URLSearchParams({ event, callback_url: callback, unique_id: "turnkey-" + c.generation + "-" + event }),
+        });
+      } catch (error) { console.warn("[ServiceM8] event webhook not registered", event, error.status || error.message); }
     }
     const saved = await unwrap(db.from("servicem8_connections")
       .update({ webhook_subscribed_at: new Date().toISOString() })

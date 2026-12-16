@@ -21,6 +21,7 @@ export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'asse
 export const MAX_QUESTION_ROUNDS = 2
 import { assembleStoreys, evidenceFromAttributes, evidenceFromCustomerAnswer, storeyDecision } from './storeys.js'
 import { estimateUnknowns, quantityFor } from './propertyAssessment.js'
+import { objectionReply } from './objections.js'
 import { contactReviewReason } from './handoffSync.js'
 
 export const SLOT_OFFER_COUNT = 3
@@ -264,6 +265,26 @@ export function createJourneyEngine(deps) {
     return { journey: j }
   }
 
+  /**
+   * A recognised objection to the quote. Nova's reply for it is drafted (sent only when the
+   * email assistant mode allows); an unhappy-with-current-cleaner reply is a hot lead for a call.
+   */
+  async function handleObjection(j, email, t) {
+    const ob = t.objection
+    data(j).objections = [...(data(j).objections || []), { key: ob.key, emailId: email.id, at: iso() }]
+    if (ob.hot) return escalate(j, `Hot lead: ${ob.label}. Call ${data(j).facts.name || j.email_address} rather than emailing.`, { key: `hot:${email.id}`, kind: 'customer_reply', priority: 'high', emailId: email.id, triage: t })
+    const sender = deps.senderName ? await deps.senderName(j.business_id).catch(() => 'Elliot') : 'Elliot'
+    const reply = objectionReply(ob.key, { firstName: String(data(j).facts.name || '').split(' ')[0], sender })
+    if (!reply) return escalate(j, `Customer reply needs a person: ${t.summary}`, { key: `review:${email.id}`, kind: 'customer_reply', priority: 'normal' })
+    await guarded(j, 'answer_question', {
+      confidence: t.confidence, category: 'objection', escalations: [], title: `Reply to ${data(j).facts.name || j.email_address} (${ob.label.toLowerCase()})`,
+      payload: { approvalKind: 'email_draft', to: j.email_address, subject: reply.subject, bodyText: reply.body, threadId: j.thread_id, idempotencyKey: `objection:${email.id}`, inReplyTo: email.id, objection: ob.key },
+      perform: (p) => sendEmail(j, 'answer', p),
+    })
+    markStep(j, `objection:${email.id}`, { key: ob.key })
+    if (j.waiting_on !== 'approval') await save(j, { waiting_on: 'customer' })
+  }
+
   async function handleInbound(j, email) {
     const t = await deps.triage(j, email)
     data(j).lastTriage = { category: t.category, confidence: t.confidence, summary: t.summary, escalations: t.escalations, at: iso() }
@@ -275,6 +296,7 @@ export function createJourneyEngine(deps) {
     }
     mergeFacts(j, t)
     const st = j.state
+    if (t.category === 'objection' && t.objection?.key) return handleObjection(j, email, t)
     if (t.category === 'cancellation' && ['confirmed', 'booking', 'slots_offered', 'accepted'].includes(st)) return handleCancellation(j, email, t)
     if (t.category === 'reschedule_request' && ['confirmed', 'booking'].includes(st)) return handleReschedule(j, email, t)
     if (st === 'awaiting_info') {
@@ -633,7 +655,7 @@ export function createJourneyEngine(deps) {
     if (chosen.reasons?.includes('weather not checked')) {
       // Re-check now; if the forecast is still unavailable the booking stays unconfirmed and a person decides.
       const wx = deps.slots.weatherForSlot ? await deps.slots.weatherForSlot({ businessId: j.business_id, lat: data(j).assessment?.lat, lng: data(j).assessment?.lng, slot: chosen }).catch(() => ({ unknown: true })) : { unknown: true }
-      if (wx.unknown) return escalate(j, `Weather could not be checked for ${chosen.label}; booking left unconfirmed`, { key: `weather:${chosen.startUtc}`, kind: 'schedule_review', priority: 'normal', slot: chosen })
+      if (wx.unknown) return escalate(j, `Weather could not be checked for ${chosen.label}; booking left unconfirmed`, { key: `weather:${chosen.startUtc}`, kind: 'schedule_conflict', priority: 'normal', slot: chosen })
       if (wx.suitable === false) { data(j).slots = null; await activity(j, 'slot_weather', 'info', `${chosen.label} now looks unsuitable (${wx.reason || 'weather'}); offering new times`); return setState(j, 'accepted', { waiting_on: null }) }
     }
     const performed = await guarded(j, 'create_booking', {
@@ -685,7 +707,7 @@ export function createJourneyEngine(deps) {
 
   async function handleCancellation(j, email, t) {
     const b = data(j).booking
-    if (b?.activityUuid && !stepDone(j, `cancel:${email.id}`)) {
+    if ((b?.activityUuids?.length || b?.activityUuid) && !stepDone(j, `cancel:${email.id}`)) {
       const performed = await guarded(j, 'cancel_booking', { confidence: t.confidence, category: 'cancellation', escalations: ['cancellation'], title: `Cancel ${data(j).facts.name || j.email_address}'s booking`, payload: { approvalKind: 'booking_proposal', booking: b, idempotencyKey: `cancel:${email.id}` }, perform: async () => deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: b, reason: 'Customer cancelled by email' }) })
       if (performed) { markStep(j, `cancel:${email.id}`, {}); await setState(j, 'closed', { waiting_on: null, blocked_reason: 'Customer cancelled' }) }
       return

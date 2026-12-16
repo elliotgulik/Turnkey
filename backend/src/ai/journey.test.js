@@ -584,3 +584,67 @@ test('slot choice comes from the secure form; an unknown forecast leaves the boo
   assert.equal(journey.state, 'confirmed'); assert.equal(h.bookings.length, 1)
   assert.match(h.sent.find((m) => m.kind === 'confirmation').bodyText, /Leave a tap available/)
 })
+
+// ---------- objection handling in Nova's voice (16 Dec 2026) ----------
+import { detectObjection, objectionReply, OBJECTION_REPLIES, servicem8EmailTemplates } from './objections.js'
+test('objections: common pushback phrasings are recognised, and nothing else is', () => {
+  const cases = [
+    ['Thanks, we are just getting a few other quotes first', 'other_quotes'],
+    ['Hmm that is a bit too expensive for us sorry', 'too_expensive'],
+    ['Seems like a lot for what it is to be honest', 'expensive_service'],
+    ['Another company quoted us $400 less', 'others_cheaper'],
+    ['Could you do it for less? Any discount for cash?', 'do_it_for_less'],
+    ['I need to talk to my wife about it first', 'talk_to_partner'],
+    ['Do you have a card I can keep?', 'card'],
+    ["We've already got a guy who does our place", 'already_got_a_guy'],
+    ['Yeah pretty happy with him thanks', 'happy_with_current'],
+    ["Honestly not that happy with our current guy, he's always late", 'unhappy_with_current'],
+    ["Thanks, I'll get back to you", 'get_back_to_you'],
+  ]
+  for (const [text, key] of cases) assert.equal(detectObjection(text)?.key, key, text)
+  assert.equal(detectObjection('actually it is two storeys at the back, can you re-check'), null)
+  assert.equal(detectObjection('Yes go ahead and book us in'), null)
+  assert.equal(detectObjection(''), null)
+  assert.equal(detectObjection("not happy with our current guy").hot, true)
+})
+test('objections: every reply is personal, carries no price and uses only the name and sender', () => {
+  for (const [key, t] of Object.entries(OBJECTION_REPLIES)) {
+    const r = objectionReply(key, { firstName: 'Jo', sender: 'Elliot' })
+    assert.match(r.body, /^Hi Jo,/, key); assert.match(r.body, /Cheers,\nElliot$/, key)
+    assert.doesNotMatch(r.body, /\{\{/, key)
+    assert.doesNotMatch(r.body, /\$\d+(?!M)/, `${key}: no dollar figures beyond the insurance cover`)
+    assert.doesNotMatch(t.body, /99%|most expensive asset|No problem\. When do you think/, `${key}: not the Shark script`)
+  }
+  assert.equal(objectionReply('unhappy_with_current', { firstName: 'Jo' }), null, 'a hot lead is called, not emailed')
+  const sm8 = servicem8EmailTemplates()
+  assert.equal(sm8.length, Object.keys(OBJECTION_REPLIES).length)
+  assert.match(sm8[0].body, /\{job\.contact_first\}/); assert.ok(sm8.every((t) => t.name.length <= 50), 'ServiceM8 caps names at 50 chars')
+})
+test('no paid AI: a quoted customer who says they are getting other quotes gets Nova\'s reply drafted, not an escalation', async () => {
+  const h = noAi(harness({ gate: async ({ step }) => (step === 'answer_question' ? { action: 'approve', reasons: ['draft mode'] } : { action: 'execute', reasons: [] }) }))
+  h.deps.assess.run = async () => measured()
+  h.deps.senderName = async () => 'Elliot'
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-o', email: 'o@example.com', name: 'Olive Brown', address: '9 Example Street, Howick', requested: ['house_wash'] })
+  assert.equal(journey.state, 'quote_sent')
+  const before = h.approvals.length
+  await h.engine.onInboundEmail('biz', { ...h.email('e-obj'), from_address: 'o@example.com', subject: 'Re: your quote', body_text: 'Thanks Elliot, we are getting a couple of other quotes before deciding.' })
+  assert.notEqual(journey.state, 'escalated')
+  const a = h.approvals.at(-1)
+  assert.equal(h.approvals.length, before + 1)
+  assert.equal(a.kind, 'email_draft'); assert.match(a.title, /getting other quotes/)
+  assert.match(a.payload.bodyText, /^Hi Olive,/); assert.match(a.payload.bodyText, /smart to compare/); assert.match(a.payload.bodyText, /Cheers,\nElliot$/)
+  assert.equal(a.payload.objection, 'other_quotes')
+  assert.deepEqual(journey.data.objections.map((o) => o.key), ['other_quotes'])
+})
+test('no paid AI: a customer unhappy with their current cleaner is a hot lead for a call, no email drafted', async () => {
+  const h = noAi(harness())
+  h.deps.assess.run = async () => measured()
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-h', email: 'h@example.com', name: 'Hemi', address: '3 Example Street, Howick', requested: ['house_wash'] })
+  assert.equal(journey.state, 'quote_sent')
+  await h.engine.onInboundEmail('biz', { ...h.email('e-hot'), from_address: 'h@example.com', subject: 'Re: your quote', body_text: "We have a guy already but honestly not happy with him, he is always late and misses bits" })
+  assert.equal(journey.state, 'escalated')
+  assert.match(journey.blocked_reason, /Hot lead/)
+  const a = h.approvals.at(-1)
+  assert.equal(a.kind, 'customer_reply'); assert.equal(a.priority, 'high')
+  assert.equal(h.sent.some((m) => m.kind === 'answer'), false)
+})
