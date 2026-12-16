@@ -46,7 +46,8 @@ export function createOutbound({ db, getValidAccessToken, gmail, now = () => Dat
     const bodyHtml = '<div style="white-space:pre-wrap;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;line-height:1.5">' + esc(m.bodyText) + '</div>'
     let sent
     try {
-      sent = await gmail.sendMessage(auth.accessToken, { from: auth.account.email_address, to: m.to, subject: m.subject, bodyText: m.bodyText, bodyHtml, threadId: m.threadId || undefined })
+      // relayTo: the ServiceM8 Two Way Email address a reply goes to (the customer is m.to); headers keep it in ServiceM8's thread.
+      sent = await gmail.sendMessage(auth.accessToken, { from: auth.account.email_address, to: m.relayTo || m.to, subject: m.subject, bodyText: m.bodyText, bodyHtml, threadId: m.threadId || undefined, inReplyTo: m.inReplyTo || undefined, references: m.references || undefined })
       if (!sent?.id) throw Object.assign(new Error('Missing delivery confirmation'), { code: 'SEND_UNKNOWN' })
     } catch (e) {
       await unwrap(db.from('conversation_drafts').update({ status: e.code === 'SEND_REJECTED' ? 'draft' : 'unknown' }).eq('id', draftId).eq('business_id', m.businessId))
@@ -62,5 +63,30 @@ export function createOutbound({ db, getValidAccessToken, gmail, now = () => Dat
     return { id: sent.id, threadId: sent.threadId || m.threadId || null }
   }
 
-  return { send, sender }
+  /**
+   * ServiceM8 Two Way Email: customer replies to ServiceM8 email reach this inbox from
+   * messaging-service@post.servicem8.com, and a reply to that forwarded email is added to the
+   * job diary and sent on to the customer by ServiceM8. Finds the newest such email for a customer.
+   */
+  async function findServiceM8Relay(businessId, { customerEmail, jobNumber = null, days = 60 }) {
+    if (!gmail.searchMessageIds || !customerEmail) return null
+    const { auth } = await sender(businessId)
+    const ids = await gmail.searchMessageIds(auth.accessToken, `from:messaging-service@post.servicem8.com newer_than:${days}d "${String(customerEmail).replace(/"/g, '')}"`, 10)
+    // Newest first; prefer the email about this job number when the customer has several jobs.
+    let fallback = null
+    for (const id of ids) {
+      const msg = await gmail.getMessage(auth.accessToken, id)
+      const from = String(msg.from || '')
+      if (!/@post\.servicem8\.com/i.test(from) || !from.toLowerCase().includes(String(customerEmail).toLowerCase())) continue
+      const raw = String(msg.replyTo || '') || from
+      const addr = raw.match(/<([^>]+)>/)?.[1] || raw.trim()
+      if (!/@post\.servicem8\.com$/i.test(addr)) continue
+      const relay = { address: addr, threadId: msg.threadId, messageId: msg.messageId, references: [msg.references, msg.messageId].filter(Boolean).join(' '), subject: msg.subject }
+      if (!jobNumber || new RegExp(`#${jobNumber}\\b`).test(`${msg.subject || ''} ${msg.bodyText || ''}`)) return relay
+      fallback ||= relay
+    }
+    return fallback
+  }
+
+  return { send, sender, findServiceM8Relay }
 }
