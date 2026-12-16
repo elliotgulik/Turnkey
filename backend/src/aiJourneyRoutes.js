@@ -6,6 +6,7 @@ import { createJourneyDeps } from './ai/journeyDeps.js'
 import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
 import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
+import { createQuoteReplyHandler } from './ai/quoteReplies.js'
 import { createLeadConverter } from './ai/leadConversion.js'
 import { assembleStoreys, storeyPriceImpact, SIDES, STOREY_PIPELINE_VERSION } from './ai/storeys.js'
 import { scoreStoreys, calibration } from './ai/storeyEval.js'
@@ -456,6 +457,16 @@ export function installJourneyRoutes(app, h) {
 
   installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now, readServiceM8List: h.readServiceM8List || null, salesPlatform: h.salesPlatform || null, enqueueApproval })
 
+  // ---------- replies to ServiceM8 quotes ----------
+  // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
+  // objections get Nova's reply, the rest a short acknowledgement. Gated by the email assistant's mode.
+  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now }) : null
+  app.post(`${base}/quote-replies/scan`, ...guard, route(async (req) => {
+    if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
+    return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })
+  }))
+  app.get(`${base}/quote-replies`, ...guard, route(async (req) => ({ items: await unwrap(db.from('ai_quote_replies').select('*').eq('business_id', req.businessId).order('created_at', { ascending: false }).limit(100)) })))
+
   // ---------- time on jobs (ServiceM8 check-ins and crew positions) ----------
   const geocodeCache = new Map()
   async function coordsFor(address) {
@@ -540,6 +551,7 @@ export function installJourneyRoutes(app, h) {
         }
         await engine.tick(businessId).catch((e) => console.warn('[AI journeys]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 5 === 0) await pollCrewLocations().catch((e) => console.warn('[AI job time]', e.code || e.message))
+        if (quoteReplies) await quoteReplies.scan(businessId).catch((e) => console.warn('[AI quote replies]', businessId, e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent
       }
     } catch (e) { console.warn('[AI journey worker]', e.code || e.message) } finally { running = false }
