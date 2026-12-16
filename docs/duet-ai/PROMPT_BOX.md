@@ -117,3 +117,23 @@ terms. `verifyDraftFacts` rejects any dollar figure or time the facts do not con
 facts cannot answer (availability, discounts, unlisted prices) parks as "Customer reply to answer".
 Drafts park in Approvals in Draft mode like every other email. Spend is capped by
 `DUET_AI_MAX_CALLS_PER_DAY` and the NZ$ monthly limit in Radar's controls.
+
+## Claude on customer replies, objections and the prompt box (16 Dec 2026, paid AI on)
+
+- **Knowledge** (`backend/src/ai/novaKnowledge.js`): the Service & Process Guide, the Terms &
+  Conditions and the scope rule "a house wash is the house, including the outside of the guttering;
+  clearing inside the gutters is gutter cleaning" are in every customer-facing prompt and in the facts
+  for quote answers. Prices never live there.
+- **Quote answers** also estimate add-on prices for an unmeasured property by working the perimeter
+  back from the house-wash line (`estimateFromQuote`, single storey unless the job says otherwise).
+  Such drafts are titled "(price estimated from the quote: check it)".
+- **Objections**: `personalObjectionReply` has Claude rewrite Nova's fixed reply for the customer's
+  own message and register (same points, no new facts); the template is used when Claude is off or
+  the rewrite cannot be trusted. Applies to ServiceM8 quote replies and Gmail journeys; with Claude
+  triage on, pushback is still detected by the fixed rules.
+- **Prompt box**: when the rules cannot read a request, Claude maps it to the same intents
+  (`readCommand`); an instruction in the request ("apologise for the rain") makes Claude reword each
+  message around it (`adapt`), shown as reworded. Commands never send anything themselves.
+- **Owner corrections** (`backend/src/ai/corrections.js`): approving a draft after editing it asks
+  "what did you change and why"; the note and the before/after excerpt become `owner_corrections` in
+  later prompts, so a correction is made once.

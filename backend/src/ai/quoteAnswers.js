@@ -10,6 +10,7 @@
 import { SERVICES } from './serviceTaxonomy.js'
 import { effortRates, effortLine } from './effortPricing.js'
 import { quantityFor } from './propertyAssessment.js'
+import { knowledgeFacts, SCOPE_RULES } from './novaKnowledge.js'
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null }
 const ADDON_SERVICES = ['house_wash', 'roof_treatment', 'gutter', 'windows', 'spider', 'driveway', 'deck', 'fence']
@@ -54,6 +55,21 @@ export function addOnPrices({ assessment, rates, quoted = [], storeys = null }) 
   return out
 }
 
+/**
+ * When the property was never measured, size it from the house-wash line on the quote by
+ * inverting the effort formula (price = setup + rate × perimeter × storeyFactor^(storeys−1)).
+ * Single storey unless the job says otherwise. Marked estimated: the owner checks it.
+ */
+export function estimateFromQuote({ lines, rates, storeys = 1, classifyLine }) {
+  const hw = rates.house_wash
+  const line = lines.find((l) => { const c = classifyLine(l.item); return (typeof c === 'string' ? c : c?.service) === 'house_wash' })
+  if (!line || !(line.price_incl_gst > hw.setup)) return null
+  const sf = hw.storeyFactor ** Math.max(0, storeys - 1)
+  const perimeter = Math.round((line.price_incl_gst - hw.setup) / (hw.rate * sf))
+  if (!(perimeter >= 20 && perimeter <= 200)) return null
+  return { attributes: { perimeter_m: { value: perimeter, status: 'inferred', source: 'house_wash_price' }, storeys: { value: storeys, status: 'inferred' } }, basis: `perimeter about ${perimeter} m worked back from the house-wash price, ${storeys} storey${storeys > 1 ? 's' : ''} assumed` }
+}
+
 export const TERMS = Object.freeze({
   payment: 'within 7 days of the invoice',
   package_discount: '10% off when two services are booked together, 15% off three or more',
@@ -69,23 +85,28 @@ export const TERMS = Object.freeze({
  * @param {{latest:Function, key:Function}} d.cache          property cache (latest(businessId, key))
  * @param {(text:string) => string|null} d.classifyLine
  */
-export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine }) {
+export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, corrections = null }) {
   const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
   async function facts(businessId, job) {
     const materials = await readList(businessId, `/jobmaterial.json?$filter=${encodeURIComponent(`job_uuid eq '${job.uuid}' and active eq 1`)}`).catch(() => [])
     const f = quoteFacts(job, materials)
     const quoted = quotedServices(f.quoted_lines, classifyLine)
-    let addOns = {}, measured = false
+    let addOns = {}, measured = false, estimateBasis = null
+    const config = db ? await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null) : null
+    const rates = effortRates(config?.pricing_config)
     if (f.property_address && cache?.latest) {
       const row = await cache.latest(businessId, cache.key({ address: f.property_address })).catch(() => null)
-      if (row) {
-        measured = true
-        const config = db ? await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null) : null
-        addOns = addOnPrices({ assessment: row, rates: effortRates(config?.pricing_config), quoted })
-      }
+      if (row) { measured = true; addOns = addOnPrices({ assessment: row, rates, quoted }) }
     }
-    return { business: 'Nova Exterior', phone: '022 091 1825', ...f, services_on_quote: quoted.map((s) => SERVICES[s]?.label || s), add_on_prices_incl_gst: Object.keys(addOns).length ? Object.values(addOns) : 'none available: this property has not been measured, so any extra service must be priced by a team member', property_measured_by_duet: measured, terms: TERMS }
+    if (!measured) {
+      // Best effort from the quote itself; every figure is marked estimated for the owner.
+      const storeys = /\b(two|2|double)[- ]?stor/i.test(`${job.job_description || ''} ${f.quoted_lines.map((l) => l.item).join(' ')}`) ? 2 : 1
+      const est = estimateFromQuote({ lines: f.quoted_lines, rates, storeys, classifyLine })
+      if (est) { addOns = addOnPrices({ assessment: est, rates, quoted }); for (const v of Object.values(addOns)) { v.measured = false; v.estimated = true }; estimateBasis = est.basis }
+    }
+    const lessons = corrections ? await corrections.lessons(businessId).catch(() => []) : []
+    return { business: 'Nova Exterior', phone: '022 091 1825', ...f, services_on_quote: quoted.map((s) => SERVICES[s]?.label || s), add_on_prices_incl_gst: Object.keys(addOns).length ? Object.values(addOns) : 'none available: a team member must price any extra service', add_on_pricing_basis: estimateBasis ? `estimated (${estimateBasis}); the owner checks these before anything is sent` : measured ? 'from Duet\'s measurement of this property' : null, property_measured_by_duet: measured, key_terms: TERMS, ...knowledgeFacts([...quoted, ...Object.keys(addOns), 'gutter', 'house_wash']), ...(lessons.length ? { owner_corrections: lessons } : {}) }
   }
 
   /**
@@ -97,9 +118,9 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine }) {
     const f = await facts(businessId, job)
     const r = await ai.compose({
       kind: 'quote_question', senderName, customerFirstName: firstName || null, subject: email.subject || null, customerText: email.text || '', facts: f,
-      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS: whether something is included (check quoted_lines and services_on_quote), what an extra service would cost (only if it is in add_on_prices_incl_gst, quoting the exact figure and noting the package discount if it would then apply), or the terms. If they ask for something FACTS cannot answer (a price not listed, availability, a discount, scope outside the quote), say a team member will confirm and set needs_human true. Do not resend the whole quote. Do not use the word "quote" more than twice. Two short paragraphs at most, then offer to lock in a day.`,
+      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS, as a knowledgeable owner would: what is and is not included (quoted_lines, services_on_quote and service_scope: for example a house wash covers the outside of the gutters but not clearing inside them), what an extra service would cost (only a figure in add_on_prices_incl_gst, stated plainly as the price to add it, and mention the package discount if a second service would then apply), how a service is done (service_process) or the terms. If FACTS has no price for what they ask about, or they ask about availability, a discount or something outside our services, say a team member will confirm that part and set needs_human true. Do not resend the whole quote. Two short paragraphs at most, then offer to lock in a day.`,
     })
-    return { subject: r.subject, body: r.body, needsHuman: !!r.needsHuman, needsHumanReason: r.needsHumanReason || null, unsupported: r.unsupportedClaims || [], model: r.model || null, facts: f }
+    return { subject: r.subject, body: r.body, needsHuman: !!r.needsHuman, needsHumanReason: r.needsHumanReason || null, unsupported: r.unsupportedClaims || [], model: r.model || null, facts: f, estimated: !!f.add_on_pricing_basis && !f.property_measured_by_duet }
   }
 
   return { answer, facts }

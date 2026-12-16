@@ -164,3 +164,20 @@ export function servicem8EmailTemplates() {
     body: t.body.replace(/\{\{first_name\}\}/g, '{job.contact_first}').replace(/\{\{sender\}\}/g, 'Elliot'),
   }))
 }
+
+/**
+ * Nova's reply for an objection, adapted to this customer's own message and register when
+ * paid composing is on; the fixed template otherwise (or whenever the adapted draft cannot be
+ * trusted). Never changes the points made or adds facts.
+ */
+export async function personalObjectionReply(ai, key, { firstName, sender, customerText, log = null, lessons = [] }) {
+  const base = objectionReply(key, { firstName, sender })
+  if (!base) return null
+  if (!ai?.enabled?.('compose') || !ai.adapt || !customerText) return { ...base, adapted: false }
+  try {
+    const r = await ai.adapt({ senderName: sender || 'Elliot', customerFirstName: firstName || null, customerText, reference: base, purpose: `Reply to a customer who, after receiving our quote, said: ${OBJECTIONS.find((o) => o.key === key)?.label || key}. Keep them warm and leave the door open without pushing.`, facts: { public_liability: '$1M', google_rating: 'five stars', ...(lessons.length ? { owner_corrections: lessons } : {}) } })
+    if (!r.needsHuman && r.body.trim()) return { subject: base.subject, body: r.body, adapted: true, model: r.model || null }
+    if (log) await log(`objection reply kept as template: ${r.needsHumanReason || 'model asked for a person'}`)
+  } catch (e) { if (log) await log(`objection reply kept as template: ${e.message}`) }
+  return { ...base, adapted: false }
+}

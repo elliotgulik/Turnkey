@@ -83,6 +83,7 @@ export const HELP = [
   'Quotes: "follow ups" (quotes still waiting after ServiceM8\'s own reminders)',
   'Reviews: "review requests" (recently completed, paid jobs)',
   'Payments: "payment reminders" (invoices sent and still unpaid)',
+  'Add how to say it: "move Thursday to Friday, apologise for the rain" rewords the messages',
 ]
 
 /** Nova's messages for the prompt box. Only the named placeholders are filled, from records. */
@@ -165,7 +166,7 @@ const sm8Date = (wall) => (wall ? String(wall).slice(0, 10) : null)
  * @param {(businessId:string, item:object) => Promise<{id?:string, duplicate?:boolean}>} deps.enqueueApproval
  * @param {(businessId:string, entry:object) => Promise<void>} deps.log
  */
-export function createCommandRunner({ db, now = () => Date.now(), weatherFor, readList = null, sm8Request = null, senderName, enqueueApproval, log }) {
+export function createCommandRunner({ db, now = () => Date.now(), weatherFor, readList = null, sm8Request = null, senderName, enqueueApproval, log , ai = null }) {
   const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
   const today = () => nzDateString(new Date(now()))
 
@@ -213,7 +214,7 @@ export function createCommandRunner({ db, now = () => Date.now(), weatherFor, re
 
   function draft(kind, vars, extra) {
     const t = COMMAND_TEMPLATES[kind]
-    return { kind: 'email_draft', template: kind, subject: renderTemplate(t.subject, vars), bodyText: renderTemplate(t.body, vars), ...extra }
+    return { kind: 'email_draft', template: kind, subject: renderTemplate(t.subject, vars), bodyText: renderTemplate(t.body, vars), firstName: vars.first_name || null, facts: vars, ...extra }
   }
 
   async function moveBooking(businessId, p) {
@@ -354,22 +355,63 @@ export function createCommandRunner({ db, now = () => Date.now(), weatherFor, re
   }
 
   /** Read and answer one request. Never sends anything. */
+  /** Fixed rules first; when they cannot read the request and Claude is on, Claude maps it to the same intents. */
+  async function read(businessId, text) {
+    let p = parseCommand(text, { today: today() })
+    if ((p.intent === 'unknown' || p.needs) && ai?.enabled?.('triage') && ai.readCommand) {
+      try {
+        const t = today()
+        const r = await ai.readCommand({ text, today: t, weekday: nzWeekday(t), help: HELP })
+        if (r.intent && r.intent !== 'unknown') {
+          p = { ...p, intent: r.intent, readBy: 'claude', note: r.note || null, needs: r.needs || null }
+          if (r.intent === 'move_booking') { p.from = r.from || p.from; p.to = r.to || p.to; if (!p.from || !p.to) p.needs = p.needs || 'Which day are the bookings on, and which day should they move to?'; else p.needs = null }
+          if (r.intent === 'schedule_day' || r.intent === 'weather') p.day = r.day || p.day || p.days?.[0]
+          if (['weather', 'weather_reschedule'].includes(r.intent)) p.horizonDays = r.horizonDays || p.horizonDays || 7
+          if (r.intent === 'schedule_day' && !p.day) p.needs = r.needs || 'Which day?'
+        } else if (r.needs) p = { ...p, needs: r.needs, readBy: 'claude' }
+      } catch (e) { if (log) await log(businessId, { automation: 'email_assistant', stage: 'command', outcome: 'info', summary: `Prompt box: Claude could not read the request (${e.code || e.message})` }).catch(() => {}) }
+    }
+    return p
+  }
+
+  /** With an instruction from staff ("say sorry about the rain"), Claude rewords each message around it; the template otherwise. */
+  async function reword(businessId, proposals, p) {
+    if (!p.note || !ai?.enabled?.('compose') || !ai.adapt) return proposals
+    const sender = await senderName(businessId)
+    const out = []
+    for (const pr of proposals) {
+      try {
+        const r = await ai.adapt({ senderName: sender, customerFirstName: pr.firstName || null, reference: { subject: pr.subject, body: pr.bodyText }, purpose: pr.title, note: p.note, facts: pr.facts || {} })
+        out.push(!r.needsHuman && r.body.trim() ? { ...pr, bodyText: r.body, subject: r.subject || pr.subject, reworded: true } : pr)
+      } catch { out.push(pr) }
+    }
+    return out
+  }
+
   async function run(businessId, text) {
-    const p = parseCommand(text, { today: today() })
-    const base = { intent: p.intent, parsed: p, summary: '', findings: [], proposals: [], warnings: [], help: null }
+    const p = await read(businessId, text)
+    const base = { intent: p.intent, parsed: p, summary: '', findings: [], proposals: [], warnings: [], help: null, readBy: p.readBy || 'rules' }
     if (p.needs) return { ...base, summary: p.needs }
     try {
-      if (p.intent === 'move_booking') return { ...base, ...(await moveBooking(businessId, p)) }
-      if (p.intent === 'schedule_day') return { ...base, ...(await scheduleDay(businessId, p)) }
-      if (p.intent === 'weather') return { ...base, ...(await weather(businessId, p)) }
-      if (p.intent === 'weather_reschedule') return { ...base, ...(await weather(businessId, p, { propose: true })) }
-      if (p.intent === 'followups') return { ...base, ...(await followups(businessId)) }
-      if (p.intent === 'reviews') return { ...base, ...(await reviews(businessId)) }
-      if (p.intent === 'payments') return { ...base, ...(await payments(businessId)) }
+      const result = await runIntent(businessId, p)
+      if (result) return { ...base, ...result, proposals: await reword(businessId, result.proposals || [], p) }
     } finally {
-      if (log) await log(businessId, { automation: 'email_assistant', stage: 'command', outcome: 'info', summary: `Prompt box: ${p.intent} — ${text.slice(0, 120)}` }).catch(() => {})
+      if (log) await log(businessId, { automation: 'email_assistant', stage: 'command', outcome: 'info', summary: `Prompt box: ${p.intent}${p.readBy === 'claude' ? ' (read by Claude)' : ''} — ${text.slice(0, 120)}` }).catch(() => {})
     }
     return { ...base, summary: p.intent === 'help' ? 'Here is what the prompt box understands.' : 'I did not understand that. Try one of these.', help: HELP }
+  }
+
+  async function runIntent(businessId, p) {
+    {
+      if (p.intent === 'move_booking') return moveBooking(businessId, p)
+      if (p.intent === 'schedule_day') return scheduleDay(businessId, p)
+      if (p.intent === 'weather') return weather(businessId, p)
+      if (p.intent === 'weather_reschedule') return weather(businessId, p, { propose: true })
+      if (p.intent === 'followups') return followups(businessId)
+      if (p.intent === 'reviews') return reviews(businessId)
+      if (p.intent === 'payments') return payments(businessId)
+    }
+    return null
   }
 
   /** Park chosen proposals as approval items. Each is sent only when a person approves it. */

@@ -405,7 +405,8 @@
         const fields = Object.fromEntries([...row.querySelectorAll('[data-f]')].map((f) => [f.dataset.f, f.value]))
         const edited = Object.keys(fields).some((k) => fields[k] !== (p[k] ?? '')) || linesChanged()
         const editedPayload = edited ? { ...p, ...fields, ...(linesChanged() ? { quote: { ...(p.quote || {}), lines: (p.quote?.lines || []).map((l) => ({ ...l, priceInclGst: lineEdits().find((e) => e.service === l.service)?.priceInclGst ?? l.priceInclGst })) } } : {}) } : null
-        const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
+        const note = edited ? (prompt('What did you change and why? Radar remembers this for the next draft. (optional)') ?? null) : null
+        const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload, note: note || undefined })
         const final = editedPayload || p
         if (res?.item?.journeyHandled) {
           const r = res.item.result || {}

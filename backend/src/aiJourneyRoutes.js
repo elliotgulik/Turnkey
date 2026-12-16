@@ -462,7 +462,7 @@ export function installJourneyRoutes(app, h) {
   // ---------- replies to ServiceM8 quotes ----------
   // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
   // objections get Nova's reply, the rest a short acknowledgement. Gated by the email assistant's mode.
-  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine }) : null }) : null
+  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null }) : null }) : null
   app.post(`${base}/quote-replies/scan`, ...guard, route(async (req) => {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })

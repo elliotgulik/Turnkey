@@ -158,3 +158,8 @@ Full notes: `docs/duet-ai/PROMPT_BOX.md`.
   `DUET_AI_COMPOSE=llm` are set with `ANTHROPIC_API_KEY`, quote questions get a Claude-drafted answer
   from the quoted lines, measured add-on prices and the terms only; unsupported figures or unanswerable
   questions still go to a person. Drafts park in Approvals in Draft mode.
+- **Paid AI on (16 Dec 2026):** `novaKnowledge.js` (service guide, T&Cs, house-wash scope rule) is in
+  every prompt; quote questions get drafted answers with add-on prices estimated from the house-wash
+  line when unmeasured (flagged); objection replies are adapted to the customer's register; the prompt
+  box falls back to Claude to read requests and rewords messages around a staff instruction;
+  `corrections.js` feeds the owner's edit notes back into later drafts.

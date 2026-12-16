@@ -12,7 +12,7 @@
 // Replies go through the business's email assistant gate: Draft mode parks them as
 // approval items; only autonomous mode with live actions sends them unseen.
 // Nothing is invented: every reply is a template filled from the record.
-import { detectObjection, objectionReply } from './objections.js'
+import { detectObjection, personalObjectionReply } from './objections.js'
 import { renderTemplate } from './templates.js'
 import { stripQuoted, deterministicSignals } from './emailAssistant.js'
 
@@ -75,7 +75,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
  * @param {() => number} [d.now]
  * @param {number} [d.lookbackDays]
  */
-export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null }) {
+export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null }) {
   const sm8Wall = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` }
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
@@ -114,8 +114,8 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
         await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: 'high', confidence: 0.9, title: `Hot lead: call ${who} (${c.objection.label.toLowerCase()})`, reason: 'They are unhappy with their current cleaner. A call beats an email here.', payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: stripQuoted(plainText(e.message_text || '')).slice(0, 2000), servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: 'hot_lead' } } })
         action = 'hot_lead'; status = 'approval'
       } else {
-        const r = objectionReply(c.objection.key, { firstName: name, sender })
-        status = await reply(businessId, { ...base, subject, bodyText: r.body }, { category: 'objection', title: `Reply to ${who} (${c.objection.label.toLowerCase()})`, extra: { objection: c.objection.key } })
+        const r = await personalObjectionReply(ai, c.objection.key, { firstName: name, sender, customerText: stripQuoted(plainText(e.message_text || '')).slice(0, 3000), lessons: corrections ? await corrections.lessons(businessId).catch(() => []) : [], log: (m) => log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'info', summary: `#${job.generated_job_id}: ${m}` }).catch(() => {}) })
+        status = await reply(businessId, { ...base, subject, bodyText: r.body }, { category: 'objection', title: `Reply to ${who} (${c.objection.label.toLowerCase()})`, extra: { objection: c.objection.key, adapted: r.adapted, draftedBy: r.adapted ? r.model || 'claude' : 'template' } })
         action = `objection:${c.objection.key}`
       }
     } else if (c.kind === 'accept') {
@@ -132,7 +132,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
         try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
       }
       if (drafted && !drafted.needsHuman && drafted.body.trim()) {
-        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who} (${c.kind === 'question' ? 'question' : 'reply'})`, extra: { customerText, draftedBy: drafted.model || 'claude', factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst } } })
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
         return { kind: c.kind, action: `answered:${c.kind}`, status }
       }
       // Otherwise a person answers. No holding email: the customer's own words go to Approvals.

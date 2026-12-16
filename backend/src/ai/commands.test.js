@@ -50,7 +50,7 @@ function fakeDb(tables) {
 }
 const NZ = (d, hhmm) => new Date(`${d}T${hhmm}:00+13:00`).toISOString()
 
-function runner({ events = [], forecast = [], staff = [], jobs = null, contacts = {} } = {}) {
+function runner({ events = [], forecast = [], staff = [], jobs = null, contacts = {}, ai = null } = {}) {
   const approvals = [], logs = [], moves = []
   const r = createCommandRunner({
     db: fakeDb({ calendar_events: events, ai_staff_profiles: staff, businesses: [{ name: 'Nova Exterior', home_lat: -36.8, home_lng: 174.7, post_job_settings: { reviewUrl: 'https://g.page/r/nova/review' } }], ai_approval_items: [] }),
@@ -60,7 +60,7 @@ function runner({ events = [], forecast = [], staff = [], jobs = null, contacts 
     sm8Request: async (biz, path, opts) => { moves.push({ path, ...opts }); return { data: {} } },
     senderName: async () => 'Elliot',
     enqueueApproval: async (biz, item) => { approvals.push(item); return { id: 'a' + approvals.length } },
-    log: async (biz, e) => { logs.push(e) },
+    log: async (biz, e) => { logs.push(e) }, ai,
   })
   return { r, approvals, logs, moves }
 }
@@ -172,4 +172,17 @@ test('every prompt-box template is in Nova\'s voice: greeting, sign-off, no stra
     assert.match(t.body, /^Hi \{\{first_name\}\},/, k); assert.match(t.body, /Cheers,\n\{\{sender\}\}$/, k)
   }
   assert.equal(dayLabel('2026-12-25'), 'Friday 25 December')
+})
+
+test('prompt box with Claude: an unrecognised request is read into an intent, and an instruction rewords the messages', async () => {
+  const reads = [], adapts = []
+  const ai = { enabled: () => true, readCommand: async (p) => { reads.push(p); return { intent: 'move_booking', from: '2026-12-17', to: '2026-12-18', day: null, horizonDays: null, note: 'apologise, the forecast is awful', needs: null } }, adapt: async (p) => { adapts.push(p); return { subject: p.reference.subject, body: `Hi ${p.customerFirstName}, sorry about this, the forecast is awful for Thursday. ${p.reference.body.split('\n').slice(-2).join(' ')}`, needsHuman: false } } }
+  const events = [booking({ id: 1, name: 'Ana Smith', date: '2026-12-17', job: 'job-1', activity: 'act-1' }), booking({ id: 2, name: 'Ben Jones', date: '2026-12-17', start: '13:00', end: '16:00', job: 'job-2', activity: 'act-2' })]
+  const { r } = runner({ events, ai, staff: [{ staff_key: 'servicem8:s1', display_name: 'Luca', unavailable_days: [] }] })
+  const out = await r.run('biz', "Thursday looks awful, shunt everyone to the next day and say sorry about it")
+  assert.equal(out.intent, 'move_booking'); assert.equal(out.readBy, 'claude')
+  assert.ok(reads[0].help.length && /2026-12-16/.test(reads[0].today))
+  assert.ok(out.proposals.length >= 1, 'move asks drafted')
+  assert.ok(out.proposals.every((p) => p.reworded && /forecast is awful/.test(p.bodyText)), 'every message reworded around the note')
+  assert.equal(adapts[0].note, 'apologise, the forecast is awful')
 })
