@@ -124,3 +124,13 @@ test('an API-key connection may send only after a successful test send is record
   const caps = await m.capabilities('b')
   assert.equal(caps.email, true); assert.equal(caps.verifiedBy, 'test send')
 })
+
+test('the quote PDF is uploaded in two steps: attachment record, then the file bytes', async () => {
+  const h = harness()
+  const uuid = await h.m.quotePdf('b', JOB, 733)
+  assert.equal(uuid, '11111111-2222-3333-4444-555555555555')
+  const rec = h.calls.find((c) => c.path === '/attachment.json')
+  assert.equal(rec.opts.body.related_object_uuid, JOB); assert.ok(!(rec.opts.body instanceof FormData))
+  const file = h.calls.find((c) => c.path === '/Attachment/11111111-2222-3333-4444-555555555555.file')
+  assert.ok(file.opts.body instanceof Uint8Array); assert.equal(file.opts.body.length, 4)
+})
