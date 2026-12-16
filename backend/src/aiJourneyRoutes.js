@@ -470,7 +470,9 @@ export function installJourneyRoutes(app, h) {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     const ids = (Array.isArray(req.body?.emailUuids) ? req.body.emailUuids : []).map(String).filter((x) => /^[\w-]{8,64}$/.test(x)).slice(0, 50)
     if (!ids.length) throw fail('emailUuids required', 400)
-    await unwrap(db.from('ai_approval_items').update({ status: 'expired' }).eq('business_id', req.businessId).eq('status', 'pending').in('idempotency_key', ids.map((x) => `sm8reply:${x}`)))
+    // Retire the old items under a new key: the unique (business, key) index would otherwise block the re-read.
+    const old = await unwrap(db.from('ai_approval_items').select('id, idempotency_key, status').eq('business_id', req.businessId).in('idempotency_key', ids.map((x) => `sm8reply:${x}`)))
+    for (const it of old) await unwrap(db.from('ai_approval_items').update({ status: it.status === 'pending' ? 'expired' : it.status, idempotency_key: `${it.idempotency_key}:superseded:${Date.now()}`.slice(0, 200) }).eq('id', it.id))
     await unwrap(db.from('ai_quote_replies').delete().eq('business_id', req.businessId).in('email_uuid', ids))
     return quoteReplies.scan(req.businessId)
   }))
