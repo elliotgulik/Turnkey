@@ -291,6 +291,22 @@ export function installJourneyRoutes(app, h) {
     return out
   }))
 
+  // Staff backfill: queue existing new-lead jobs (from before the trigger) exactly as the trigger would.
+  app.post(`${base}/leads/queue`, ...guard, route(async (req, res) => {
+    const ids = [...new Set((Array.isArray(req.body?.jobIds) ? req.body.jobIds : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 100)
+    if (!ids.length) throw fail('jobIds is required')
+    const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at').eq('business_id', req.businessId).in('id', ids))
+    const queued = [], skipped = []
+    for (const job of jobs) {
+      if (!isNewLeadJob(job)) { skipped.push({ jobId: job.id, reason: 'not_a_new_lead' }); continue }
+      await unwrap(db.from('ai_lead_events').upsert({ business_id: req.businessId, source_table: 'jobs', source_id: job.id, job_id: job.id, origin: job.details?.historicalImport ? 'import' : 'live', source: String(job.details?.externalSource || job.details?.source || 'manual').toLowerCase(), source_created_at: job.created_at }, { onConflict: 'business_id,source_table,source_id', ignoreDuplicates: true }))
+      queued.push(job.id)
+    }
+    await log(req.businessId, { automation: 'quote_generation', stage: 'leads_queued', actor: req.userId, summary: `${queued.length} existing lead(s) queued for Duet by staff` })
+    res.status(202)
+    return { queued, skipped, missing: ids.filter((id) => !jobs.some((j) => j.id === id)), woke: worker.wake() }
+  }))
+
   app.post(`${base}/leads/webhook`, route(async (req, res) => {
     const businessId = String(req.body?.business_id || '')
     if (!businessId) throw fail('business_id is required')
