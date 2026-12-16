@@ -85,7 +85,12 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     if (parsed.suburb) filter += ` AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')`
     let fc = await wfs(layers.addresses, { cql_filter: filter, count: '10' })
     if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: core, count: '10' })
-    const candidates = (fc.features || []).map((f) => ({
+    // "184C" must not also match 184A/184B, and a bare "11" must not pull in 11A when 11 itself exists.
+    let feats = fc.features || []
+    const startsWith = (f, prefix) => new RegExp(`^(?:[0-9A-Za-z]+\\s*[/-]\\s*)?${prefix}\\b`, 'i').test(String(f.properties.full_address || ''))
+    if (parsed.suffix) feats = feats.filter((f) => startsWith(f, `${Number(parsed.number)}${parsed.suffix}`))
+    else if (feats.some((f) => startsWith(f, `${Number(parsed.number)} `))) feats = feats.filter((f) => startsWith(f, `${Number(parsed.number)} `))
+    const candidates = feats.map((f) => ({
       addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: f.properties.unit_value || null,
       suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
       lng: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], parcelId: f.properties.parcel_id ? String(f.properties.parcel_id) : null,
