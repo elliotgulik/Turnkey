@@ -79,3 +79,26 @@ and reports elapsed (first arrival to last departure), labour (sum per person),
 crew size and the variance against the booked time. Jobs with measured time are
 what the duration model needs; once there are 12 or more, Learning can train on
 them.
+
+## Replies to ServiceM8 quotes (`backend/src/ai/quoteReplies.js`, migration `20261221090000_duet_quote_replies.sql`)
+
+Every inbound email on a ServiceM8 job that is still at Quote status gets an answer.
+The journey worker's two-minute tick reads `GET /email.json` (direction inbound,
+related_object job, last 3 days), skips what `ai_quote_replies` already records,
+reads the job, and classifies the reply with fixed rules (`classifyQuoteReply`):
+
+| Reply | What happens |
+| --- | --- |
+| Decline ("gone with another company", "not interested", "decided not to") | `POST /job/{uuid}.json {status:'Unsuccessful'}`, a note on the job, and a short thank-you reply |
+| Accept ("yes please, go ahead", "book us in") | a short "great, we'll come back with days" reply, a note on the job, a high-priority approval titled "Quote accepted: … book it" (the Work Order change stays with staff) |
+| Objection (objections.js phrasings) | Nova's reply for that objection; "not happy with their current cleaner" is a call prompt, no email |
+| Question / anything else | a polite, to-the-point acknowledgement ("I'll come back to you today"), flagged for a person with the customer's words |
+| Auto-reply / out of office | ignored |
+
+A decline wins over an objection in the same email; quoted text is stripped first.
+Replies go through the email assistant gate (`deps.gate`, step `answer_question`):
+in Draft mode (Nova's setting) they park as `email_draft` approvals and the
+Approvals tab sends them from the connected Gmail on approval; only autonomous mode
+with live actions sends them unseen, and then a note goes on the job. The status
+change to Unsuccessful is not a customer message, so it happens on the decline itself.
+`POST /api/ai/quote-replies/scan {dryRun:true}` shows how recent replies would be read.

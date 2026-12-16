@@ -372,6 +372,7 @@
   // A generated quote: itemised lines with what each was measured from, every assumption
   // Radar made, and (while pending) editable prices. Staff read it, fix anything, press Send.
   function approvalPreview(p, editable = false) {
+    if (p?.servicem8?.jobNumber && p.approvalKind === 'customer_reply') return `<p class="ai-approval-address">ServiceM8 job #${esc(p.servicem8.jobNumber)} · from ${esc(p.from || '')}</p><pre class="ai-prompt-pre">${esc(p.text || '')}</pre><p class="ai-muted">Call them rather than emailing. Reject this item once you have.</p>`
     const q = p.quote || {}, lines = q.lines || []
     const total = q.totalInclGst ?? q.customerTotalInclGst
     const storeys = p.storeys ? `${p.storeys.value} storey${p.storeys.value === 1 ? '' : 's'}${p.storeys.status === 'estimated' || p.storeys.status === 'inferred' ? ' (assumed)' : p.storeys.status === 'customer_reported' ? ' (customer said)' : ''}` : ''
