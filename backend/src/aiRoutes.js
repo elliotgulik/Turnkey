@@ -313,9 +313,10 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     // Journey-driven items: the engine performs the approved action itself (send, quote, book) and moves on.
     if (data?.journey_id && decision !== 'regenerating') {
       try {
-        await journeys.engine.onApprovalDecision(data.journey_id, { status: decision === 'rejected' ? 'rejected' : 'approved', editedPayload: edited, actor: req.userId })
-        if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey' } }).eq('id', data.id).eq('business_id', req.businessId)
-        return { item: { ...data, status: decision === 'rejected' ? 'rejected' : 'executed', journeyHandled: true } }
+        const jr = await journeys.engine.onApprovalDecision(data.journey_id, { status: decision === 'rejected' ? 'rejected' : 'approved', editedPayload: edited, actor: req.userId })
+        const result = jr?.lastActionResult && typeof jr.lastActionResult === 'object' ? { delivery: jr.lastActionResult.delivery || null, servicem8Url: jr.lastActionResult.servicem8Url || null, servicem8State: jr.lastActionResult.servicem8State || null, jobId: jr.lastActionResult.jobId || null } : null
+        if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey', ...(result || {}) } }).eq('id', data.id).eq('business_id', req.businessId)
+        return { item: { ...data, status: decision === 'rejected' ? 'rejected' : 'executed', journeyHandled: true, result } }
       } catch (e) {
         await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300) } }).eq('id', data.id).eq('business_id', req.businessId)
         throw fail(`Approved, but the action failed: ${e.message}`, 502)
