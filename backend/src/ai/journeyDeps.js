@@ -16,6 +16,8 @@ import { createStoreyAssessor, createStreetViewProvider } from './storeys.js'
 import { createAiProvider } from './aiProvider.js'
 import { createTemplateComposer } from './templates.js'
 import { deterministicTriage } from './deterministicTriage.js'
+import { detectObjection } from './objections.js'
+import { createCorrections } from './corrections.js'
 import { createClarifications } from './clarifications.js'
 import { createQuoteWorkflow, runContext } from './quoteWorkflow.js'
 import { createTracedFetch, createRateLimiter } from './concurrency.js'
@@ -58,6 +60,7 @@ export function createJourneyDeps(o) {
   const geocoder = o.geocoder === undefined ? createNominatimGeocoder({ fetchImpl }) : o.geocoder
   const assessor = createAssessor({ db, linz, vision, now, validation, outlines, geocoder })
   const cache = { ...createPropertyCache({ db, now }), key: propertyKey }
+  const corrections = createCorrections({ db })
   const streetView = o.streetView === undefined ? createStreetViewProvider({ fetchImpl }) : o.streetView
   const storeys = o.storeys || createStoreyAssessor({ streetView, vision: ai.enabled('imagery') ? ai : null, now })
   validation.assessor = assessor
@@ -123,6 +126,11 @@ export function createJourneyDeps(o) {
       thread: thread.map((m) => ({ direction: m.direction, sentAt: m.sent_at, text: m.body_text || m.snippet || '' })), customer,
       journey: { state: j.state, askedQuestions: (d.questions?.asked || []).map((q) => q.question || q.key), offeredSlots: (d.slots?.offered || []).map((s) => ({ option: s.option, label: s.label })), quoteTotalInclGst: d.quote?.customerTotalInclGst, requestedServices: d.requested || [] },
     })
+    // Pushback on a quote is read by fixed rules whichever triage ran, so Nova's objection replies apply in both modes.
+    if (['quote_sent', 'quoting'].includes(j.state) && !['quote_acceptance', 'cancellation', 'booking_request'].includes(t.category)) {
+      const ob = detectObjection(email.body_text || email.snippet || '')
+      if (ob) { t.category = 'objection'; t.objection = ob; t.escalations = (t.escalations || []).filter((e) => !['complaint', 'discount', 'negotiation'].includes(e)) }
+    }
     await db.from('ai_email_triage').upsert({ business_id: j.business_id, email_id: email.id, category: t.category, confidence: t.confidence, extracted: t.extracted, missing_fields: t.missingFields, escalation_reasons: t.escalations, injection_suspected: t.injectionSuspected, model: t.model, prompt_version: t.promptVersion }, { onConflict: 'business_id,email_id' })
     const r = t.reply || {}
     return { ...t, selectedSlot: r.selectedOption ?? null, acceptance: r.acceptance ?? null, answers: r.answers || {}, scopeChange: r.additionalServices || [], photos: r.photosAttached ? [{ emailId: email.id }] : [], preferredTimes: t.extracted?.preferred_times || [] }
@@ -168,7 +176,8 @@ export function createJourneyDeps(o) {
         facts = base; instructions = String(ctx.instructions || 'Reply helpfully using only the facts.')
     }
     const styleExamples = await o.styleExamples?.(j.business_id).catch(() => []) || []
-    const r = await ai.compose({ kind, senderName: sender, customerFirstName: first, facts, instructions, subject: d.subject || null, styleExamples })
+    const lessons = await corrections.lessons(j.business_id).catch(() => [])
+    const r = await ai.compose({ kind, senderName: sender, customerFirstName: first, facts: lessons.length ? { ...facts, owner_corrections: lessons } : facts, instructions, subject: d.subject || null, styleExamples })
     await recordSpend(j.business_id, 'compose', r.usage, r.model, j.id).catch(() => {})
     return r
   }
@@ -259,7 +268,7 @@ export function createJourneyDeps(o) {
     store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView, ai, templates, clarify,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
-    email: outbound, slots, booking, validation, assessor, linz, outbound, senderName, weatherFor, geocoder,
+    email: outbound, slots, booking, validation, assessor, linz, outbound, senderName, weatherFor, geocoder, corrections,
     todayNz: () => nzDateString(new Date(now())),
     recordSpend, monthSpend,
   }

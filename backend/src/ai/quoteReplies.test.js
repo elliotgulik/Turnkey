@@ -22,6 +22,8 @@ test('classifyQuoteReply: declines, acceptances, objections, questions and auto-
   assert.equal(c('Thanks, we are getting a couple of quotes first'), 'objection')
 })
 
+let lastDeps = null
+const harnessDeps = () => lastDeps
 function harness({ jobStatus = 'Quote', gateAction = 'approve', answerer = null } = {}) {
   const writes = [], sent = [], approvals = [], logs = [], rows = new Map()
   const emails = [
@@ -41,7 +43,7 @@ function harness({ jobStatus = 'Quote', gateAction = 'approve', answerer = null 
       then(res) { return Promise.resolve({ data: [...rows.values()], error: null }).then(res) } }
     return q
   } }
-  const h = createQuoteReplyHandler({
+  const deps = {
     db,
     readList: async (b, path) => path.startsWith('/email.json') ? emails : path.startsWith('/companycontact') ? (decodeURIComponent(path).includes("'c1'") ? [{ first: 'Ana', last: 'Smith', email: 'ana@example.com', is_primary_contact: 1 }] : [{ first: 'Test', last: 'Person', email: 'x@example.com', is_primary_contact: 1 }]) : [],
     sm8Request: async (b, path, opts) => { if (opts?.method) { writes.push({ path, body: opts.body }); return { data: {} } } const id = path.match(/\/job\/([^.]+)\.json/)?.[1]; return { data: jobs[id] } },
@@ -50,7 +52,9 @@ function harness({ jobStatus = 'Quote', gateAction = 'approve', answerer = null 
     enqueueApproval: async (b, item) => { approvals.push(item); return { id: 'a' + approvals.length } },
     senderName: async () => 'Elliot', log: async (b, e) => { logs.push(e) },
     now: () => Date.parse('2026-12-16T13:00:00+13:00'), answerer,
-  })
+  }
+  const h = createQuoteReplyHandler(deps)
+  lastDeps = deps
   return { h, writes, sent, approvals, logs, rows }
 }
 
@@ -114,4 +118,16 @@ test('with paid composing on, a question gets a drafted answer from the quote; a
   const r = await h.handle('biz', { uuid: 'e-when', from_email: 'w@example.com', subject: 'Re: quote', message_text: 'Can you do it this Saturday morning?' }, { uuid: 'job-8', generated_job_id: 738, status: 'Quote', company_name: 'Wira' })
   assert.equal(r.action, 'question'); assert.equal(r.status, 'approval')
   const item = approvals.at(-1); assert.equal(item.kind, 'customer_reply'); assert.match(item.reason, /could not answer from the quote: availability/)
+})
+
+test('an objection reply is adapted to the customer when Claude is on, and falls back to the template when it cannot be trusted', async () => {
+  const calls = []
+  const ai = { enabled: (c) => c === 'compose', adapt: async (input) => { calls.push(input); return /expensive to be honest/.test(input.customerText) ? { body: "Hi Cat,\n\nTotally fair to say so. Which way do you mean: more than you'd budgeted, or more than another quote? Either way I can walk you through what's in ours.\n\nCheers,\nElliot", subject: 'Re: q', needsHuman: false, model: 'test' } : { body: 'x', needsHuman: true, needsHumanReason: 'no' } } }
+  const { h, approvals } = harness({ answerer: null })
+  const h2 = createQuoteReplyHandler({ ...harnessDeps(approvals), ai })
+  await h2.scan('biz')
+  const obj = approvals.find((a) => a.idempotency_key === 'sm8reply:e-obj')
+  assert.equal(obj.payload.adapted, true); assert.match(obj.payload.bodyText, /Totally fair to say so/); assert.equal(obj.payload.draftedBy, 'test')
+  assert.match(calls[0].purpose, /Said the price was too high|too expensive/i); assert.match(calls[0].reference.body, /which way you mean/)
+  void h
 })

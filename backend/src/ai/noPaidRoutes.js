@@ -30,7 +30,7 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
   // Fixed-rule reading of a staff request; facts from the schedule mirror, the
   // forecast and ServiceM8; customer messages only ever become approval items.
   const commands = createCommandRunner({
-    db, now, weatherFor: deps.weatherFor, senderName: deps.senderName || (async () => 'Elliot'), log,
+    db, now, weatherFor: deps.weatherFor, senderName: deps.senderName || (async () => 'Elliot'), log, ai: deps.ai || null,
     readList: readServiceM8List, sm8Request: salesPlatform?.request ? (b, path, opts) => salesPlatform.request(b, path, opts) : null,
     enqueueApproval: enqueueApproval || (async () => { throw fail('Approvals are not available on this server', 501) }),
   })

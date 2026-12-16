@@ -21,7 +21,7 @@ export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'asse
 export const MAX_QUESTION_ROUNDS = 2
 import { assembleStoreys, evidenceFromAttributes, evidenceFromCustomerAnswer, storeyDecision } from './storeys.js'
 import { estimateUnknowns, quantityFor } from './propertyAssessment.js'
-import { objectionReply } from './objections.js'
+import { personalObjectionReply } from './objections.js'
 import { contactReviewReason } from './handoffSync.js'
 
 export const SLOT_OFFER_COUNT = 3
@@ -274,11 +274,11 @@ export function createJourneyEngine(deps) {
     data(j).objections = [...(data(j).objections || []), { key: ob.key, emailId: email.id, at: iso() }]
     if (ob.hot) return escalate(j, `Hot lead: ${ob.label}. Call ${data(j).facts.name || j.email_address} rather than emailing.`, { key: `hot:${email.id}`, kind: 'customer_reply', priority: 'high', emailId: email.id, triage: t })
     const sender = deps.senderName ? await deps.senderName(j.business_id).catch(() => 'Elliot') : 'Elliot'
-    const reply = objectionReply(ob.key, { firstName: String(data(j).facts.name || '').split(' ')[0], sender })
+    const reply = await personalObjectionReply(deps.ai, ob.key, { firstName: String(data(j).facts.name || '').split(' ')[0], sender, customerText: email.body_text || email.snippet || '', lessons: deps.corrections ? await deps.corrections.lessons(j.business_id).catch(() => []) : [] })
     if (!reply) return escalate(j, `Customer reply needs a person: ${t.summary}`, { key: `review:${email.id}`, kind: 'customer_reply', priority: 'normal' })
     await guarded(j, 'answer_question', {
       confidence: t.confidence, category: 'objection', escalations: [], title: `Reply to ${data(j).facts.name || j.email_address} (${ob.label.toLowerCase()})`,
-      payload: { approvalKind: 'email_draft', to: j.email_address, subject: reply.subject, bodyText: reply.body, threadId: j.thread_id, idempotencyKey: `objection:${email.id}`, inReplyTo: email.id, objection: ob.key },
+      payload: { approvalKind: 'email_draft', to: j.email_address, subject: reply.subject, bodyText: reply.body, threadId: j.thread_id, idempotencyKey: `objection:${email.id}`, inReplyTo: email.id, objection: ob.key, adapted: !!reply.adapted },
       perform: (p) => sendEmail(j, 'answer', p),
     })
     markStep(j, `objection:${email.id}`, { key: ob.key })

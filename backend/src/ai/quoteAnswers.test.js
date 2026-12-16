@@ -43,3 +43,39 @@ test('answer: facts go to compose; off when paid composing is off', async () => 
   const off = createQuoteAnswerer({ ai: { enabled: () => false }, readList: async () => [], db: null, cache: null, classifyLine })
   assert.equal(await off.answer('biz', { job, email: {}, firstName: 'x', senderName: 'E' }), null)
 })
+
+import { estimateFromQuote } from './quoteAnswers.js'
+import { createCorrections, excerptChange } from './corrections.js'
+import { KNOWLEDGE_BLOCK, knowledgeFacts } from './novaKnowledge.js'
+
+test('estimateFromQuote: an unmeasured property is sized from the house-wash line, single storey assumed, and add-ons priced from that', () => {
+  const lines = [{ item: 'House wash', price_incl_gst: 460 }, { item: 'Roof treatment', price_incl_gst: 220 }]
+  const est = estimateFromQuote({ lines, rates: DEFAULT_EFFORT_RATES, storeys: 1, classifyLine })
+  assert.ok(est && est.attributes.perimeter_m.value > 20, 'perimeter worked back from $460')
+  assert.match(est.basis, /worked back from the house-wash price, 1 storey assumed/)
+  const p = addOnPrices({ assessment: est, rates: DEFAULT_EFFORT_RATES, quoted: ['house_wash', 'roof_treatment'] })
+  assert.ok(p.gutter.price_incl_gst >= 130, 'gutter clearing priced from the estimated perimeter')
+  assert.equal(estimateFromQuote({ lines: [{ item: 'Gutter clean', price_incl_gst: 190 }], rates: DEFAULT_EFFORT_RATES, storeys: 1, classifyLine }), null, 'no house wash on the quote: nothing to work from')
+})
+
+test('facts for an unmeasured property carry estimated add-ons, the scope rules and the terms', async () => {
+  let seen = null
+  const ai = { enabled: () => true, compose: async (input) => { seen = input; return { subject: 's', body: 'ok', needsHuman: false } } }
+  const a = createQuoteAnswerer({ ai, readList: async () => materials, db: null, cache: { key: () => 'k', latest: async () => null }, classifyLine })
+  const r = await a.answer('biz', { job, email: { subject: 's', text: 'Does that include the gutters?' }, firstName: 'M', senderName: 'Elliot' })
+  assert.equal(r.estimated, true)
+  assert.match(seen.facts.add_on_pricing_basis, /^estimated/)
+  assert.ok(seen.facts.add_on_prices_incl_gst.some((x) => x.service === 'Gutter clearing' && x.estimated))
+  assert.match(seen.facts.service_scope.house_wash, /OUTSIDE face of the guttering/)
+  assert.ok(seen.facts.terms.length >= 10)
+})
+
+test('knowledge: the guide and terms are in every prompt; corrections become lessons', async () => {
+  assert.match(KNOWLEDGE_BLOCK, /Gutter cleaning: Manual removal/); assert.match(KNOWLEDGE_BLOCK, /10% cancellation fee/)
+  assert.ok(knowledgeFacts(['gutter']).service_scope.gutter)
+  assert.deepEqual(excerptChange('Hi Jo,\n\nGutters are $150.\n\nCheers', 'Hi Jo,\n\nGutters are $190.\n\nCheers'), { was: 'Hi Jo, Gutters are $150. Cheers', now: 'Hi Jo, Gutters are $190. Cheers' })
+  const rows = [{ kind: 'email_draft', title: 'Answer to #622 Marissa', status: 'edited', payload: { bodyText: 'Gutters are $150.' }, edited_payload: { bodyText: 'Gutters are $190.' }, decision_note: 'Gutter clearing is never under $190 for a two storey', decided_at: '2026-12-16T01:00:00Z' }]
+  const db = { from: () => { const q = { select: () => q, eq: () => q, in: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: rows, error: null }) }; return q } }
+  const l = await createCorrections({ db }).lessons('biz')
+  assert.equal(l.length, 1); assert.equal(l[0].what, 'edited'); assert.match(l[0].note, /never under \$190/); assert.match(l[0].now, /\$190/)
+})
