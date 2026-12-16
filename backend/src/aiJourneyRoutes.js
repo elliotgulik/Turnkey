@@ -150,7 +150,9 @@ export function installJourneyRoutes(app, h) {
     const j = await deps.store.getJourney(req.params.id)
     if (!j || j.business_id !== req.businessId) throw fail('Journey not found', 404)
     await deps.store.saveJourney(Object.assign(j, { state: 'closed', waiting_on: null, next_action_at: null, blocked_reason: String(req.body?.reason || 'Closed by staff').slice(0, 200) }))
-    return { journey: summary(j) }
+    // A closed enquiry has nothing left to approve: its waiting items leave the inbox instead of lingering.
+    const { data: expired } = await db.from('ai_approval_items').update({ status: 'expired' }).eq('business_id', req.businessId).eq('journey_id', j.id).eq('status', 'pending').select('id')
+    return { journey: summary(j), expiredApprovals: (expired || []).length }
   }))
 
   // ---------- crew profiles ----------
