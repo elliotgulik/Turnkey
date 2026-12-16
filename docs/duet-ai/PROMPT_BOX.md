@@ -156,3 +156,25 @@ Elliot: approved drafts and quotes must go out through ServiceM8.
   email as a note on the ServiceM8 job. `GET /api/ai/servicem8/messaging` says which.
 - To switch ServiceM8 sending on: reconnect ServiceM8 with OAuth in Connections (the OAuth
   request now includes `publish_email publish_sms`; needs `SERVICEM8_CLIENT_ID/SECRET` on Render).
+
+## Quote changes and availability in replies (16 Dec 2026)
+
+Elliot: Radar should handle "reissue the quote with the spider treatment" and "what availability do
+you have before Christmas?" itself, showing him everything before it is sent.
+
+- Claude reads each quote reply (`readQuoteChange`): services to add (only ones we priced), a reissue,
+  availability and a before-date.
+- `quoteChanges.js` plans the change at Nova's package offer (existing lines grossed up from the old
+  discount and re-discounted; add-ons at the new discount) and finds free days with the same slot
+  finder bookings use (ServiceM8 calendar, crew, forecast). Days are offered, never held.
+- The draft parks as an approval showing the exact ServiceM8 change, the new total, the offered days
+  and the email. A reply that changes a quote always waits for approval, whatever the mode.
+- On approval: lines re-priced and added on the ServiceM8 job (once, even on retry) with a diary
+  note, ServiceM8's quote PDF generated and saved to the job, then the email sent with the PDF.
+
+## Until the ServiceM8 OAuth add-on is approved
+
+ServiceM8 forwards a customer's reply to the Nova inbox from messaging-service@post.servicem8.com.
+Radar replies to that forwarded email from Gmail, threaded, and ServiceM8's Two Way Email adds the
+reply to the job diary and sends it to the customer. Unverified: whether ServiceM8 passes an
+attachment (the quote PDF) through; the email always states the new total in words.

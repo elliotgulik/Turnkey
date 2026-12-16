@@ -38,10 +38,18 @@ const nzDate = (ms) => new Date(ms).toLocaleDateString('en-NZ', { timeZone: 'Pac
  * @param {Function} o.connection        (businessId) the servicem8_connections row
  */
 export function createSm8Messaging({ db, request, connection, now = () => Date.now() }) {
+  // An API-key connection counts as able to send only once a real test send has worked (probeEmail).
+  async function apiKeyEmailVerified(businessId) {
+    if (!db) return false
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
+    return !!biz?.pricing_config?.servicem8Messaging?.apiKeyEmailVerifiedAt
+  }
+
   async function capabilities(businessId) {
     const c = await Promise.resolve(connection ? connection(businessId) : null).catch(() => null)
     const scopes = String(c?.scope || '').split(/\s+/)
     const oauth = c?.auth_mode === 'oauth'
+    if (c && !oauth && await apiKeyEmailVerified(businessId)) return { connected: true, authMode: c.auth_mode, email: true, sms: false, verifiedBy: 'test send', reason: null }
     return {
       connected: !!c, authMode: c?.auth_mode || null,
       email: oauth && scopes.includes('publish_email'),
@@ -121,10 +129,18 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return [...found.values()]
   }
 
+  /** ServiceM8's Quote PDF for the job, saved to its diary: { bytes, attachmentUuid, filename }. */
+  async function quoteDocument(businessId, jobUuid, jobNumber) {
+    let bytes = null
+    const uuid = await quotePdf(businessId, jobUuid, jobNumber, (b) => { bytes = b })
+    return { bytes, attachmentUuid: uuid, filename: `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf') }
+  }
+
   /** ServiceM8's own Quote PDF for the job, saved to its diary; returns the attachment uuid. */
-  async function quotePdf(businessId, jobUuid, jobNumber) {
+  async function quotePdf(businessId, jobUuid, jobNumber, onBytes = null) {
     const { bytes } = await request(businessId, '/platform_produce_document', { method: 'POST', base: PLATFORM, raw: true, body: { objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf' } })
     if (!bytes?.byteLength) throw new Error('ServiceM8 returned an empty quote PDF')
+    if (onBytes) onBytes(bytes)
     const filename = `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf')
     const form = new FormData()
     for (const [k, v] of Object.entries({ related_object: 'job', related_object_uuid: jobUuid, attachment_name: filename, attachment_source: 'QUOTE', file_type: '.pdf' })) form.set(k, v)
@@ -168,7 +184,31 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: String(text).slice(0, 4000) } }).then(() => true).catch(() => false)
   }
 
-  return { capabilities, sendEmail, sendQuote, quotePdf, quoteDocuments, diaryCopy }
+  /**
+   * Try one email through ServiceM8 with the current connection, to the business's own address, and
+   * (optionally) produce a quote PDF for a job. Records the result so capabilities() can rely on it.
+   */
+  async function probeEmail(businessId, { to, jobUuid = null }) {
+    if (!to || !EMAIL_RE.test(to)) throw Object.assign(new Error('Test address is missing or invalid'), { code: 'BAD_RECIPIENT' })
+    const out = { email: null, pdf: null }
+    try {
+      const { data } = await request(businessId, '/platform_service_email', { method: 'POST', base: PLATFORM, body: { to, subject: 'TurnKey test: sending through ServiceM8', textBody: 'Test from TurnKey (Radar) checking it can send email through ServiceM8. No action needed.', htmlBody: '<p>Test from TurnKey (Radar) checking it can send email through ServiceM8. No action needed.</p>' } })
+      out.email = { ok: true, messageId: data?.messageID || null }
+    } catch (e) { out.email = { ok: false, status: e.status || null, error: String(e.message).slice(0, 300) } }
+    if (jobUuid && UUID_RE.test(jobUuid)) {
+      try { const { bytes } = await request(businessId, '/platform_produce_document', { method: 'POST', base: PLATFORM, raw: true, body: { objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf' } }); out.pdf = { ok: !!bytes?.byteLength, bytes: bytes?.byteLength || 0 } }
+      catch (e) { out.pdf = { ok: false, status: e.status || null, error: String(e.message).slice(0, 300) } }
+    }
+    if (db) {
+      const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
+      const pc = biz?.pricing_config || {}
+      const stamp = new Date(now()).toISOString()
+      await db.from('businesses').update({ pricing_config: { ...pc, servicem8Messaging: { ...(pc.servicem8Messaging || {}), lastProbe: { at: stamp, ...out }, apiKeyEmailVerifiedAt: out.email.ok ? stamp : null } } }).eq('id', businessId)
+    }
+    return out
+  }
+
+  return { capabilities, probeEmail, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**

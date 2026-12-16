@@ -83,7 +83,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {} }) {
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
-    if (d.action === 'execute') {
+    if (d.action === 'execute' && !extra.quoteChange) {
       const r = await email.send({ businessId, kind: 'quote_reply', to: m.to, subject: m.subject, bodyText: m.bodyText, jobUuid: m.jobUuid, jobNumber: m.jobNumber, idempotencyKey: `sm8reply:${m.emailUuid}` })
       // Sent through ServiceM8 it is already on the job diary; a Gmail send leaves its own copy there (the router) or gets one here.
       if (!['servicem8', 'servicem8_relay'].includes(r?.via) && !r?.diaryCopy) await note(businessId, m.jobUuid, `Radar replied to the customer's email (${m.kind}):\n\n${m.bodyText}`)
@@ -133,7 +133,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
         try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
       }
       if (drafted && !drafted.needsHuman && drafted.body.trim()) {
-        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
         return { kind: c.kind, action: `answered:${c.kind}`, status }
       }
       // Otherwise a person answers. No holding email: the customer's own words go to Approvals.

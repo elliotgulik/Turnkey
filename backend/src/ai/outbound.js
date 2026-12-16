@@ -47,7 +47,7 @@ export function createOutbound({ db, getValidAccessToken, gmail, now = () => Dat
     let sent
     try {
       // relayTo: the ServiceM8 Two Way Email address a reply goes to (the customer is m.to); headers keep it in ServiceM8's thread.
-      sent = await gmail.sendMessage(auth.accessToken, { from: auth.account.email_address, to: m.relayTo || m.to, subject: m.subject, bodyText: m.bodyText, bodyHtml, threadId: m.threadId || undefined, inReplyTo: m.inReplyTo || undefined, references: m.references || undefined })
+      sent = await gmail.sendMessage(auth.accessToken, { from: auth.account.email_address, to: m.relayTo || m.to, subject: m.subject, bodyText: m.bodyText, bodyHtml, threadId: m.threadId || undefined, inReplyTo: m.inReplyTo || undefined, references: m.references || undefined, ...(m.files?.length ? { attachments: m.files } : {}) })
       if (!sent?.id) throw Object.assign(new Error('Missing delivery confirmation'), { code: 'SEND_UNKNOWN' })
     } catch (e) {
       await unwrap(db.from('conversation_drafts').update({ status: e.code === 'SEND_REJECTED' ? 'draft' : 'unknown' }).eq('id', draftId).eq('business_id', m.businessId))

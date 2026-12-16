@@ -109,3 +109,18 @@ test('router workaround: with no ServiceM8 send permission, a job email replies 
   const plain = await router.send({ businessId: 'b', to: 'new@example.com', subject: 's', bodyText: 'x', jobUuid: JOB, idempotencyKey: 'x2' })
   assert.equal(plain.via, 'gmail'); assert.equal(plain.diaryCopy, true)
 })
+
+test('an API-key connection may send only after a successful test send is recorded', async () => {
+  let pc = {}
+  const db = { from: () => { const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { pricing_config: pc }, error: null }), update: (v) => { pc = v.pricing_config; return { eq: async () => ({ error: null }) } } }; return q } }
+  let fail = true
+  const request = async (b, path) => { if (path === '/platform_service_email') { if (fail) throw Object.assign(new Error('Unauthorized'), { status: 401 }); return { data: { messageID: 'm1' } } } return { data: {} } }
+  const m = createSm8Messaging({ db, request, connection: async () => ({ auth_mode: 'api_key', scope: '' }) })
+  assert.equal((await m.capabilities('b')).email, false)
+  assert.equal((await m.probeEmail('b', { to: 'owner@example.com' })).email.ok, false)
+  assert.equal((await m.capabilities('b')).email, false)
+  fail = false
+  assert.equal((await m.probeEmail('b', { to: 'owner@example.com' })).email.ok, true)
+  const caps = await m.capabilities('b')
+  assert.equal(caps.email, true); assert.equal(caps.verifiedBy, 'test send')
+})

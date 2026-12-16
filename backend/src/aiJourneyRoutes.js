@@ -19,6 +19,7 @@ import { durationRecordsFromWorkLogs } from './ai/historicalImport.js'
 import { SERVICE_TOLERANCE_PCT } from './ai/propertyAssessment.js'
 import { createValidation } from './ai/validation.js'
 import { leadFromJob, isNewLeadJob, verifyWebhookSecret } from './ai/leadIntake.js'
+import { applyQuoteChange } from './ai/quoteChanges.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -131,6 +132,13 @@ export function installJourneyRoutes(app, h) {
   }))
 
   // ---------- sending through ServiceM8 ----------
+  // Owner-only: one test email through ServiceM8 to the business's own address, to learn whether this connection can send.
+  app.post(`${base}/servicem8/messaging/test`, ...guard, route(async (req) => {
+    owner(req)
+    if (!deps.sm8Messaging) throw Object.assign(new Error('ServiceM8 messaging is not configured'), { status: 503 })
+    return deps.sm8Messaging.probeEmail(req.businessId, { to: String(req.body?.to || '').trim(), jobUuid: req.body?.jobUuid || null })
+  }))
+
   app.get(`${base}/servicem8/messaging`, ...guard, route(async (req) => {
     const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(req.businessId) : { email: false, sms: false, reason: 'ServiceM8 is not connected' }
     return { ...caps, emailVia: caps.email ? 'servicem8' : 'gmail' }
@@ -146,13 +154,20 @@ export function installJourneyRoutes(app, h) {
     if (!p.to || !String(p.bodyText || '').trim()) throw fail('Add a recipient and a message first')
     const jobUuid = p.servicem8?.jobUuid || p.command?.jobUuid || p.jobUuid || null
     const stamp = new Date(now()).toISOString()
+    let quoteApplied = null, pdf = null
     try {
-      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
-      await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null } }).eq('id', item.id).eq('business_id', req.businessId))
+      // 1. The quote change the owner just approved goes onto the ServiceM8 job, then 2. the updated PDF rides with the email.
+      if (p.quoteChange && jobUuid && h.salesPlatform?.request) {
+        quoteApplied = await applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(req.businessId, path, opts), jobUuid, plan: p.quoteChange, actor: 'approved in TurnKey' })
+        if (deps.sm8Messaging) pdf = await deps.sm8Messaging.quoteDocument(req.businessId, jobUuid, p.servicem8?.jobNumber || null).catch((e) => ({ error: String(e.message).slice(0, 200) }))
+      }
+      const files = pdf?.bytes ? [{ filename: pdf.filename, mimeType: 'application/pdf', contentBase64: Buffer.from(pdf.bytes).toString('base64') }] : []
+      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, attachments: pdf?.attachmentUuid ? [pdf.attachmentUuid] : [], files, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
+      await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null } }).eq('id', item.id).eq('business_id', req.businessId))
       await log(req.businessId, { automation: item.automation, stage: 'email_sent', outcome: 'success', approval_id: item.id, customer_id: item.customer_id, email_id: item.email_id, actor: req.userId, summary: `${item.title} — sent after approval ${r?.via === 'servicem8' ? 'through ServiceM8' : 'from Gmail'}`.slice(0, 300), detail: { via: r?.via || 'gmail', jobUuid, responseMinutes: Math.round((now() - Date.parse(item.created_at)) / 60000) } })
-      return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, relay: r?.relay || null, servicem8Reason: r?.servicem8Reason || null }
+      return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, relay: r?.relay || null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null }
     } catch (e) {
-      await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid } }).eq('id', item.id).eq('business_id', req.businessId)
+      await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid, quoteApplied } }).eq('id', item.id).eq('business_id', req.businessId)
       throw fail(`Approved, but the email did not go: ${e.message}`, 502)
     }
   }))
@@ -531,7 +546,7 @@ export function installJourneyRoutes(app, h) {
   // ---------- replies to ServiceM8 quotes ----------
   // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
   // objections get Nova's reply, the rest a short acknowledgement. Gated by the email assistant's mode.
-  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null }) : null }) : null
+  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null, slots: deps.slots || null, now }) : null }) : null
   app.post(`${base}/quote-replies/scan`, ...guard, route(async (req) => {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })

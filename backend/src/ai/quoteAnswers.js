@@ -7,6 +7,7 @@
 // 'compose', only when DUET_AI_PROVIDER=anthropic and DUET_AI_COMPOSE=llm);
 // verifyDraftFacts then rejects any dollar figure or time the facts do not
 // contain. A question the facts cannot answer honestly goes to a person.
+import { planQuoteChange, freeTimes } from './quoteChanges.js'
 import { SERVICES } from './serviceTaxonomy.js'
 import { effortRates, effortLine } from './effortPricing.js'
 import { quantityFor } from './propertyAssessment.js'
@@ -104,10 +105,12 @@ export const TERMS = Object.freeze({
  * @param {{latest:Function, key:Function}} d.cache          property cache (latest(businessId, key))
  * @param {(text:string) => string|null} d.classifyLine
  */
-export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, corrections = null }) {
+export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, corrections = null, slots = null, now = () => Date.now() }) {
   const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
-  async function facts(businessId, job) {
+  async function facts(businessId, job) { return (await gather(businessId, job)).f }
+
+  async function gather(businessId, job) {
     const materials = await readList(businessId, `/jobmaterial.json?$filter=${encodeURIComponent(`job_uuid eq '${job.uuid}' and active eq 1`)}`).catch(() => [])
     const f = quoteFacts(job, materials)
     const quoted = quotedServices(f.quoted_lines, classifyLine)
@@ -134,7 +137,8 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, cor
       v.package_offer_when_added = d ? `${Math.round(d * 100)}% off the whole job for ${n} services` : 'none'
     }
     const lessons = corrections ? await corrections.lessons(businessId).catch(() => []) : []
-    return { business: 'Nova Exterior', phone: '022 091 1825', ...f, services_on_quote: quoted.map((s) => SERVICES[s]?.label || s), add_on_prices_incl_gst: Object.keys(addOns).length ? Object.values(addOns) : 'none available: a team member must price any extra service', add_on_pricing_basis: estimateBasis ? `estimated (${estimateBasis}). These are our prices to add the service and may be quoted to the customer as such.` : measured ? 'from Duet\'s measurement of this property' : null, property_measured_by_duet: measured, key_terms: TERMS, ...knowledgeFacts([...quoted, ...Object.keys(addOns), 'gutter', 'house_wash']), ...(lessons.length ? { owner_corrections: lessons } : {}) }
+    const out = { business: 'Nova Exterior', phone: '022 091 1825', ...f, services_on_quote: quoted.map((s) => SERVICES[s]?.label || s), add_on_prices_incl_gst: Object.keys(addOns).length ? Object.values(addOns) : 'none available: a team member must price any extra service', add_on_pricing_basis: estimateBasis ? `estimated (${estimateBasis}). These are our prices to add the service and may be quoted to the customer as such.` : measured ? 'from Duet\'s measurement of this property' : null, property_measured_by_duet: measured, key_terms: TERMS, ...knowledgeFacts([...quoted, ...Object.keys(addOns), 'gutter', 'house_wash']), ...(lessons.length ? { owner_corrections: lessons } : {}) }
+    return { f: out, materials, addOns, quoted }
   }
 
   /**
@@ -143,12 +147,23 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, cor
    */
   async function answer(businessId, { job, email, firstName, senderName }) {
     if (!ai?.enabled?.('compose')) return null
-    const f = await facts(businessId, job)
+    const g = await gather(businessId, job)
+    const f = g.f
+    // What do they want changed, and do they want a day? Claude reads it; only services we priced can be added.
+    let change = null, plan = null, times = []
+    if (ai.enabled?.('triage') && ai.readQuoteChange) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(now()))
+      change = await ai.readQuoteChange({ customerText: email.text || '', today, quoted: g.quoted.map((k) => ({ key: k, label: SERVICES[k]?.label || k })), available: Object.entries(g.addOns).map(([k, v]) => ({ key: k, label: v.service, price: v.price_incl_gst })) }).catch(() => null)
+      if (change?.add?.length) plan = planQuoteChange({ materials: g.materials, add: change.add, addOns: g.addOns, classifyLine })
+      if (change?.asksAvailability) times = await freeTimes({ slots, businessId, job, services: [...g.quoted, ...(change.add || [])], totalInclGst: plan?.total ?? f.quote_total_incl_gst, beforeDay: change.beforeDay })
+    }
+    if (plan) f.quote_change = { adding: plan.adds.map((a) => ({ service: a.name, price_incl_gst: a.priceInclGst })), new_total_incl_gst: plan.total, package_offer: plan.packageOffer, updated_quote_attached: true }
+    if (change?.asksAvailability) f.free_times = times.length ? times.map((t) => t.label) : 'none found in the next two weeks'
     const r = await ai.compose({
       kind: 'quote_question', senderName, customerFirstName: firstName || null, subject: email.subject || null, customerText: email.text || '', facts: f,
-      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS, as a knowledgeable owner would: what is and is not included (quoted_lines, services_on_quote and service_scope: for example a house wash covers the outside of the gutters but not clearing inside them), what an extra service would cost (a figure from add_on_prices_incl_gst, stated plainly as the price to add it; an estimated figure is still our price and must be quoted plainly, never hedged and never a reason to set needs_human), how a service is done (service_process) or the terms. When you give an add-on price, also give whole_job_with_this_added_incl_gst and name the package offer (package_offer_when_added) in one plain sentence; those figures already include it. Set needs_human true ONLY when FACTS has no price for the service they ask about, or they ask about availability or something outside our services. Do not resend the whole quote. Two short paragraphs at most, then offer to lock in a day.`,
+      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS, as a knowledgeable owner would: what is and is not included (quoted_lines, services_on_quote and service_scope: for example a house wash covers the outside of the gutters but not clearing inside them), what an extra service would cost (a figure from add_on_prices_incl_gst, stated plainly as the price to add it; an estimated figure is still our price and must be quoted plainly, never hedged and never a reason to set needs_human), how a service is done (service_process) or the terms. When you give an add-on price, also give whole_job_with_this_added_incl_gst and name the package offer (package_offer_when_added) in one plain sentence; those figures already include it. If FACTS has quote_change, confirm it plainly: what is being added, the new total incl. GST (new_total_incl_gst, which already includes the package offer) and that the updated quote is attached. If FACTS has free_times, offer two or three of them as days we currently have free, weather permitting, and say we will lock one in when they reply (never promise a day not listed); if free_times says none were found, say we will confirm the earliest day shortly. Set needs_human true ONLY when FACTS has no price for the service they ask about, or they ask about something outside our services. Do not list every quote line. Two or three short paragraphs at most.`,
     })
-    return { subject: r.subject, body: r.body, needsHuman: !!r.needsHuman, needsHumanReason: r.needsHumanReason || null, unsupported: r.unsupportedClaims || [], model: r.model || null, facts: f, estimated: !!f.add_on_pricing_basis && !f.property_measured_by_duet }
+    return { subject: r.subject, body: r.body, needsHuman: !!r.needsHuman, needsHumanReason: r.needsHumanReason || null, unsupported: r.unsupportedClaims || [], model: r.model || null, facts: f, estimated: !!f.add_on_pricing_basis && !f.property_measured_by_duet, quoteChange: plan, freeTimes: times, readChange: change ? { add: change.add, reissue: change.reissue, asksAvailability: change.asksAvailability, beforeDay: change.beforeDay } : null }
   }
 
   return { answer, facts }

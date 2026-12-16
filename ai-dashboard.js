@@ -357,6 +357,7 @@
         ${i.reason ? `<div class="ai-reason">Why it needs you: ${esc(i.reason)}</div>` : ''}
         ${tri ? `<div class="ai-muted">${esc(tri.summary || '')}${tri.missing?.length ? ` Missing: ${esc(tri.missing.join(', '))}.` : ''}</div>` : ''}
         ${p.unsupportedClaims?.length ? `<div class="ai-alert">Draft mentions ${esc(p.unsupportedClaims.join(', '))}, which Radar could not verify.</div>` : ''}
+        ${isEmail ? quoteChangeNote(p) : ''}
         ${isEmail ? `<label class="ai-field">To <input data-f="to" value="${esc(p.to)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Subject <input data-f="subject" value="${esc(p.subject)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Message <textarea data-f="bodyText" rows="8" ${i.status !== 'pending' ? 'disabled' : ''}>${esc(p.bodyText)}</textarea></label>`
@@ -371,6 +372,12 @@
   }
   // A generated quote: itemised lines with what each was measured from, every assumption
   // Radar made, and (while pending) editable prices. Staff read it, fix anything, press Send.
+  // What else approving an email does: the quote change it carries and the days it offers.
+  function quoteChangeNote(p) {
+    return `${p.quoteChange ? `<div class="ai-reason"><strong>Approving also updates ServiceM8 quote #${esc(p.servicem8?.jobNumber || '')}:</strong> ${esc((p.quoteChange.adds || []).map((a) => `add ${a.name} $${Number(a.priceInclGst).toFixed(2)}${a.estimated ? ' (estimated)' : ''}`).join(', '))}${(p.quoteChange.updates || []).length ? `; ${esc(p.quoteChange.updates.map((u) => `${u.name} $${Number(u.from).toFixed(2)} → $${Number(u.to).toFixed(2)}`).join(', '))}` : ''}. New total ${nzd(p.quoteChange.total, 2)} incl. GST (was ${nzd(p.quoteChange.totalBefore, 2)}, ${esc(p.quoteChange.packageOffer || '')}). The updated quote PDF is attached to the email.</div>` : ''}
+${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now, not held): ${esc(p.freeTimes.map((t) => t.label).join(' · '))}</p>` : ''}`
+  }
+
   function approvalPreview(p, editable = false) {
     if (p?.servicem8?.jobNumber && p.approvalKind === 'customer_reply') return `<p class="ai-approval-address">ServiceM8 job #${esc(p.servicem8.jobNumber)} · from ${esc(p.from || '')}</p><pre class="ai-prompt-pre">${esc(p.text || '')}</pre><p class="ai-muted">${p.servicem8.kind === 'hot_lead' ? 'Call them rather than emailing.' : 'Answer this one yourself from the ServiceM8 job (Radar never guesses at prices or scope).'} Mark it done once you have.</p>`
     const q = p.quote || {}, lines = q.lines || []
@@ -387,6 +394,7 @@
       ${editable && p.delivery !== 'email' ? `<p class="ai-muted">Send via ServiceM8 saves the client, contacts and these lines to ServiceM8, then emails the quote from the job (quote PDF, Service Guide, T&amp;Cs). If ServiceM8 is connected without permission to send, it opens the job instead: press <strong>Send Quote</strong> there.</p>` : ''}
       ${p.slot?.label ? `<p><strong>Proposed time</strong> ${esc(p.slot.label)}</p>` : ''}
       ${p.subject ? `<p><strong>${esc(p.subject)}</strong></p>` : ''}
+      ${quoteChangeNote(p)}
       ${p.bodyText ? `<div class="ai-message-preview">${esc(p.bodyText)}</div>` : ''}
       <details class="ai-technical"><summary>Full details</summary><pre class="ai-payload">${esc(JSON.stringify(p,null,2))}</pre></details>
     </div>`
@@ -421,6 +429,7 @@
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           // The server sends it: through ServiceM8 on the job when the connection may send, else Gmail with a copy on the job.
           const sent = await post(`/api/ai/approvals/${item.id}/send`, {})
+          if (sent?.quoteApplied) notify(`ServiceM8 quote updated (${sent.quoteApplied.added} added, ${sent.quoteApplied.updated} re-priced)${sent.quotePdf === 'attached' ? ', new PDF attached' : sent.quotePdf ? `; the PDF could not be made (${sent.quotePdf}), so the email states the new total` : ''}.`)
           notify(sent?.via === 'servicem8' ? 'Sent through ServiceM8 (on the job diary)' : sent?.via === 'servicem8_relay' ? 'Sent as a reply in the customer\'s ServiceM8 thread (it lands on the job diary)' : sent?.diaryCopy ? 'Sent from Gmail, with a copy on the ServiceM8 job. Reconnect ServiceM8 to send from it.' : 'Email sent from Gmail')
         } else notify(item.kind === 'customer_reply' ? 'Marked as answered' : 'Approved')
       } catch (e) { notify(e.message); busy(false) }
