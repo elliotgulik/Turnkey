@@ -7,7 +7,7 @@ vm.runInNewContext(readFileSync(new URL("../../pricing-engine.js", import.meta.u
 const PUBLIC_SERVICES = catalogContext.window.TK_PRICING.SERVICES;
 export const API = "https://api.servicem8.com/api_1.0";
 export const SCOPES =
-  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments read_tax_rates read_schedule read_badges manage_badges publish_email publish_sms";
+  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments manage_job_payments read_tax_rates read_schedule manage_schedule read_badges manage_badges read_staff manage_staff staff_activity read_email read_inbox read_job_notes publish_job_notes publish_diary_items read_job_attachments publish_job_attachments manage_templates publish_email publish_sms";
 export const hash = (value) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
 export const uuid = (value) =>
