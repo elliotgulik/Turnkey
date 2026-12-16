@@ -142,11 +142,11 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     if (!bytes?.byteLength) throw new Error('ServiceM8 returned an empty quote PDF')
     if (onBytes) onBytes(bytes)
     const filename = `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf')
-    const form = new FormData()
-    for (const [k, v] of Object.entries({ related_object: 'job', related_object_uuid: jobUuid, attachment_name: filename, attachment_source: 'QUOTE', file_type: '.pdf' })) form.set(k, v)
-    form.set('file', new Blob([bytes], { type: 'application/pdf' }), filename)
-    const r = await request(businessId, '/attachment.json', { method: 'POST', body: form })
-    const uuid = r.recordUuid || r.data?.uuid
+    // ServiceM8 takes attachments in two steps: the record (JSON), then the file bytes to /Attachment/{uuid}.file.
+    const r = await request(businessId, '/attachment.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, attachment_name: filename, attachment_source: 'QUOTE', file_type: '.pdf', active: 1 } })
+    const recordUuid = r.recordUuid || r.data?.uuid
+    if (recordUuid) await request(businessId, `/Attachment/${recordUuid}.file`, { method: 'POST', raw: true, body: new Uint8Array(bytes) })
+    const uuid = recordUuid
     if (!uuid) throw new Error('ServiceM8 saved the quote PDF but returned no attachment id')
     return uuid
   }
