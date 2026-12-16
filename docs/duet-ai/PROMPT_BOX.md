@@ -137,3 +137,22 @@ Drafts park in Approvals in Draft mode like every other email. Spend is capped b
 - **Owner corrections** (`backend/src/ai/corrections.js`): approving a draft after editing it asks
   "what did you change and why"; the note and the before/after excerpt become `owner_corrections` in
   later prompts, so a correction is made once.
+
+## Sending through ServiceM8 (16 Dec 2026)
+
+Elliot: approved drafts and quotes must go out through ServiceM8.
+
+- `backend/src/ai/sm8Messaging.js` sends customer email with ServiceM8's Messaging API
+  (`POST /platform_service_email`, linked to the job with `regardingJobUUID`), so it is on the
+  job diary and replies land in the ServiceM8 inbox. ServiceM8 only allows this for an **OAuth**
+  connection holding `publish_email`; an API-key connection cannot send.
+- Quotes: there is no Send Quote endpoint. `sendQuote` generates ServiceM8's own Quote PDF
+  (`POST /platform_produce_document`), saves it to the job, attaches the Service and Process
+  Guide and T&Cs (found in ServiceM8 by file name, or `pricing_config.quoteEmail.attachmentUuids`)
+  and sets `quote_sent`. Subject and body: `pricing_config.quoteEmail.{subject,bodyText}`.
+  ServiceM8's online "review and sign" link is not part of an API-sent email.
+- Every Duet send (journeys, quote replies, approved drafts via `POST /api/ai/approvals/:id/send`)
+  goes through `createEmailRouter`: ServiceM8 when it may send, else Gmail plus a copy of the
+  email as a note on the ServiceM8 job. `GET /api/ai/servicem8/messaging` says which.
+- To switch ServiceM8 sending on: reconnect ServiceM8 with OAuth in Connections (the OAuth
+  request now includes `publish_email publish_sms`; needs `SERVICEM8_CLIENT_ID/SECRET` on Render).

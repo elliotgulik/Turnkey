@@ -99,6 +99,44 @@ export function installJourneyRoutes(app, h) {
     return { ok: true }
   }))
 
+  // ---------- sending through ServiceM8 ----------
+  app.get(`${base}/servicem8/messaging`, ...guard, route(async (req) => {
+    const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(req.businessId) : { email: false, sms: false, reason: 'ServiceM8 is not connected' }
+    return { ...caps, emailVia: caps.email ? 'servicem8' : 'gmail' }
+  }))
+
+  /** Send an approved email draft: through ServiceM8 on the job when the connection may send, else Gmail with a copy on the job. */
+  app.post(`${base}/approvals/:id/send`, ...guard, route(async (req) => {
+    const rows = await unwrap(db.from('ai_approval_items').select('*').eq('business_id', req.businessId).eq('id', req.params.id).limit(1))
+    const item = rows[0]
+    if (!item) throw fail('Approval item not found', 404)
+    if (!['approved', 'edited'].includes(item.status)) throw fail(item.status === 'executed' ? 'This one was already sent' : 'Approve it first', 409)
+    const p = { ...(item.payload || {}), ...(item.edited_payload || {}) }
+    if (!p.to || !String(p.bodyText || '').trim()) throw fail('Add a recipient and a message first')
+    const jobUuid = p.servicem8?.jobUuid || p.command?.jobUuid || p.jobUuid || null
+    const stamp = new Date(now()).toISOString()
+    try {
+      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, idempotencyKey: `approval:${item.id}` })
+      await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null } }).eq('id', item.id).eq('business_id', req.businessId))
+      await log(req.businessId, { automation: item.automation, stage: 'email_sent', outcome: 'success', approval_id: item.id, customer_id: item.customer_id, email_id: item.email_id, actor: req.userId, summary: `${item.title} — sent after approval ${r?.via === 'servicem8' ? 'through ServiceM8' : 'from Gmail'}`.slice(0, 300), detail: { via: r?.via || 'gmail', jobUuid, responseMinutes: Math.round((now() - Date.parse(item.created_at)) / 60000) } })
+      return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null }
+    } catch (e) {
+      await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid } }).eq('id', item.id).eq('business_id', req.businessId)
+      throw fail(`Approved, but the email did not go: ${e.message}`, 502)
+    }
+  }))
+
+  /** Email a ServiceM8 job's quote from ServiceM8: quote PDF, Service Guide and T&Cs, linked to the job (the Send Quote button, by API). */
+  app.post(`${base}/servicem8/send-quote`, ...guard, route(async (req) => {
+    if (!deps.sm8Messaging) throw fail('ServiceM8 is not connected', 409)
+    const caps = await deps.sm8Messaging.capabilities(req.businessId)
+    if (!caps.email) throw fail(caps.reason || 'ServiceM8 cannot send email for TurnKey', 409)
+    const jobUuid = String(req.body?.jobUuid || '')
+    const r = await deps.sm8Messaging.sendQuote(req.businessId, { jobUuid, to: req.body?.to || undefined, sender: await (deps.senderName ? deps.senderName(req.businessId) : 'Elliot') })
+    await log(req.businessId, { automation: 'quoting', stage: 'quote_sent', outcome: 'success', actor: req.userId, summary: `Quote emailed to ${r.to} through ServiceM8`, detail: { jobUuid, documents: r.documents, quoteFlagged: r.quoteFlagged } })
+    return r
+  }))
+
   app.put(`${base}/spend-limit`, ...guard, route(async (req) => {
     owner(req)
     const v = Number(req.body?.monthlyNzd)

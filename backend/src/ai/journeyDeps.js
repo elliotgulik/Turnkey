@@ -4,6 +4,7 @@
 // journey.js never imports any of this; tests inject fakes instead.
 import { belowMarginFloor } from './quoteEngine.js'
 import { gateAction } from './automationPolicy.js'
+import { createSm8Messaging, createEmailRouter } from './sm8Messaging.js'
 import { createOutbound } from './outbound.js'
 import { createRecords } from './quoteRecord.js'
 import { createBookingWriter } from './sm8Booking.js'
@@ -66,7 +67,10 @@ export function createJourneyDeps(o) {
   validation.assessor = assessor
   const records = createRecords({ db, frontendOrigin: o.frontendOrigin, now })
   const clarify = o.clarify || createClarifications({ db, now, publicOrigin: o.frontendOrigin })
-  const outbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
+  const gmailOutbound = o.outbound || createOutbound({ db, getValidAccessToken: o.getValidAccessToken, gmail: o.gmail, now })
+  // Customer email goes through ServiceM8 (on the job diary) whenever the connection may send; Gmail plus a diary copy otherwise.
+  const sm8Messaging = o.sm8Messaging !== undefined ? o.sm8Messaging : (o.salesPlatform?.request ? createSm8Messaging({ db, request: o.salesPlatform.request, connection: o.salesPlatform.connection, now }) : null)
+  const outbound = o.outbound && o.sm8Messaging === undefined ? o.outbound : createEmailRouter({ messaging: sm8Messaging, outbound: gmailOutbound })
   const booking = o.booking || createBookingWriter({ db, sm8: o.salesPlatform, now })
   // TurnKey's own ServiceM8 transfer (queueHandoff/handoffStatus on the sales platform), never a parallel export.
   const handoff = o.handoff || createHandoffSync({ sm8: o.salesPlatform })
@@ -268,7 +272,7 @@ export function createJourneyDeps(o) {
     store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView, ai, templates, clarify,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
-    email: outbound, slots, booking, validation, assessor, linz, outbound, senderName, weatherFor, geocoder, corrections,
+    email: outbound, sm8Messaging, slots, booking, validation, assessor, linz, outbound, senderName, weatherFor, geocoder, corrections,
     todayNz: () => nzDateString(new Date(now())),
     recordSpend, monthSpend,
   }

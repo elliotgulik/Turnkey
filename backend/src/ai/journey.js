@@ -117,6 +117,34 @@ export function createJourneyEngine(deps) {
   }
   const handoffLabel = (mode) => (mode === 'quote' ? 'quote' : 'work order')
   function handoffState(j) { return (data(j).handoff ||= {}) }
+  /** The ServiceM8 job behind this enquiry, once TurnKey's transfer has created it. */
+  function sm8JobUuid(j) {
+    const h = data(j).handoff || {}
+    for (const mode of ['approved', 'quote']) { const m = String(h[mode]?.url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i); if (m) return m[1] }
+    return null
+  }
+  /** Email the quote from ServiceM8 (PDF, guide, T&Cs) once the job exists and the connection may send. */
+  async function sendQuoteThroughServiceM8(j) {
+    const pend = data(j).sm8QuoteSend
+    if (!pend || pend.state !== 'pending' || !deps.sm8Messaging) return null
+    const jobUuid = sm8JobUuid(j)
+    if (!jobUuid) return null
+    pend.state = 'sending'; await save(j)
+    try {
+      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender: pend.sender || null, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
+      Object.assign(pend, { state: 'sent', at: iso(), messageId: r.id || null, documents: r.documents, quoteFlagged: r.quoteFlagged })
+      if (deps.records?.markQuoteSent && j.job_id) await deps.records.markQuoteSent({ businessId: j.business_id, jobId: j.job_id }).catch(() => {})
+      data(j).emails ||= []; data(j).emails.push({ id: r.id || null, at: iso(), direction: 'sent', kind: 'quote' })
+      await activity(j, 'quote_sent_servicem8', 'success', `Quote emailed to ${r.to} through ServiceM8 (quote PDF${r.documents ? ` + ${r.documents} document${r.documents > 1 ? 's' : ''}` : ''})${r.documentsMissing ? '; the Service Guide or T&Cs were not found in ServiceM8, so check the email' : ''}`, { jobUuid, messageId: r.id || null })
+      await save(j)
+      return r
+    } catch (e) {
+      Object.assign(pend, { state: e.code === 'SEND_STATE_UNKNOWN' ? 'unknown' : 'failed', error: String(e.message).slice(0, 300), at: iso() })
+      await activity(j, 'quote_send_failed', 'failed', `ServiceM8 could not email the quote: ${e.message}. Open the job and press Send Quote.`, { jobUuid })
+      await save(j)
+      return null
+    }
+  }
   async function queueHandoff(j, mode) {
     if (!deps.handoff || !j.job_id) return null
     const h = handoffState(j), cur = h[mode]
@@ -154,7 +182,9 @@ export function createJourneyEngine(deps) {
       if (s.done) {
         cur.state = 'succeeded'; cur.completedAt = iso(); cur.message = null
         await activity(j, 'servicem8_handoff_complete', 'success', `ServiceM8 ${handoffLabel(mode)} ready: customer, contacts, ${mode === 'quote' ? 'quoted' : 'approved'} lines and PDF transferred`, { mode, key: cur.key, url: cur.url })
-        await save(j); continue
+        await save(j)
+        if (mode === 'quote') await sendQuoteThroughServiceM8(j)
+        continue
       }
       if (s.state === 'missing') { cur.state = 'not_queued'; cur.key = null; cur.reason = 'transfer_missing'; await save(j); continue }
       if (s.failed) {
@@ -810,9 +840,18 @@ export function createJourneyEngine(deps) {
     if (quoteDelivery() === 'servicem8') {
       // 2. the ServiceM8 job is the quote: staff press Send Quote there. Nothing is emailed from TurnKey
       //    and the TurnKey quote is not marked sent, because ServiceM8 has not sent it yet.
+      // When ServiceM8 may send email, the approved quote is emailed from the job itself (as Send Quote would) the moment the transfer lands.
+      const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(j.business_id).catch(() => ({ email: false })) : { email: false }
+      if (caps.email && !['sent', 'sending'].includes(data(j).sm8QuoteSend?.state)) { data(j).sm8QuoteSend = { state: 'pending', to: p.to || j.email_address, firstName: p.firstName || null, key: data(j).quote?.fingerprint || rec.quoteId || '', at: iso() }; await save(j) }
       const h = await awaitHandoff(j, 'quote')
       if (h?.state === 'failed' || h?.state === 'skipped') throw Object.assign(new Error(`ServiceM8 transfer ${h.state}: ${h.message || h.reason || 'see the enquiry activity'}`), { code: 'HANDOFF_FAILED' })
       data(j).metrics = { ...(data(j).metrics || {}), quoteHandedOffAt: iso() }
+      if (caps.email) {
+        const sent = h?.state === 'succeeded' ? (data(j).sm8QuoteSend?.state === 'sent' ? data(j).sm8QuoteSend : await sendQuoteThroughServiceM8(j)) : null
+        const st = data(j).sm8QuoteSend?.state
+        if (st !== 'sent') await activity(j, 'quote_ready_in_servicem8', 'info', st === 'failed' || st === 'unknown' ? 'Quote saved to ServiceM8 but not emailed; press Send Quote on the job' : 'Quote queued for ServiceM8; it is emailed from the job as soon as the transfer completes', { url: h?.url || null })
+        return { ...rec, delivery: 'servicem8', servicem8Url: h?.url || null, servicem8State: h?.state || null, sentThroughServicem8: st === 'sent', servicem8SendState: st || null, messageId: sent?.id || null }
+      }
       await activity(j, 'quote_ready_in_servicem8', h?.url ? 'success' : 'info', h?.url ? 'Quote saved to ServiceM8; press Send Quote on the job to email the customer' : 'Quote queued for ServiceM8; the job link will appear on the enquiry when the transfer completes', { url: h?.url || null, state: h?.state || null })
       return { ...rec, delivery: 'servicem8', servicem8Url: h?.url || null, servicem8State: h?.state || null }
     }
@@ -826,11 +865,11 @@ export function createJourneyEngine(deps) {
   }
 
   async function sendEmail(j, kind, p) {
-    const r = await deps.email.send({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, kind, to: p.to || j.email_address, subject: p.subject, bodyText: p.bodyText, threadId: p.threadId || j.thread_id, idempotencyKey: `journey:${j.id}:${kind}:${p.idempotencyKey || ''}` })
+    const r = await deps.email.send({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, kind, to: p.to || j.email_address, subject: p.subject, bodyText: p.bodyText, threadId: p.threadId || j.thread_id, jobUuid: sm8JobUuid(j), idempotencyKey: `journey:${j.id}:${kind}:${p.idempotencyKey || ''}` })
     if (r?.threadId && !j.thread_id) j.thread_id = r.threadId
     data(j).emails ||= []
     data(j).emails.push({ id: r?.id || null, at: iso(), direction: 'sent', kind })
-    await activity(j, `email_sent`, 'success', `${kind} email sent to ${p.to || j.email_address}`)
+    await activity(j, `email_sent`, 'success', `${kind} email sent to ${p.to || j.email_address}${r?.via === 'servicem8' ? ' through ServiceM8' : r?.via === 'gmail' ? ` from Gmail${r.diaryCopy ? ' (copy on the ServiceM8 job)' : ''}` : ''}`)
     return r
   }
 

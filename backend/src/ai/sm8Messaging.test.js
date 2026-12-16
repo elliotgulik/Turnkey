@@ -1,0 +1,97 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createSm8Messaging, createEmailRouter, jobUuidFromUrl, fill } from './sm8Messaging.js'
+
+const JOB = '01a27576-ab28-7b43-afc0-3acdee5b96bb'
+function fakeDb() {
+  const rows = new Map()
+  const q = (table) => {
+    let mode = 'select', patch = null, filters = {}, statusIn = null
+    const api = {
+      select: () => api, limit: () => api, order: () => api,
+      eq: (k, v) => { filters[k] = v; return api },
+      upsert: (row) => { if (table === 'conversation_drafts' && !rows.has(row.id)) rows.set(row.id, { ...row }); return Promise.resolve({ data: null, error: null }) },
+      update: (p) => { mode = 'update'; patch = p; return api },
+      maybeSingle: () => Promise.resolve({ data: table === 'conversation_drafts' ? rows.get(filters.id) || null : table === 'ai_global_controls' ? { sender_user_id: 'u1' } : table === 'businesses' ? { pricing_config: {} } : null, error: null }),
+      then: (res, rej) => {
+        if (mode === 'update' && table === 'conversation_drafts') {
+          const r = rows.get(filters.id)
+          if (r && (!filters.status || r.status === filters.status)) { Object.assign(r, patch); return Promise.resolve({ data: [{ id: r.id }], error: null }).then(res, rej) }
+          return Promise.resolve({ data: [], error: null }).then(res, rej)
+        }
+        return Promise.resolve({ data: [], error: null }).then(res, rej)
+      },
+    }
+    return api
+  }
+  return { from: q, rows }
+}
+
+function harness({ authMode = 'oauth', scope = 'read_jobs publish_email' } = {}) {
+  const calls = []
+  const request = async (biz, path, opts = {}) => {
+    calls.push({ path, opts })
+    if (path === '/platform_service_email') return { data: { errorCode: 0, messageID: 'm-1' } }
+    if (path === '/platform_produce_document') return { bytes: new Uint8Array([37, 80, 68, 70]) }
+    if (path === '/attachment.json') return { recordUuid: '11111111-2222-3333-4444-555555555555', data: {} }
+    if (path.startsWith('/attachment.json?')) return { data: /Guide/.test(decodeURIComponent(path)) ? [{ uuid: '22222222-2222-3333-4444-555555555555' }] : /TERMS  CONDITIONS/.test(decodeURIComponent(path)) ? [{ uuid: '33333333-2222-3333-4444-555555555555' }] : [] }
+    if (path === `/job/${JOB}.json` && !opts.method) return { data: { uuid: JOB, active: 1, generated_job_id: 683, job_address: '1 Kearns Drive, Hobsonville', total_invoice_amount: '603.00' } }
+    if (path.startsWith('/jobcontact.json')) return { data: [{ type: 'JOB', first: 'Oliver', email: 'oliver@example.com' }] }
+    return { data: {} }
+  }
+  const db = fakeDb()
+  const m = createSm8Messaging({ db, request, connection: async () => ({ auth_mode: authMode, scope }), now: () => Date.parse('2026-12-16T03:00:00Z') })
+  return { m, calls, db }
+}
+
+test('capabilities: only an OAuth connection with publish_email may send', async () => {
+  assert.equal((await harness().m.capabilities('b')).email, true)
+  const key = await harness({ authMode: 'api_key', scope: null }).m.capabilities('b')
+  assert.equal(key.email, false); assert.match(key.reason, /API key/)
+  assert.match((await harness({ scope: 'read_jobs' }).m.capabilities('b')).reason, /without permission to send email/)
+})
+
+test('sendEmail posts to the Messaging API linked to the job, once per key', async () => {
+  const { m, calls } = harness()
+  const r = await m.sendEmail('b', { to: 'jo@example.com', subject: 'Re: quote', bodyText: 'Hi Jo,\n\n<b>x</b>', jobUuid: JOB, idempotencyKey: 'k1' })
+  assert.equal(r.via, 'servicem8'); assert.equal(r.id, 'm-1')
+  const c = calls.find((x) => x.path === '/platform_service_email')
+  assert.equal(c.opts.base, 'https://api.servicem8.com'); assert.equal(c.opts.body.regardingJobUUID, JOB)
+  assert.match(c.opts.body.htmlBody, /&lt;b&gt;x&lt;\/b&gt;/, 'html escaped')
+  const again = await m.sendEmail('b', { to: 'jo@example.com', subject: 'Re: quote', bodyText: 'Hi Jo', jobUuid: JOB, idempotencyKey: 'k1' })
+  assert.equal(again.duplicate, true)
+  assert.equal(calls.filter((x) => x.path === '/platform_service_email').length, 1, 'no second send')
+  await assert.rejects(m.sendEmail('b', { to: 'nope', bodyText: 'x' }), /invalid/)
+})
+
+test('sendQuote: ServiceM8 quote PDF saved to the job, guide and T&Cs attached, email linked, quote flagged sent', async () => {
+  const { m, calls } = harness()
+  const r = await m.sendQuote('b', { jobUuid: JOB, sender: 'Elliot' })
+  assert.equal(r.to, 'oliver@example.com'); assert.equal(r.documents, 2); assert.equal(r.quoteFlagged, true)
+  const doc = calls.find((x) => x.path === '/platform_produce_document')
+  assert.deepEqual(doc.opts.body, { objectType: 'Job', objectUUID: JOB, templateType: 'Quote', outputFormat: 'pdf' }); assert.equal(doc.opts.raw, true)
+  const mail = calls.find((x) => x.path === '/platform_service_email').opts.body
+  assert.equal(mail.attachments.length, 3)
+  assert.equal(mail.subject, 'Nova Exterior Quote 1 Kearns Drive, Hobsonville')
+  assert.match(mail.textBody, /^Hi Oliver,/); assert.match(mail.textBody, /valid for 30 days from 16\/12\/2026/); assert.match(mail.textBody, /Cheers,\nElliot$/)
+  assert.deepEqual(calls.find((x) => x.path === `/job/${JOB}.json` && x.opts.method === 'POST').opts.body, { quote_sent: '1' })
+})
+
+test('router: ServiceM8 when it may send; Gmail plus a job-diary copy when it may not', async () => {
+  const sentGmail = []
+  const outbound = { send: async (msg) => { sentGmail.push(msg); return { id: 'g1', threadId: 't1' } } }
+  const on = createEmailRouter({ messaging: harness().m, outbound })
+  assert.equal((await on.send({ businessId: 'b', to: 'a@b.co', subject: 's', bodyText: 'x', jobUuid: JOB, idempotencyKey: 'r1' })).via, 'servicem8')
+  assert.equal(sentGmail.length, 0)
+  const { m, calls } = harness({ authMode: 'api_key', scope: null })
+  const off = createEmailRouter({ messaging: m, outbound })
+  const r = await off.send({ businessId: 'b', to: 'a@b.co', subject: 's', bodyText: 'x', jobUuid: JOB, idempotencyKey: 'r2' })
+  assert.equal(r.via, 'gmail'); assert.equal(r.diaryCopy, true); assert.match(r.servicem8Reason, /API key/)
+  assert.match(calls.find((x) => x.path === '/note.json').opts.body.note, /Emailed a@b.co from Gmail/)
+})
+
+test('helpers', () => {
+  assert.equal(jobUuidFromUrl(`https://go.servicem8.com/OpenJob/${JOB}`), JOB)
+  assert.equal(jobUuidFromUrl('nope'), null)
+  assert.equal(fill('Hi {first_name}, {missing}', { first_name: 'Jo' }), 'Hi Jo, {missing}')
+})
