@@ -20,6 +20,7 @@
 export const STATES = Object.freeze(['new', 'identified', 'awaiting_info', 'assessing', 'quoting', 'quote_sent', 'accepted', 'slots_offered', 'booking', 'confirmed', 'closed', 'escalated', 'failed', 'declined'])
 export const MAX_QUESTION_ROUNDS = 2
 import { assembleStoreys, evidenceFromAttributes, evidenceFromCustomerAnswer, storeyDecision } from './storeys.js'
+import { estimateUnknowns, quantityFor } from './propertyAssessment.js'
 import { contactReviewReason } from './handoffSync.js'
 
 export const SLOT_OFFER_COUNT = 3
@@ -508,18 +509,26 @@ export function createJourneyEngine(deps) {
     data(j).timings = { ...(data(j).timings || {}), assess: { ms: now() - t0, reused, at: iso() } }
     if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
     const unknowns = [...(a.unknowns || [])]
-    if(storeys?.decision?.action==='review')return escalate(j,storeys.decision.why||'Storey evidence needs review',{key:'storeys'})
+    const assumptions = []
+    if (storeys?.decision?.action === 'review') assumptions.push(`Storey evidence needs a look: ${storeys.decision.why || 'conflicting sources'}`)
     if(storeys?.decision?.action==='ask'&&!unknowns.some(u=>u.attribute==='storeys'))unknowns.push({attribute:'storeys',why:storeys.decision.why,ask:'question',question:STOREY_QUESTION})
     if (unknowns.some((u) => !u.ask)) return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
     const storeyKnown = a.attributes?.storeys?.value >= 1
     if (!storeyKnown && requested.some((s) => STOREY_SENSITIVE.includes(s)) && !unknowns.some((u) => u.attribute === 'storeys')) unknowns.push({ attribute: 'storeys', why: storeys?.decision?.why || 'storeys unknown', ask: 'question', question: STOREY_QUESTION })
-    for (const u of unknowns) if (u.attribute === 'storeys') u.question = STOREY_QUESTION
     if (unknowns.length) {
-      const askable = unknowns.filter((u) => u.ask)
-      if (askable.length && data(j).questions.rounds < MAX_QUESTION_ROUNDS) return askCustomer(j, askable.map((u) => ({ key: u.attribute, why: u.why, ask: u.ask, question: u.question })))
-      return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
+      // Elliot (16 Dec 2026): never hold a lead to ask for measurements. Fill what the
+      // imagery could not settle with a labelled best guess; staff see every assumption
+      // beside the price on the approval card and confirm or correct it before it goes out.
+      const notes = [f.special_instructions, f.notes, f.storeys].filter(Boolean).join(' ')
+      const est = estimateUnknowns(a.attributes || {}, requested, { notes })
+      a.attributes = est.attributes
+      a.quantities = Object.fromEntries(requested.map((s) => [s, quantityFor(s, a.attributes, { ...f, ...answers })]))
+      a.unknowns = []
+      assumptions.push(...est.assumptions)
+      await activity(j, 'assessment_estimated', 'success', `Estimated rather than asked: ${est.assumptions.join('; ') || unknowns.map((u) => u.attribute).join(', ')}`)
     }
-    if (!reused && key && deps.cache?.save && a.assessmentId !== undefined) await deps.cache.save({ businessId: j.business_id, key, address: f.property_address, assessment: a, measurementSource: a.evidence?.outlineSource || a.sources?.[0] || 'assessor', imageryDate: a.evidence?.captureDate || null, evidenceHash: a.evidence?.hash || 'none', confidence: null, scope: requested }).catch(() => null)
+    data(j).assessment = { ...data(j).assessment, attributes: a.attributes, quantities: a.quantities, unknowns: [], assumptions, estimated: assumptions.length > 0 }
+    if (!reused && !assumptions.length && key && deps.cache?.save && a.assessmentId !== undefined) await deps.cache.save({ businessId: j.business_id, key, address: f.property_address, assessment: a, measurementSource: a.evidence?.outlineSource || a.sources?.[0] || 'assessor', imageryDate: a.evidence?.captureDate || null, evidenceHash: a.evidence?.hash || 'none', confidence: null, scope: requested }).catch(() => null)
     await setState(j, 'quoting', { waiting_on: null })
   }
 
@@ -542,27 +551,18 @@ export function createJourneyEngine(deps) {
     const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
     const created = prior && !stale ? prior.result : null
     const message = await deps.compose(j, 'quote', { quote: q, publicUrl: created?.publicUrl || null })
+    const storeyAttr = a.attributes?.storeys
     const performed = await guarded(j, 'send_quote', {
       confidence: Math.min(data(j).lastTriage?.confidence ?? 0.9, q.confidenceScore ?? 1), escalations: esc, category: 'quote_request', valueInclGst: q.customerTotalInclGst, uncertaintyPct: q.uncertaintyPct,
-      title: `Send quote $${q.customerTotalInclGst} to ${f.name || j.email_address}`,
-      payload: { approvalKind: 'quote', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `quote:${q.fingerprint}`, quote: publicQuote(q) },
-      perform: async (p) => {
-        // 1. the TurnKey records (job + quote) the public page and ServiceM8 handoff key off
-        let rec = created
-        if (!rec) {
-          rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: q, facts: f, assessment: a, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) })
-          markStep(j, 'create_quote', { result: rec })
-          j.job_id = rec.jobId; j.quote_id = rec.quoteId
-          await save(j)
-        }
-        // The saved quote goes to ServiceM8 as a Quote through TurnKey's handoff, independent of the customer email below.
-        await queueHandoff(j, 'quote')
-        // 2. the email, with the public link substituted now that it exists
-        const body = p.bodyText.includes('{{quote_link}}') ? p.bodyText.replace('{{quote_link}}', rec.publicUrl) : p.bodyText
-        const sent = await sendEmail(j, 'quote', { ...p, bodyText: body })
-        await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
-        return { ...sent, ...rec }
+      title: `Quote ready: $${q.customerTotalInclGst} for ${f.name || j.email_address}${f.property_address ? `, ${f.property_address}` : ''}`,
+      payload: {
+        approvalKind: 'quote', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `quote:${q.fingerprint}`, quote: publicQuote(q),
+        // What staff check before pressing Send: where, what was measured, what was assumed.
+        property: { address: f.property_address || null, lat: a.lat ?? null, lng: a.lng ?? null },
+        storeys: storeyAttr?.value != null ? { value: storeyAttr.value, status: storeyAttr.status || null } : null,
+        assumptions: a.assumptions || [], uncertaintyPct: q.uncertaintyPct ?? null, packageDiscountRate: q.packageDiscountRate ?? null,
       },
+      perform: (p) => sendQuoteNow(j, p),
     })
     if (performed) { data(j).metrics = { ...(data(j).metrics || {}), quoteSentAt: iso() }; await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) }) }
   }
@@ -707,17 +707,7 @@ export function createJourneyEngine(deps) {
     switch (step) {
       case 'ask_customer': { const r = await sendEmail(j, 'questions', payload); const q = data(j).questions; q.rounds += 1; q.asked.push(...(payload.items || []).map((it) => ({ ...it, round: q.rounds, at: iso() }))); await setState(j, 'awaiting_info', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) }); return r }
       case 'nudge_customer': return sendEmail(j, 'nudge', payload)
-      case 'send_quote': {
-        const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
-        const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
-        let rec = prior && !stale ? prior.result : null
-        if (!rec) { rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: stale ? prior.result : null, existingJobId: leadJobId(j) }); markStep(j, 'create_quote', { result: rec }); j.job_id = rec.jobId; j.quote_id = rec.quoteId; await save(j) }
-        await queueHandoff(j, 'quote')
-        const sent = await sendEmail(j, 'quote', { ...payload, bodyText: payload.bodyText.replace('{{quote_link}}', rec.publicUrl) })
-        await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
-        await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) })
-        return { ...sent, ...rec }
-      }
+      case 'send_quote': { const r = await sendQuoteNow(j, payload); await setState(j, 'quote_sent', { waiting_on: 'customer', next_action_at: iso(now() + 86400000) }); return r }
       case 'answer_question': return sendEmail(j, 'answer', payload)
       case 'offer_slots': { const r = await sendEmail(j, 'slots', payload); await setState(j, 'slots_offered', { waiting_on: 'customer', next_action_at: iso(now() + CUSTOMER_NUDGE_DAYS * 86400000) }); return r }
       case 'create_booking': {
@@ -732,6 +722,54 @@ export function createJourneyEngine(deps) {
       case 'release_booking': { const r = await deps.booking.cancel({ businessId: j.business_id, journeyId: j.id, booking: payload.booking, reason: 'Reschedule (approved)' }); data(j).previousBooking = payload.booking; data(j).booking = null; data(j).slots = null; await setState(j, 'accepted', { waiting_on: null }); return r }
       default: throw Object.assign(new Error(`Unknown step ${step}`), { permanent: true })
     }
+  }
+
+  /**
+   * Staff may change line prices on the approval card. Apply those to the stored quote
+   * (lines, total, GST) so the TurnKey record, the ServiceM8 lines and the email all agree.
+   * @returns {boolean} whether anything changed
+   */
+  function applyQuoteEdits(j, p) {
+    const q = data(j).quote, edits = p?.quote?.lines
+    if (!q?.lines?.length || !Array.isArray(edits)) return false
+    let changed = false
+    for (const e of edits) {
+      const l = q.lines.find((x) => x.service === e?.service)
+      const v = Math.round(Number(e?.priceInclGst) * 100) / 100
+      if (l && Number.isFinite(v) && v > 0 && v !== l.priceInclGst) { l.priceInclGst = v; l.editedByStaff = true; changed = true }
+    }
+    if (!changed) return false
+    const total = Math.round(q.lines.reduce((t, l) => t + (Number(l.priceInclGst) || 0), 0) * 100) / 100
+    q.customerTotalInclGst = total
+    q.recommendedExGst = Math.round((total / 1.15) * 100) / 100
+    q.gst = Math.round((total - q.recommendedExGst) * 100) / 100
+    q.editedByStaff = true
+    return true
+  }
+
+  /** The approved quote goes out: TurnKey record, ServiceM8 handoff, then the customer email. */
+  async function sendQuoteNow(j, p) {
+    const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
+    const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
+    const edited = applyQuoteEdits(j, p)
+    if (edited) await activity(j, 'quote_edited', 'success', `Prices changed by staff before sending; total now $${data(j).quote.customerTotalInclGst}`)
+    let rec = prior && !stale && !edited ? prior.result : null
+    if (!rec) {
+      // 1. the TurnKey records (job + quote) the public page and ServiceM8 handoff key off
+      rec = await deps.records.createQuote({ businessId: j.business_id, journeyId: j.id, customerId: j.customer_id, quote: data(j).quote, facts: data(j).facts, assessment: data(j).assessment, replaces: prior && (stale || edited) ? prior.result : null, existingJobId: leadJobId(j) })
+      markStep(j, 'create_quote', { result: rec })
+      j.job_id = rec.jobId; j.quote_id = rec.quoteId
+      await save(j)
+    }
+    // The saved quote goes to ServiceM8 as a Quote through TurnKey's handoff, independent of the customer email below.
+    await queueHandoff(j, 'quote')
+    // 2. the email; recomposed when prices changed so the figures in it match, with the public link substituted now that it exists
+    let subject = p.subject, body = p.bodyText || ''
+    if (edited) { const m = await deps.compose(j, 'quote', { quote: data(j).quote, publicUrl: rec.publicUrl }); subject = m.subject; body = m.body }
+    if (body.includes('{{quote_link}}')) body = body.replace('{{quote_link}}', rec.publicUrl)
+    const sent = await sendEmail(j, 'quote', { ...p, subject, bodyText: body })
+    await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
+    return { ...sent, ...rec }
   }
 
   async function sendEmail(j, kind, p) {
