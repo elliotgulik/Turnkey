@@ -1,0 +1,190 @@
+// Customer email and quotes sent THROUGH ServiceM8, so every message sits on
+// the job diary and replies land in the ServiceM8 inbox.
+//
+// ServiceM8's Messaging API (POST /platform_service_email) only accepts OAuth
+// connections holding the publish_email scope; an API-key connection cannot
+// send. capabilities() says which applies, and callers fall back (Gmail plus a
+// copy on the job diary) until the account is reconnected with OAuth.
+//
+// There is no "Send Quote" endpoint. A quote goes out as: ServiceM8's own Quote
+// document (POST /platform_produce_document) saved to the job as an
+// attachment, then an email linked to the job carrying it, Nova's Service and
+// Process Guide and Terms & Conditions.
+
+import { stableUuid } from '../salesTransfer.js'
+
+const PLATFORM = 'https://api.servicem8.com'
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
+
+/** The documents Nova's Send Quote template attaches, as ServiceM8 names them. */
+export const QUOTE_DOCUMENT_NAMES = ['Service and Process Guide.pdf', 'TERMS  CONDITIONS.pdf', 'TERMS CONDITIONS.pdf', 'TERMS & CONDITIONS.pdf']
+
+export const DEFAULT_QUOTE_EMAIL = Object.freeze({
+  subject: 'Nova Exterior Quote {address}',
+  bodyText: 'Hi {first_name},\n\nThank you for getting in touch with Nova Exterior. Please find your quote attached for the requested service at {address}. This quote is valid for 30 days from {date}.\n\nOur Service and Process Guide and Terms & Conditions are attached too. If you\'d like to go ahead, just reply to this email and we\'ll find a day that suits you.\n\nCheers,\n{sender}',
+})
+
+export const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && vars[k] !== '' ? String(vars[k]) : m))
+export const jobUuidFromUrl = (url) => { const m = String(url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i); return m && UUID_RE.test(m[1]) ? m[1] : null }
+const nzDate = (ms) => new Date(ms).toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland', day: '2-digit', month: '2-digit', year: 'numeric' })
+
+/**
+ * @param {object} o
+ * @param {object} o.db                  service-role Supabase client (send guard, settings)
+ * @param {Function} o.request           (businessId, path, opts) authenticated ServiceM8 call (salesPlatform.request)
+ * @param {Function} o.connection        (businessId) the servicem8_connections row
+ */
+export function createSm8Messaging({ db, request, connection, now = () => Date.now() }) {
+  async function capabilities(businessId) {
+    const c = await Promise.resolve(connection ? connection(businessId) : null).catch(() => null)
+    const scopes = String(c?.scope || '').split(/\s+/)
+    const oauth = c?.auth_mode === 'oauth'
+    return {
+      connected: !!c, authMode: c?.auth_mode || null,
+      email: oauth && scopes.includes('publish_email'),
+      sms: oauth && scopes.includes('publish_sms'),
+      reason: !c ? 'ServiceM8 is not connected' : !oauth ? 'ServiceM8 is connected with an API key; ServiceM8 only lets an OAuth connection send email. Reconnect ServiceM8 (OAuth) in Connections.' : !scopes.includes('publish_email') ? 'The ServiceM8 connection was made without permission to send email. Reconnect ServiceM8 in Connections to grant it.' : null,
+    }
+  }
+
+  // One send per idempotency key: the same guard rows TurnKey's Gmail sends use.
+  async function guardUser(businessId) {
+    const g = await unwrap(db.from('ai_global_controls').select('sender_user_id').eq('business_id', businessId).maybeSingle()).catch(() => null)
+    if (g?.sender_user_id) return g.sender_user_id
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
+    if (biz?.pricing_config?.followups?.senderUserId) return biz.pricing_config.followups.senderUserId
+    const accts = await unwrap(db.from('email_accounts').select('user_id').eq('business_id', businessId).limit(1)).catch(() => [])
+    return accts?.[0]?.user_id || null
+  }
+  async function guarded(businessId, key, payload, fn) {
+    const userId = key ? await guardUser(businessId) : null
+    if (!userId) return fn()
+    const id = stableUuid('duet-sm8-email', businessId, key)
+    await unwrap(db.from('conversation_drafts').upsert({ id, business_id: businessId, user_id: userId, payload: { ...payload, via: 'servicem8' }, status: 'draft' }, { onConflict: 'id', ignoreDuplicates: true }))
+    const claimed = await unwrap(db.from('conversation_drafts').update({ status: 'sending', updated_at: new Date(now()).toISOString() }).eq('id', id).eq('business_id', businessId).eq('status', 'draft').select('id'))
+    if (!claimed.length) {
+      const row = await unwrap(db.from('conversation_drafts').select('status,sent_message_id').eq('id', id).eq('business_id', businessId).maybeSingle())
+      if (row?.status === 'sent') return { id: row.sent_message_id, duplicate: true, via: 'servicem8' }
+      throw Object.assign(new Error('An earlier attempt to send this email has an unknown result; not resending. Check the ServiceM8 job diary.'), { code: 'SEND_STATE_UNKNOWN' })
+    }
+    try {
+      const r = await fn()
+      await unwrap(db.from('conversation_drafts').update({ status: 'sent', sent_message_id: r.id || 'servicem8' }).eq('id', id).eq('business_id', businessId))
+      return r
+    } catch (e) {
+      await db.from('conversation_drafts').update({ status: e.rejected ? 'draft' : 'unknown' }).eq('id', id).eq('business_id', businessId)
+      throw e
+    }
+  }
+
+  /** @param {{to:string, subject:string, bodyText:string, jobUuid?:string|null, attachments?:string[], replyTo?:string, idempotencyKey?:string, kind?:string}} m */
+  async function sendEmail(businessId, m) {
+    if (!m.to || !EMAIL_RE.test(m.to)) throw Object.assign(new Error('Recipient address is missing or invalid'), { code: 'BAD_RECIPIENT', permanent: true })
+    if (!m.bodyText?.trim()) throw Object.assign(new Error('Empty email body'), { code: 'EMPTY_BODY', permanent: true })
+    const jobUuid = UUID_RE.test(String(m.jobUuid || '')) ? m.jobUuid : null
+    const body = {
+      to: m.to, subject: String(m.subject || '').slice(0, 250) || 'Nova Exterior',
+      textBody: m.bodyText,
+      htmlBody: '<div style="white-space:pre-wrap;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;line-height:1.5">' + esc(m.bodyText) + '</div>',
+      ...(jobUuid ? { regardingJobUUID: jobUuid } : {}),
+      ...(m.replyTo && EMAIL_RE.test(m.replyTo) ? { replyTo: m.replyTo } : {}),
+      ...(m.attachments?.length ? { attachments: m.attachments.filter((u) => UUID_RE.test(String(u))) } : {}),
+    }
+    return guarded(businessId, m.idempotencyKey, { to: m.to, subject: body.subject, kind: m.kind || null, jobUuid }, async () => {
+      let data
+      try { ({ data } = await request(businessId, '/platform_service_email', { method: 'POST', base: PLATFORM, body })) }
+      catch (e) { throw Object.assign(new Error(`ServiceM8 did not send the email: ${e.message}`), { code: e.code || 'SM8_SEND_FAILED', status: e.status, rejected: [400, 401, 403, 422, 429].includes(e.status) }) }
+      return { id: data?.messageID || null, via: 'servicem8', jobUuid, submittedAt: data?.submittedAt || null }
+    })
+  }
+
+  async function settings(businessId) {
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
+    return biz?.pricing_config?.quoteEmail || {}
+  }
+
+  /** Nova's guide and T&Cs, as ServiceM8 attachments: configured ids first, else found by name. */
+  async function quoteDocuments(businessId, cfg) {
+    if (Array.isArray(cfg.attachmentUuids) && cfg.attachmentUuids.length) return cfg.attachmentUuids.filter((u) => UUID_RE.test(String(u)))
+    const found = new Map()
+    for (const name of QUOTE_DOCUMENT_NAMES) {
+      const key = /guide/i.test(name) ? 'guide' : 'terms'
+      if (found.has(key)) continue
+      const path = `/attachment.json?$filter=${encodeURIComponent(`attachment_name eq '${name}' and active eq 1`).replace(/%24/g, '$')}`
+      const rows = await request(businessId, path).then((r) => r.data).catch(() => [])
+      const row = (Array.isArray(rows) ? rows : []).sort((a, b) => String(b.edit_date || '').localeCompare(String(a.edit_date || '')))[0]
+      if (row?.uuid) found.set(key, row.uuid)
+    }
+    return [...found.values()]
+  }
+
+  /** ServiceM8's own Quote PDF for the job, saved to its diary; returns the attachment uuid. */
+  async function quotePdf(businessId, jobUuid, jobNumber) {
+    const { bytes } = await request(businessId, '/platform_produce_document', { method: 'POST', base: PLATFORM, raw: true, body: { objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf' } })
+    if (!bytes?.byteLength) throw new Error('ServiceM8 returned an empty quote PDF')
+    const filename = `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf')
+    const form = new FormData()
+    for (const [k, v] of Object.entries({ related_object: 'job', related_object_uuid: jobUuid, attachment_name: filename, attachment_source: 'QUOTE', file_type: '.pdf' })) form.set(k, v)
+    form.set('file', new Blob([bytes], { type: 'application/pdf' }), filename)
+    const r = await request(businessId, '/attachment.json', { method: 'POST', body: form })
+    const uuid = r.recordUuid || r.data?.uuid
+    if (!uuid) throw new Error('ServiceM8 saved the quote PDF but returned no attachment id')
+    return uuid
+  }
+
+  /**
+   * Email the job's quote from ServiceM8, the API equivalent of pressing Send Quote.
+   * @param {{jobUuid:string, to?:string, firstName?:string, sender?:string, subject?:string, bodyText?:string, idempotencyKey?:string}} q
+   */
+  async function sendQuote(businessId, q) {
+    if (!UUID_RE.test(String(q.jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job to send the quote from'), { code: 'NO_JOB', permanent: true })
+    const cfg = { ...DEFAULT_QUOTE_EMAIL, ...(await settings(businessId)) }
+    const { data: job } = await request(businessId, `/job/${q.jobUuid}.json`)
+    if (!job || String(job.active) === '0') throw Object.assign(new Error('The ServiceM8 job is missing or archived'), { code: 'NO_JOB', permanent: true })
+    let to = q.to, first = q.firstName
+    if (!to || !first) {
+      const contacts = await request(businessId, `/jobcontact.json?$filter=${encodeURIComponent(`job_uuid eq '${q.jobUuid}' and active eq 1`).replace(/%24/g, '$')}`).then((r) => r.data).catch(() => [])
+      const c = (Array.isArray(contacts) ? contacts : []).find((x) => /job/i.test(x.type || '') && x.email) || (contacts || []).find((x) => x.email)
+      to ||= c?.email; first ||= c?.first
+    }
+    if (!to) throw Object.assign(new Error('The ServiceM8 job has no customer email; add one to the job contact'), { code: 'BAD_RECIPIENT', permanent: true })
+    const total = Number(job.total_invoice_amount)
+    const vars = { first_name: first || 'there', address: job.job_address || 'your property', date: nzDate(now()), job_number: job.generated_job_id || '', total: Number.isFinite(total) ? `$${total.toFixed(2)}` : '', sender: q.sender || 'Elliot' }
+    const key = q.idempotencyKey || `sm8quote:${q.jobUuid}:${Number.isFinite(total) ? total.toFixed(2) : ''}`
+    const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
+    const docs = await quoteDocuments(businessId, cfg)
+    const sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: q.bodyText || fill(cfg.bodyText, vars), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
+    // Mirror the Send Quote button's flag so ServiceM8's quote follow-ups treat the quote as sent. Best effort: the email is what matters.
+    const flagged = await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '1' } }).then(() => true).catch(() => false)
+    return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged }
+  }
+
+  /** A copy of a message on the job diary, for sends ServiceM8 could not make itself. */
+  async function diaryCopy(businessId, jobUuid, text) {
+    if (!UUID_RE.test(String(jobUuid || ''))) return false
+    return request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: String(text).slice(0, 4000) } }).then(() => true).catch(() => false)
+  }
+
+  return { capabilities, sendEmail, sendQuote, quotePdf, quoteDocuments, diaryCopy }
+}
+
+/**
+ * The customer-email sender every Duet path uses: ServiceM8 when it can send,
+ * otherwise the Gmail sender with a copy of the email on the ServiceM8 job.
+ * Same call shape as outbound.send.
+ */
+export function createEmailRouter({ messaging, outbound }) {
+  async function send(m) {
+    const caps = messaging ? await messaging.capabilities(m.businessId) : { email: false }
+    if (caps.email) return messaging.sendEmail(m.businessId, m)
+    if (!outbound) throw Object.assign(new Error(caps.reason || 'No way to send email'), { code: 'EMAIL_NOT_CONNECTED' })
+    const r = await outbound.send(m)
+    let diary = false
+    if (m.jobUuid && messaging && !r.duplicate) diary = await messaging.diaryCopy(m.businessId, m.jobUuid, `Emailed ${m.to} from Gmail (ServiceM8 cannot send for TurnKey yet: ${caps.reason || 'not connected'}).\nSubject: ${m.subject}\n\n${m.bodyText}`)
+    return { ...r, via: 'gmail', diaryCopy: diary, servicem8Reason: caps.reason || null }
+  }
+  return { send, sender: outbound?.sender, capabilities: (b) => (messaging ? messaging.capabilities(b) : { email: false }) }
+}

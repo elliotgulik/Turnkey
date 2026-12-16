@@ -384,7 +384,7 @@
       ${lines.length ? `<dl class="ai-preview-lines">${lines.map(l => `<dt>${esc(l.label || SERVICES.find(s => s[0] === l.service)?.[1] || l.service)}${basis(l) ? `<span class="ai-muted"> · ${esc(basis(l))}</span>` : ''}</dt><dd>${editable ? `<input class="ai-price" type="number" min="1" step="1" data-line="${esc(l.service)}" value="${esc(l.priceInclGst ?? '')}">` : l.priceInclGst != null ? nzd(l.priceInclGst,2) : '–'}</dd>`).join('')}</dl>` : ''}
       ${p.assumptions?.length ? `<div class="ai-reason">Assumed, not measured: ${esc(p.assumptions.join('; '))}. Check these before sending.</div>` : ''}
       ${p.uncertaintyPct != null ? `<p class="ai-muted">About ±${esc(p.uncertaintyPct)}% from measurement uncertainty.</p>` : ''}
-      ${editable && p.delivery !== 'email' ? `<p class="ai-muted">Send via ServiceM8 saves the client, contacts, these lines and the quote PDF to ServiceM8 and opens the job. Press <strong>Send Quote</strong> there to email the customer, so ServiceM8's quote follow-ups run.</p>` : ''}
+      ${editable && p.delivery !== 'email' ? `<p class="ai-muted">Send via ServiceM8 saves the client, contacts and these lines to ServiceM8, then emails the quote from the job (quote PDF, Service Guide, T&amp;Cs). If ServiceM8 is connected without permission to send, it opens the job instead: press <strong>Send Quote</strong> there.</p>` : ''}
       ${p.slot?.label ? `<p><strong>Proposed time</strong> ${esc(p.slot.label)}</p>` : ''}
       ${p.subject ? `<p><strong>${esc(p.subject)}</strong></p>` : ''}
       ${p.bodyText ? `<div class="ai-message-preview">${esc(p.bodyText)}</div>` : ''}
@@ -411,20 +411,17 @@
         if (res?.item?.journeyHandled) {
           const r = res.item.result || {}
           if (item.kind === 'quote' && r.delivery === 'servicem8') {
-            if (r.servicem8Url) { state.openInServicem8 = { url: r.servicem8Url, title: item.title }; window.open(r.servicem8Url, '_blank', 'noopener') }
-            notify(r.servicem8Url ? 'Saved to ServiceM8. Press Send Quote on the job to email the customer.' : 'Queued for ServiceM8; the job link will appear on the enquiry shortly.')
+            if (r.servicem8Url && !r.sentThroughServicem8 && r.servicem8SendState !== 'pending') { state.openInServicem8 = { url: r.servicem8Url, title: item.title }; window.open(r.servicem8Url, '_blank', 'noopener') }
+            if (r.sentThroughServicem8) notify('Quote emailed to the customer through ServiceM8')
+            else if (r.servicem8SendState === 'pending') notify('Saved to ServiceM8; the quote is emailed from the job as soon as the transfer finishes.')
+            else notify(r.servicem8Url ? 'Saved to ServiceM8. Press Send Quote on the job to email the customer.' : 'Queued for ServiceM8; the job link will appear on the enquiry shortly.')
           } else notify(item.kind === 'quote' ? 'Quote sent: saved to ServiceM8 and emailed to the customer' : 'Approved: Radar has carried it out and the enquiry moves on')
         }
         else if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
-          try {
-            await post('/api/email/send', { to: final.to, subject: final.subject, bodyText: final.bodyText, customerId: item.customer_id || undefined, threadId: final.threadId || undefined, inReplyTo: final.inReplyTo || undefined })
-            await post(`/api/ai/approvals/${item.id}/executed`, { ok: true })
-            notify('Email sent')
-          } catch (e) {
-            await post(`/api/ai/approvals/${item.id}/executed`, { ok: false, error: e.message }).catch(() => {})
-            throw e
-          }
+          // The server sends it: through ServiceM8 on the job when the connection may send, else Gmail with a copy on the job.
+          const sent = await post(`/api/ai/approvals/${item.id}/send`, {})
+          notify(sent?.via === 'servicem8' ? 'Sent through ServiceM8 (on the job diary)' : sent?.diaryCopy ? 'Sent from Gmail, with a copy on the ServiceM8 job. Reconnect ServiceM8 to send from it.' : 'Email sent from Gmail')
         } else notify(item.kind === 'customer_reply' ? 'Marked as answered' : 'Approved')
       } catch (e) { notify(e.message); busy(false) }
       render()

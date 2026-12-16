@@ -84,8 +84,9 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
     if (d.action === 'execute') {
-      await email.send({ businessId, kind: 'quote_reply', to: m.to, subject: m.subject, bodyText: m.bodyText, idempotencyKey: `sm8reply:${m.emailUuid}` })
-      await note(businessId, m.jobUuid, `Radar replied to the customer's email (${m.kind}):\n\n${m.bodyText}`)
+      const r = await email.send({ businessId, kind: 'quote_reply', to: m.to, subject: m.subject, bodyText: m.bodyText, jobUuid: m.jobUuid, idempotencyKey: `sm8reply:${m.emailUuid}` })
+      // Sent through ServiceM8 it is already on the job diary; a Gmail send leaves its own copy there (the router) or gets one here.
+      if (r?.via !== 'servicem8' && !r?.diaryCopy) await note(businessId, m.jobUuid, `Radar replied to the customer's email (${m.kind}):\n\n${m.bodyText}`)
       return 'sent'
     }
     if (d.action === 'blocked') return 'blocked'

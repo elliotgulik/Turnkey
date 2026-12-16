@@ -7,7 +7,7 @@ vm.runInNewContext(readFileSync(new URL("../../pricing-engine.js", import.meta.u
 const PUBLIC_SERVICES = catalogContext.window.TK_PRICING.SERVICES;
 export const API = "https://api.servicem8.com/api_1.0";
 export const SCOPES =
-  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments read_tax_rates read_schedule read_badges manage_badges";
+  "vendor read_customers manage_customers read_customer_contacts manage_customer_contacts read_job_contacts manage_job_contacts read_jobs create_jobs manage_jobs read_job_materials manage_job_materials read_attachments manage_attachments read_job_payments read_tax_rates read_schedule read_badges manage_badges publish_email publish_sms";
 export const hash = (value) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
 export const uuid = (value) =>
@@ -43,12 +43,12 @@ export class ServiceM8Error extends Error {
 }
 export async function request(
   path,
-  { credentials, method = "GET", body, fetchImpl = fetch, base = API } = {},
+  { credentials, method = "GET", body, fetchImpl = fetch, base = API, raw = false } = {},
 ) {
   if (!/^\/[a-z0-9_/?=.%&$,'\-]+$/i.test(path))
     throw Error("Invalid ServiceM8 resource path");
   const headers = {
-    Accept: "application/json",
+    Accept: raw ? "*/*" : "application/json",
     ...(credentials.apiKey
       ? { "X-API-Key": credentials.apiKey }
       : { Authorization: "Bearer " + credentials.access_token }),
@@ -78,6 +78,8 @@ export async function request(
       error.message = `ServiceM8 ${method.toUpperCase()} ${resource} request failed (${res.status}).`;
     throw error;
   }
+  // Binary responses (a generated quote PDF) come back as bytes, not JSON.
+  if (raw) return { bytes: new Uint8Array(await res.arrayBuffer()), contentType: res.headers.get("content-type") || null };
   const text = await res.text();
   let data = {};
   try {
