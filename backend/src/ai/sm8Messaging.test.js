@@ -74,7 +74,8 @@ test('sendQuote: ServiceM8 quote PDF saved to the job, guide and T&Cs attached, 
   const mail = calls.find((x) => x.path === '/platform_service_email').opts.body
   assert.equal(mail.attachments.length, 3)
   assert.equal(mail.subject, 'Nova Exterior Quote 1 Kearns Drive, Hobsonville')
-  assert.match(mail.textBody, /^Hi Oliver,/); assert.match(mail.textBody, /valid for 30 days from 16\/12\/2026/); assert.match(mail.textBody, /Cheers,\nElliot$/)
+  assert.match(mail.textBody, /^Hi Oliver,/); assert.match(mail.textBody, /valid for 30 days from 16\/12\/2026/); assert.match(mail.textBody, /Our cleaning process:\n• Initial assessment/); assert.match(mail.textBody, /The Nova Exterior Team\nHouse & Exterior Cleaning\nM 022 091 1825/)
+  assert.match(mail.htmlBody, /<strong>Expected outcome:<\/strong>/); assert.match(mail.htmlBody, /<li>\$1 million public liability insurance<\/li>/); assert.match(mail.htmlBody, /<img src="https:\/\/turnkeycrm\.net\/assets\/nova-email-signature\.png"/); assert.doesNotMatch(mail.htmlBody, /<script/)
   assert.deepEqual(calls.find((x) => x.path === `/job/${JOB}.json` && x.opts.method === 'POST').opts.body, { quote_sent: '1' })
 })
 

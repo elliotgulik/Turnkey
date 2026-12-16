@@ -22,10 +22,42 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
 /** The documents Nova's Send Quote template attaches, as ServiceM8 names them. */
 export const QUOTE_DOCUMENT_NAMES = ['Service and Process Guide.pdf', 'TERMS  CONDITIONS.pdf', 'TERMS CONDITIONS.pdf', 'TERMS & CONDITIONS.pdf']
 
+// Nova's quote email (Elliot, 16 Dec 2026), signed with the team signature image.
 export const DEFAULT_QUOTE_EMAIL = Object.freeze({
   subject: 'Nova Exterior Quote {address}',
-  bodyText: 'Hi {first_name},\n\nThank you for getting in touch with Nova Exterior. Please find your quote attached for the requested service at {address}. This quote is valid for 30 days from {date}.\n\nOur Service and Process Guide and Terms & Conditions are attached too. If you\'d like to go ahead, just reply to this email and we\'ll find a day that suits you.\n\nCheers,\n{sender}',
+  bodyText: [
+    'Hi {first_name},',
+    'Thank you for getting in touch with Nova Exterior.',
+    'Please find your quote attached for the requested service at {address}.',
+    'This quote is valid for 30 days from {date}.',
+    'Expected outcome:\nOnce completed, the property should appear significantly cleaner and more refreshed, with built-up dirt, mould, grime, and surface staining removed where possible.',
+    'Please note that final results can vary depending on the condition, age, and material of the surfaces being cleaned. During the service, we take care to use the most appropriate cleaning method to achieve the best possible result while protecting the surface.',
+    'Our cleaning process:\n• Initial assessment of the property and surface condition\n• Selection of the most suitable cleaning method for each area\n• Application of any required pre-treatment solution\n• Cleaning using either a soft wash or pressure washing system, depending on surface type\n• Full rinse-down and final quality inspection upon completion',
+    'This process helps ensure a safe, thorough, and consistent result across all treated areas.',
+    'Please also refer to the attached service and process guide for more detailed information about how the work is carried out.',
+    'Insurance and equipment:\n• $1 million public liability insurance\n• Commercial-grade professional equipment\n• Experienced technician onsite during service\n• Commitment to addressing any issues relating to the completed work',
+    'There are no hidden fees or unexpected charges outside of the quoted scope unless additional work is requested and approved beforehand.',
+    'If you would like to proceed with the quote, simply reply to this email and we can arrange a suitable date and time for the service.',
+  ].join('\n\n'),
+  signatureText: 'The Nova Exterior Team\nHouse & Exterior Cleaning\nM 022 091 1825\nE hello@novaexterior.co.nz\nW novaexterior.co.nz',
+  signatureImageUrl: 'https://turnkeycrm.net/assets/nova-email-signature.png',
 })
+
+/** The quote email as HTML: paragraphs, bold section headings, bullet lists, then the signature image. */
+export function quoteEmailHtml(text, { signatureImageUrl, signatureText } = {}) {
+  const font = 'font-family:Tahoma,Verdana,Arial,sans-serif;font-size:14px;line-height:1.5;color:#222'
+  const blocks = String(text || '').split(/\n{2,}/).map((block) => {
+    const lines = block.split('\n')
+    const head = /:$/.test(lines[0]) && lines.length > 1 ? `<strong>${esc(lines.shift())}</strong><br>` : ''
+    const bullets = lines.every((l) => /^•\s/.test(l))
+    const inner = bullets ? `<ul style="margin:4px 0 0 0;padding-left:20px">${lines.map((l) => `<li>${esc(l.replace(/^•\s*/, ''))}</li>`).join('')}</ul>` : lines.map(esc).join('<br>')
+    return `<p style="margin:0 0 14px 0">${head}${inner}</p>`
+  })
+  const sig = signatureImageUrl
+    ? `<p style="margin:18px 0 0 0"><img src="${esc(signatureImageUrl)}" alt="${esc(String(signatureText || 'The Nova Exterior Team').replace(/\n/g, ' · '))}" width="424" style="display:block;width:424px;max-width:100%;height:auto;border:0"></p>`
+    : signatureText ? `<p style="margin:18px 0 0 0">${esc(signatureText).replace(/\n/g, '<br>')}</p>` : ''
+  return `<div style="${font}">${blocks.join('')}${sig}</div>`
+}
 
 export const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && vars[k] !== '' ? String(vars[k]) : m))
 export const jobUuidFromUrl = (url) => { const m = String(url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i); return m && UUID_RE.test(m[1]) ? m[1] : null }
@@ -96,7 +128,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const body = {
       to: m.to, subject: String(m.subject || '').slice(0, 250) || 'Nova Exterior',
       textBody: m.bodyText,
-      htmlBody: '<div style="white-space:pre-wrap;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;line-height:1.5">' + esc(m.bodyText) + '</div>',
+      htmlBody: m.htmlBody || '<div style="white-space:pre-wrap;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;line-height:1.5">' + esc(m.bodyText) + '</div>',
       ...(jobUuid ? { regardingJobUUID: jobUuid } : {}),
       ...(m.replyTo && EMAIL_RE.test(m.replyTo) ? { replyTo: m.replyTo } : {}),
       ...(m.attachments?.length ? { attachments: m.attachments.filter((u) => UUID_RE.test(String(u))) } : {}),
@@ -172,7 +204,8 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const key = q.idempotencyKey || `sm8quote:${q.jobUuid}:${Number.isFinite(total) ? total.toFixed(2) : ''}`
     const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
     const docs = await quoteDocuments(businessId, cfg)
-    const sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: q.bodyText || fill(cfg.bodyText, vars), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
+    const text = q.bodyText || fill(cfg.bodyText, vars)
+    const sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: cfg.signatureText ? `${text}\n\n${cfg.signatureText}` : text, htmlBody: quoteEmailHtml(text, cfg), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
     // Mirror the Send Quote button's flag so ServiceM8's quote follow-ups treat the quote as sent. Best effort: the email is what matters.
     const flagged = await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '1' } }).then(() => true).catch(() => false)
     const queued = await queueForFollowUp(businessId, q.jobUuid, cfg.followUpQueue || 'Pending Quotes').catch((e) => ({ ok: false, error: String(e.message).slice(0, 200) }))
