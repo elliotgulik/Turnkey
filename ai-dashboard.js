@@ -43,6 +43,7 @@
     ml: ['Learning', 'Improve estimates with your completed jobs and reviewed prices.'],
     activation: ['Settings', 'Manage your team, accuracy checks and live actions.'],
     operations: ['System health', 'Check background processing and manage message templates.'],
+    jobtime: ['Time on jobs', 'How long jobs really take, from ServiceM8 check-ins and crew positions.'],
   }
   let panelScope, refreshTimer, warmTimer
   function el() { return document.getElementById('view-ai') }
@@ -73,14 +74,20 @@
           <div class="ai-head-actions"><button class="btn" id="ai-refresh" type="button">Refresh</button><div id="ai-stop-slot"></div></div>
         </header>
         <div class="ai-banner" id="ai-banner" hidden></div>
+        <form class="ai-prompt" id="ai-prompt" autocomplete="off">
+          <label class="ai-prompt-label" for="ai-prompt-text">Ask Radar</label>
+          <div class="ai-prompt-row"><input id="ai-prompt-text" type="text" maxlength="300" placeholder="e.g. see if the Thursday bookings can move to Friday · weather this week · follow ups · review requests · payment reminders"><button class="btn btn-primary" type="submit">Go</button><button class="btn ghost" type="button" id="ai-prompt-help" aria-label="What can I ask?">?</button></div>
+          <div class="ai-prompt-result" id="ai-prompt-result" hidden></div>
+        </form>
         <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','quote'].map(tabButton).join('')}
-          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['activity','ml','activation','operations'].map(tabButton).join('')}</div></details>
+          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['activity','ml','jobtime','activation','operations'].map(tabButton).join('')}</div></details>
         </nav><span class="ai-freshness" id="ai-freshness" role="status"></span></div>
         <div class="ai-section-head"><h2 id="ai-section-title"></h2><p id="ai-section-help"></p></div>
         <section id="ai-body"></section>
       </div>`
     el().querySelectorAll('[data-ai-tab]').forEach(b => b.addEventListener('click', () => navigate(b.dataset.aiTab)))
     el().querySelector('#ai-refresh').addEventListener('click', () => refresh())
+    wirePrompt(el().querySelector('#ai-prompt'))
     el().querySelector('.ai-tabs').addEventListener('keydown', e => {
       const buttons = [...el().querySelectorAll('[data-ai-tab]')].filter(b => b.offsetParent !== null)
       const index = buttons.indexOf(document.activeElement)
@@ -124,7 +131,7 @@
     const tab = state.tab, key = variant(), owner = scope()
     el().querySelectorAll('[data-ai-tab]').forEach(b => {
       b.setAttribute('aria-selected', String(b.dataset.aiTab === tab))
-      b.tabIndex = b.dataset.aiTab === tab || ['activity','ml','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
+      b.tabIndex = b.dataset.aiTab === tab || ['activity','ml','jobtime','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
     })
     const secondary = ['activity','ml','activation','operations'].includes(tab)
     el().querySelector('#ai-more-label').textContent = secondary ? TAB_INFO[tab][0] : 'More'
@@ -156,7 +163,7 @@
     freshness(panel.at ? 'Showing saved view, checking for updates…' : 'Loading…')
     const serial = ++panel.serial
     const draft = document.createElement('div')
-    const renderer = {overview:renderOverview,journeys:renderJourneys,approvals:renderApprovals,activity:renderActivity,ml:renderMl,activation:renderActivation,operations:renderOperations,quote:renderQuote}[tab]
+    const renderer = {overview:renderOverview,journeys:renderJourneys,approvals:renderApprovals,activity:renderActivity,ml:renderMl,activation:renderActivation,operations:renderOperations,quote:renderQuote,jobtime:renderJobTime}[tab]
     panel.flight = (async () => {
       try {
         await renderer(draft)
@@ -567,7 +574,7 @@
   // ---------- operations: the background worker, its queue and measured latency ----------
   const ms = (v) => (v == null ? '—' : v < 1000 ? `${v} ms` : v < 60000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v / 60000)} min`)
   async function renderOperations(body) {
-    const [st, ev, usage, tpl] = await Promise.all([api('/worker/status'), api('/worker/events'), api('/ai-usage').catch(() => null), api('/templates').catch(() => null)])
+    const [st, ev, usage, tpl, objections] = await Promise.all([api('/worker/status'), api('/worker/events'), api('/ai-usage').catch(() => null), api('/templates').catch(() => null), api('/objections').catch(() => null)])
     const q = st.queue, l = st.latency
     body.innerHTML = `
       ${st.alerts.length ? `<div class="ops-alerts">${st.alerts.map((a) => `<p class="ops-alert ops-alert-${esc(a.level)}"><strong>${esc(a.code.replace(/_/g, ' '))}</strong> ${esc(a.message)}</p>`).join('')}</div>` : '<p class="ops-ok">No alerts. The worker is reporting and nothing is waiting.</p>'}
@@ -583,6 +590,8 @@
           <label>Body <textarea data-tpl-body="${esc(t.kind)}" rows="10">${esc((t.override || t.default).body)}</textarea></label>
           <p class="ai-muted">Allowed: ${t.placeholders.map(esc).join(' ')}</p>
           <button class="btn ghost" data-tpl-save="${esc(t.kind)}">Save</button> <span class="ai-muted" data-tpl-status="${esc(t.kind)}"></span></details>`).join('')}</section>` : ''}
+      ${objections ? `<section class="ops-card"><h3>Nova's replies to quote pushback</h3><p class="ai-muted">${esc(objections.note)} <button class="btn ghost" data-obj-sm8>Load into ServiceM8 email templates</button> <span class="ai-muted" data-obj-status></span></p>
+        ${objections.items.map((o) => `<details class="ops-tpl"><summary>${esc(o.label)}${o.hot ? ' <span class="ai-alert">hot lead: call, no email</span>' : ''}</summary>${o.reply ? `<p class="ai-muted">${esc(o.reply.subject)}</p><pre class="ai-prompt-pre">${esc(o.reply.body)}</pre>` : '<p class="ai-muted">No email. You get a call prompt in Approvals.</p>'}</details>`).join('')}</section>` : ''}
       <section class="ops-card"><h3>Recent lead events</h3>
         <p><button class="btn ghost" data-ops-sweep>Check for missed leads</button></p>
         <div class="ai-table"><table><thead><tr><th>When</th><th>Source</th><th>Origin</th><th>State</th><th>Attempts</th><th>Detail</th><th></th></tr></thead><tbody>
@@ -595,6 +604,67 @@
       try { await post(`/templates/${encodeURIComponent(kind)}`, { subject: body.querySelector(`[data-tpl-subject="${kind}"]`).value, body: body.querySelector(`[data-tpl-body="${kind}"]`).value }, 'PUT'); status.textContent = 'Saved' } catch (e) { status.textContent = e.message }
     }))
     body.querySelectorAll('[data-ops-retry]').forEach((b) => b.addEventListener('click', async () => { await post(`/worker/events/${encodeURIComponent(b.dataset.opsRetry)}/retry`); render() }))
+    body.querySelector('[data-obj-sm8]')?.addEventListener('click', async (e) => {
+      const st = body.querySelector('[data-obj-status]'); e.target.disabled = true; st.textContent = 'Loading into ServiceM8…'
+      try { const { results } = await post('/objections/servicem8'); const ok = results.filter((r) => r.ok).length; st.textContent = `${ok} of ${results.length} templates saved in ServiceM8 (Settings → Email Templates, named "Nova reply: …").${ok < results.length ? ' Failed: ' + results.filter((r) => !r.ok).map((r) => `${r.name}: ${r.error}`).join('; ') : ''}` } catch (err) { st.textContent = err.message }
+      e.target.disabled = false
+    })
+  }
+
+  // ---------- the prompt box: fixed-rule reading of a request; messages only ever become approval items ----------
+  function wirePrompt(form) {
+    const input = form.querySelector('#ai-prompt-text'), out = form.querySelector('#ai-prompt-result')
+    const show = (html) => { out.hidden = false; out.innerHTML = html }
+    const renderResult = (r) => {
+      const findings = r.findings?.length ? `<ul class="ai-prompt-findings">${r.findings.map((f) => `<li class="${f.ok ? 'ok' : 'no'}"><strong>${esc(f.booking)}</strong> <span class="ai-muted">${esc(f.detail || '')}</span></li>`).join('')}</ul>` : ''
+      const warnings = r.warnings?.length ? `<ul class="ai-prompt-warnings">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''
+      const help = r.help ? `<ul class="ai-prompt-help">${r.help.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : ''
+      const proposals = r.proposals?.length ? `<div class="ai-prompt-proposals"><h4>${r.proposals.length} message${r.proposals.length === 1 ? '' : 's'} drafted in Nova's voice. Nothing is sent until you approve it.</h4>
+        ${r.proposals.map((p, i) => `<details class="ai-prompt-draft"><summary><label><input type="checkbox" data-pick="${i}" checked> ${esc(p.title)}</label> <span class="ai-muted">to ${esc(p.to)}</span></summary><p class="ai-muted">${esc(p.subject)}</p><pre>${esc(p.bodyText)}</pre>${p.move ? `<p class="ai-muted">Approving sends the ask only. <button class="btn ghost" type="button" data-move="${i}">Move it in ServiceM8 now</button></p>` : ''}</details>`).join('')}
+        <p><button class="btn btn-primary" type="button" data-propose>Add the ticked messages to Approvals</button> <span class="ai-muted" data-propose-status></span></p></div>` : ''
+      show(`<p class="ai-prompt-summary">${esc(r.summary)}</p>${findings}${warnings}${help}${proposals}`)
+      out.querySelector('[data-propose]')?.addEventListener('click', async (e) => {
+        const picked = [...out.querySelectorAll('[data-pick]:checked')].map((c) => r.proposals[Number(c.dataset.pick)])
+        const st = out.querySelector('[data-propose-status]')
+        if (!picked.length) { st.textContent = 'Tick at least one message.'; return }
+        e.target.disabled = true; st.textContent = 'Adding…'
+        try { const res = await post('/api/ai/command/propose', { proposals: picked }); st.textContent = `${res.items.filter((x) => !x.duplicate).length} added to Approvals${res.items.some((x) => x.duplicate) ? ' (some were already there)' : ''}.`; invalidate(); if (state.tab === 'approvals') render() } catch (err) { st.textContent = err.message; e.target.disabled = false }
+      })
+      out.querySelectorAll('[data-move]').forEach((b) => b.addEventListener('click', async () => {
+        const p = r.proposals[Number(b.dataset.move)]
+        if (!confirm(`Move this booking in ServiceM8 to ${p.move.startUtc ? new Date(p.move.startUtc).toLocaleString('en-NZ', { timeZone: 'Pacific/Auckland', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }) : 'the new time'}? The customer has not agreed yet unless they replied.`)) return
+        b.disabled = true
+        try { const res = await post('/api/ai/command/move', p.move); b.textContent = `Moved to ${res.label}`; notify('Booking moved in ServiceM8') } catch (err) { b.disabled = false; notify(err.message) }
+      }))
+    }
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      const text = input.value.trim(); if (!text) return
+      show('<p class="ai-muted">Checking…</p>')
+      try { renderResult(await post('/api/ai/command', { text })) } catch (err) { show(`<p class="ai-alert">${esc(err.message)}</p>`) }
+    })
+    form.querySelector('#ai-prompt-help').addEventListener('click', async () => { try { const { help } = await api('/api/ai/command/help'); renderResult({ summary: 'Here is what the prompt box understands. It reads your request with fixed rules, checks the schedule, forecast and ServiceM8, and drafts messages for approval.', help }) } catch (err) { show(`<p class="ai-alert">${esc(err.message)}</p>`) } })
+  }
+
+  // ---------- time on jobs ----------
+  async function renderJobTime(body) {
+    const r = await api('/api/ai/job-time')
+    const t = r.totals, hm = (m) => (m == null ? '—' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`)
+    body.innerHTML = `
+      <div class="ai-callout"><strong>Where this comes from.</strong> ServiceM8 tells us when a crew member checks in and out of a job on site (${r.events.checkins} arrivals, ${r.events.checkouts} departures in this period). When tracking is on, Radar also saves each crew member's last-known position every five minutes and counts time within 150 m of the job address${r.events.lastLocationAt ? ` (last position ${esc(when(r.events.lastLocationAt))})` : ''}. Scheduled time is the ServiceM8 booking; nothing here is an estimate.</div>
+      <div class="ai-toolbar"><label class="ai-switch"><input type="checkbox" id="ai-track" ${r.tracking ? 'checked' : ''} ${r.servicem8 ? '' : 'disabled'}> Save crew positions from ServiceM8 (every 5 min)</label><span class="ai-muted">${r.servicem8 ? 'Positions come from the ServiceM8 app on each phone. Staff see this in ServiceM8 already; TurnKey keeps only the last-known point per poll.' : 'ServiceM8 is not connected.'}</span></div>
+      <div class="ai-metrics">
+        ${metric('Jobs in the last 14 days', t.jobs, false)}
+        ${metric('With measured time', t.measured, false, `${t.fromCheckins} from check-ins, ${t.fromLocations} from positions`)}
+        ${metric('Actual vs booked', t.avgVariancePct == null ? '—' : (t.avgVariancePct > 0 ? '+' : '') + t.avgVariancePct + '%', false, 'Average over measured jobs')}
+      </div>
+      ${r.crew?.length ? `<h2 class="ai-h2">Crew now</h2><div class="ai-list">${r.crew.map((c) => `<div class="ai-row"><div class="ai-row-main"><div class="ai-row-title">${esc(c.name)}</div><div class="ai-muted">${c.lat ? `Last position ${esc(when(c.at))}${c.navigatingTo ? ', heading to a job' : ''} · <a href="https://www.google.com/maps/@?api=1&map_action=map&center=${c.lat},${c.lng}&zoom=15" target="_blank" rel="noopener">map</a>` : 'No position reported'}</div></div></div>`).join('')}</div>` : ''}
+      <h2 class="ai-h2">Jobs</h2>
+      ${r.jobs.length ? `<div class="ai-table"><table><thead><tr><th>Job</th><th>Day</th><th>Booked</th><th>Actual</th><th>Labour</th><th>Crew</th><th>Source</th></tr></thead><tbody>
+        ${r.jobs.map((j) => `<tr><td><strong>${esc(j.title)}</strong><br><span class="ai-muted">${esc(j.address)}</span></td><td>${esc(when(j.dayStartUtc))}</td><td>${hm(j.scheduledMin)}</td><td>${hm(j.actual.elapsedMin)}${j.variancePct != null ? ` <span class="${j.variancePct > 15 ? 'ai-alert' : 'ai-muted'}">(${j.variancePct > 0 ? '+' : ''}${j.variancePct}%)</span>` : ''}${j.actual.open ? ' <span class="ai-muted">(still on site)</span>' : ''}</td><td>${hm(j.actual.labourMin)}</td><td>${j.actual.crew || j.staff.length || '—'}</td><td class="ai-muted">${j.actual.source === 'checkin' ? 'Check-ins' : j.actual.source === 'location' ? 'Positions' : j.actual.source === 'mixed' ? 'Both' : 'Not measured'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="ai-empty"><p>No ServiceM8 bookings in the last 14 days.</p></div>'}
+      <p class="ai-muted">Measured times feed the job-time learning once enough jobs have them (see Learning).</p>`
+    body.querySelector('#ai-track')?.addEventListener('change', async (e) => { try { await post('/api/ai/job-time/settings', { trackCrewLocation: e.target.checked }, 'PUT'); notify(e.target.checked ? 'Crew positions will be saved every 5 minutes' : 'Position tracking off') } catch (err) { e.target.checked = !e.target.checked; notify(err.message) } })
   }
 
   async function renderActivity(body) {

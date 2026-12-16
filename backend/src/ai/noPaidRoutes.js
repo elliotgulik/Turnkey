@@ -6,6 +6,8 @@ import { loadEngines, AI_SVC, ENGINE_SVC } from './sharedEngines.js'
 import { DEFAULT_SCHEDULING_RULES } from './scheduling.js'
 import { PLANNING_RATES } from './durationModel.js'
 import { errorMetrics } from './stats.js'
+import { createCommandRunner, HELP } from './commands.js'
+import { OBJECTIONS, OBJECTION_REPLIES, servicem8EmailTemplates } from './objections.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -21,8 +23,48 @@ export function createWindowLimiter({ windowMs = 10 * 60000, max = 30, now = () 
   }
 }
 
-export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now = () => Date.now(), limiter = createWindowLimiter() }) {
+export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now = () => Date.now(), limiter = createWindowLimiter(), readServiceM8List = null, salesPlatform = null, enqueueApproval = null }) {
   const iso = () => new Date(now()).toISOString()
+
+  // ---------- the prompt box ----------
+  // Fixed-rule reading of a staff request; facts from the schedule mirror, the
+  // forecast and ServiceM8; customer messages only ever become approval items.
+  const commands = createCommandRunner({
+    db, now, weatherFor: deps.weatherFor, senderName: deps.senderName || (async () => 'Elliot'), log,
+    readList: readServiceM8List, sm8Request: salesPlatform?.request ? (b, path, opts) => salesPlatform.request(b, path, opts) : null,
+    enqueueApproval: enqueueApproval || (async () => { throw fail('Approvals are not available on this server', 501) }),
+  })
+  app.get(`${base}/command/help`, ...guard, route(async () => ({ help: HELP })))
+  app.post(`${base}/command`, ...guard, route(async (req) => {
+    const text = String(req.body?.text || '').trim()
+    if (!text) throw fail('Type a request first')
+    return commands.run(req.businessId, text.slice(0, 300))
+  }))
+  app.post(`${base}/command/propose`, ...guard, route(async (req) => ({ items: await commands.propose(req.businessId, req.body?.proposals, { userId: req.userId }) })))
+  app.post(`${base}/command/move`, ...guard, route(async (req) => commands.moveActivity(req.businessId, { activityUuid: req.body?.activityUuid, startUtc: req.body?.startUtc, endUtc: req.body?.endUtc })))
+
+  // ---------- objection replies (Nova's voice) ----------
+  app.get(`${base}/objections`, ...guard, route(async () => ({
+    items: OBJECTIONS.map((o) => ({ key: o.key, label: o.label, hot: !!o.hot, reply: OBJECTION_REPLIES[o.key] || null })),
+    note: 'A quoted customer whose reply matches one of these gets the reply drafted for approval. "Unhappy with their current cleaner" is a hot lead: you get a call prompt, no email.',
+  })))
+  // Load the same replies into ServiceM8 as email templates (Settings → Email Templates), so they can be picked when replying from a job there too.
+  app.post(`${base}/objections/servicem8`, ...guard, route(async (req) => {
+    if (!salesPlatform?.request) throw fail('ServiceM8 is not available on this server', 501)
+    const existing = (await salesPlatform.readList(req.businessId, '/emailtemplate.json?$filter=' + encodeURIComponent('active eq 1')).catch(() => [])) || []
+    const results = []
+    for (const t of servicem8EmailTemplates()) {
+      const message = t.body.split('\n').map((l) => l.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))).join('<br>')
+      if (message.length > 1000) { results.push({ key: t.key, name: t.name, ok: false, error: 'over ServiceM8\'s 1000-character limit' }); continue }
+      const prior = existing.find((e) => e.name === t.name)
+      try {
+        await salesPlatform.request(req.businessId, prior ? `/emailtemplate/${prior.uuid}.json` : '/emailtemplate.json', { method: 'POST', body: { name: t.name, subject: t.subject, message } })
+        results.push({ key: t.key, name: t.name, ok: true, updated: !!prior })
+      } catch (e) { results.push({ key: t.key, name: t.name, ok: false, error: e.message }) }
+    }
+    await log(req.businessId, { automation: 'email_assistant', stage: 'servicem8_templates', outcome: results.every((r) => r.ok) ? 'success' : 'failed', actor: req.userId, summary: `Loaded ${results.filter((r) => r.ok).length} of ${results.length} Nova reply templates into ServiceM8` }).catch(() => {})
+    return { results }
+  }))
 
   // ---------- public: clarification and slot forms ----------
   const publicGate = (req) => { if (!limiter(`${req.ip || 'ip'}`)) throw fail('Too many requests; please try again in a few minutes', 429) }

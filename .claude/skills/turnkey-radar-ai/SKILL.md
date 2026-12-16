@@ -117,3 +117,34 @@ Every `/api/ai/*` route needs the signed-in staff session; from the TurnKey tab 
 - The connected Gmail is thenovaxterior@gmail.com; TurnKey's own email path
   (`deps.quoteDelivery = 'email'`) sends from there, not hello@novaexterior.co.nz.
 - Worker status needs auth, so an unauthenticated curl returns 401.
+
+## Beyond quoting (16 Dec 2026): prompt box, objection replies, time on jobs
+
+Full notes: `docs/duet-ai/PROMPT_BOX.md`.
+
+- **Prompt box** (top of the Radar AI view; `backend/src/ai/commands.js`). Fixed-rule
+  reading, no model. Understands: move bookings between days ("see if the Thursday
+  bookings can move to Friday": checks the other day's bookings, crew days off and the
+  forecast, drafts a "could we come Friday instead?" email per fit, with a "Move it in
+  ServiceM8 now" button), a day's schedule, weather for the week with bookings at
+  risk, weather rescheduling (next clear day the crew is free), quote follow-ups
+  (only 14–30 days old: ServiceM8's own 4 emails cover the first 14 days), review
+  requests (completed and paid, once per job, needs the saved Google review link),
+  payment reminders (invoice sent, unpaid, past 7-day terms). Every message becomes
+  an `email_draft` approval; nothing is sent from the box. No SMS from the backend:
+  bookings without an email get a "text them from the ServiceM8 job" warning.
+  Routes: `POST /api/ai/command`, `/command/propose`, `/command/move`, `GET /command/help`.
+- **Objection replies** (`backend/src/ai/objections.js`). The Shark scripts rewritten in
+  Nova's voice. A quoted customer's reply that matches (other quotes, too expensive,
+  cheaper elsewhere, do it for less, talk to my partner, card, already got a guy,
+  happy / not happy with him, I'll get back to you) is drafted for approval;
+  "not happy with their current cleaner" is a hot lead to **call**, no email. Also
+  loadable into ServiceM8 as email templates "Nova reply: …" (System health tab).
+  Never add prices or claims to these; the only figure is the $1M liability cover.
+- **Time on jobs** (`backend/src/ai/jobTime.js`, Time on jobs tab). Facts from ServiceM8:
+  `job.checked_in` / `job.checked_out` event webhooks (payload shape undocumented, stored
+  raw) and, when an owner turns tracking on, the crew's last-known positions polled
+  every 5 minutes from `/staff.json` (ServiceM8 keeps no trail; the poll is the trail).
+  Time within 150 m of the job address counts as on site. `GET /api/ai/job-time`.
+  Needs migration `20261220090000_duet_job_time.sql` and a re-run of "Connect status
+  updates" so the event subscriptions exist.

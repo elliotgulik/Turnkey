@@ -259,7 +259,7 @@ export function createJourneyDeps(o) {
     store, log, gate, approvals, triage, compose, now, workflow, cache, storeys, streetView, ai, templates, clarify,
     identity: { resolveCustomer: records.resolveCustomer },
     assess: assessor, quote, records: { createQuote: records.createQuote, markQuoteSent: records.markQuoteSent, quoteStatus: records.quoteStatus, recordAcceptance: records.recordAcceptance }, handoff,
-    email: outbound, slots, booking, validation, assessor, linz, outbound,
+    email: outbound, slots, booking, validation, assessor, linz, outbound, senderName, weatherFor, geocoder,
     todayNz: () => nzDateString(new Date(now())),
     recordSpend, monthSpend,
   }
