@@ -179,3 +179,7 @@ table are for the stages that could be exercised from here.
 ## Estimate, do not ask (16 Dec 2026)
 
 A new lead is never held to ask the customer for storeys or measurements. When the imagery cannot settle a detail, `stepAssess` fills it with `estimateUnknowns()` (labelled `estimated`), records every assumption on the journey (`assessment.assumptions`) and prices straight away. The `send_quote` approval card shows the address with aerial and Street View links, each line with what it was measured or estimated from, the assumptions, and editable prices; `Send quote` creates the TurnKey quote, queues the ServiceM8 handoff and emails the customer, with the assumptions stated beside the price. Staff price edits are applied to the stored quote before any of that happens, so the record, the ServiceM8 lines and the email agree.
+
+### Delivery through ServiceM8 (default)
+
+`Send via ServiceM8` on the approval card creates the TurnKey quote, queues the ServiceM8 handoff (client, contacts, lines, PDF), waits up to 45 s for it and returns the job link, which the dashboard opens. TurnKey emails nothing and does not mark the quote sent: staff press **Send Quote** on the ServiceM8 job, so ServiceM8 sends the quote and runs its follow-up automation. `deps.quoteDelivery = "email"` restores TurnKey emailing the quote itself.

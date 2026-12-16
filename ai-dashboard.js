@@ -333,6 +333,7 @@
     const status = state.approvalStatus || 'pending'
     const { items } = await api(`/api/ai/approvals?status=${status}`)
     body.innerHTML = `
+      ${state.openInServicem8 ? `<div class="ai-reason">${esc(state.openInServicem8.title)} is saved in ServiceM8. <a href="${esc(state.openInServicem8.url)}" target="_blank" rel="noopener">Open the job</a> and press Send Quote to email the customer.</div>` : ''}
       <div class="ai-toolbar"><label>Show <select id="ai-ap-status">${[['pending', 'Waiting for approval'], ['executed', 'Sent or applied'], ['rejected', 'Rejected'], ['failed', 'Failed']].map(([k, l]) => `<option value="${k}" ${k === status ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${items.length ? `<div class="ai-list">${items.map(approvalRow).join('')}</div>` : `<div class="ai-empty"><p>Nothing ${status === 'pending' ? 'waiting for approval' : 'here yet'}.</p><p class="ai-muted">Draft replies, quotes, bookings and anything the AI is unsure about will appear here.</p></div>`}`
     body.querySelector('#ai-ap-status').addEventListener('change', e => changeFilter(e,'approvalStatus',status))
@@ -355,7 +356,7 @@
           : approvalPreview(p, i.kind === 'quote' && i.status === 'pending')}
       </div>
       ${i.status === 'pending' ? `<div class="ai-row-controls">
-        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? 'Send quote' : 'Approve'}</button>
+        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? (p.delivery === 'email' ? 'Send quote' : 'Send via ServiceM8') : 'Approve'}</button>
         <button class="btn" data-d="reject">Reject</button>
         ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
       </div>` : ''}
@@ -375,6 +376,7 @@
       ${lines.length ? `<dl class="ai-preview-lines">${lines.map(l => `<dt>${esc(l.label || SERVICES.find(s => s[0] === l.service)?.[1] || l.service)}${basis(l) ? `<span class="ai-muted"> · ${esc(basis(l))}</span>` : ''}</dt><dd>${editable ? `<input class="ai-price" type="number" min="1" step="1" data-line="${esc(l.service)}" value="${esc(l.priceInclGst ?? '')}">` : l.priceInclGst != null ? nzd(l.priceInclGst,2) : '–'}</dd>`).join('')}</dl>` : ''}
       ${p.assumptions?.length ? `<div class="ai-reason">Assumed, not measured: ${esc(p.assumptions.join('; '))}. Check these before sending.</div>` : ''}
       ${p.uncertaintyPct != null ? `<p class="ai-muted">About ±${esc(p.uncertaintyPct)}% from measurement uncertainty.</p>` : ''}
+      ${editable && p.delivery !== 'email' ? `<p class="ai-muted">Send via ServiceM8 saves the client, contacts, these lines and the quote PDF to ServiceM8 and opens the job. Press <strong>Send Quote</strong> there to email the customer, so ServiceM8's quote follow-ups run.</p>` : ''}
       ${p.slot?.label ? `<p><strong>Proposed time</strong> ${esc(p.slot.label)}</p>` : ''}
       ${p.subject ? `<p><strong>${esc(p.subject)}</strong></p>` : ''}
       ${p.bodyText ? `<div class="ai-message-preview">${esc(p.bodyText)}</div>` : ''}
@@ -397,7 +399,13 @@
         const editedPayload = edited ? { ...p, ...fields, ...(linesChanged() ? { quote: { ...(p.quote || {}), lines: (p.quote?.lines || []).map((l) => ({ ...l, priceInclGst: lineEdits().find((e) => e.service === l.service)?.priceInclGst ?? l.priceInclGst })) } } : {}) } : null
         const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
         const final = editedPayload || p
-        if (res?.item?.journeyHandled) notify(item.kind === 'quote' ? 'Quote sent: saved to ServiceM8 and emailed to the customer' : 'Approved: Radar has carried it out and the enquiry moves on')
+        if (res?.item?.journeyHandled) {
+          const r = res.item.result || {}
+          if (item.kind === 'quote' && r.delivery === 'servicem8') {
+            if (r.servicem8Url) { state.openInServicem8 = { url: r.servicem8Url, title: item.title }; window.open(r.servicem8Url, '_blank', 'noopener') }
+            notify(r.servicem8Url ? 'Saved to ServiceM8. Press Send Quote on the job to email the customer.' : 'Queued for ServiceM8; the job link will appear on the enquiry shortly.')
+          } else notify(item.kind === 'quote' ? 'Quote sent: saved to ServiceM8 and emailed to the customer' : 'Approved: Radar has carried it out and the enquiry moves on')
+        }
         else if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           try {

@@ -365,6 +365,7 @@ export function createJourneyEngine(deps) {
     if (!pending) { await save(j, { waiting_on: null, next_action_at: iso() }); await advance(j); return j }
     const payload = { ...pending.payload, ...(editedPayload || {}) }
     const result = await performStep(j, pending.step, payload)
+    Object.defineProperty(j, 'lastActionResult', { value: result, enumerable: false, configurable: true, writable: true })
     markStep(j, pending.key, { result, decision: 'approved', actor })
     data(j).pendingAction = null
     await save(j, { waiting_on: null, next_action_at: iso() })
@@ -556,7 +557,9 @@ export function createJourneyEngine(deps) {
       confidence: Math.min(data(j).lastTriage?.confidence ?? 0.9, q.confidenceScore ?? 1), escalations: esc, category: 'quote_request', valueInclGst: q.customerTotalInclGst, uncertaintyPct: q.uncertaintyPct,
       title: `Quote ready: $${q.customerTotalInclGst} for ${f.name || j.email_address}${f.property_address ? `, ${f.property_address}` : ''}`,
       payload: {
-        approvalKind: 'quote', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `quote:${q.fingerprint}`, quote: publicQuote(q),
+        approvalKind: 'quote', to: j.email_address, threadId: j.thread_id, idempotencyKey: `quote:${q.fingerprint}`, quote: publicQuote(q), delivery: quoteDelivery(),
+        // With ServiceM8 delivery the customer email is ServiceM8's own Send Quote, so there is no draft to show.
+        ...(quoteDelivery() === 'email' ? { subject: message.subject, bodyText: message.body } : {}),
         // What staff check before pressing Send: where, what was measured, what was assumed.
         property: { address: f.property_address || null, lat: a.lat ?? null, lng: a.lng ?? null },
         storeys: storeyAttr?.value != null ? { value: storeyAttr.value, status: storeyAttr.status || null } : null,
@@ -747,7 +750,26 @@ export function createJourneyEngine(deps) {
     return true
   }
 
-  /** The approved quote goes out: TurnKey record, ServiceM8 handoff, then the customer email. */
+  /**
+   * How an approved quote reaches the customer. 'servicem8' (Elliot, 16 Dec 2026): TurnKey saves
+   * the job, contacts, lines and PDF to ServiceM8 and hands staff the job link; they press Send
+   * Quote there so ServiceM8's own follow-up sequence runs. 'email': TurnKey emails the quote itself.
+   */
+  function quoteDelivery() { return deps.quoteDelivery === 'email' ? 'email' : 'servicem8' }
+
+  /** Wait (bounded) for the queued ServiceM8 transfer so Send can hand back the job link. */
+  async function awaitHandoff(j, mode) {
+    const waitMs = deps.handoffWaitMs ?? 45000, every = 2000
+    const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)))
+    for (let waited = 0; ; waited += every) {
+      await trackHandoffs(j)
+      const cur = handoffState(j)[mode]
+      if (!cur || ['succeeded', 'failed', 'skipped'].includes(cur.state) || waited >= waitMs) return cur || null
+      await sleep(every)
+    }
+  }
+
+  /** The approved quote goes out: TurnKey record, ServiceM8 handoff, then the customer email or the ServiceM8 job link. */
   async function sendQuoteNow(j, p) {
     const prior = stepDone(j, 'create_quote') ? data(j).steps.create_quote : null
     const stale = prior && data(j).scopeChangedAt && data(j).scopeChangedAt >= prior.at
@@ -763,13 +785,22 @@ export function createJourneyEngine(deps) {
     }
     // The saved quote goes to ServiceM8 as a Quote through TurnKey's handoff, independent of the customer email below.
     await queueHandoff(j, 'quote')
+    if (quoteDelivery() === 'servicem8') {
+      // 2. the ServiceM8 job is the quote: staff press Send Quote there. Nothing is emailed from TurnKey
+      //    and the TurnKey quote is not marked sent, because ServiceM8 has not sent it yet.
+      const h = await awaitHandoff(j, 'quote')
+      if (h?.state === 'failed' || h?.state === 'skipped') throw Object.assign(new Error(`ServiceM8 transfer ${h.state}: ${h.message || h.reason || 'see the enquiry activity'}`), { code: 'HANDOFF_FAILED' })
+      data(j).metrics = { ...(data(j).metrics || {}), quoteHandedOffAt: iso() }
+      await activity(j, 'quote_ready_in_servicem8', h?.url ? 'success' : 'info', h?.url ? 'Quote saved to ServiceM8; press Send Quote on the job to email the customer' : 'Quote queued for ServiceM8; the job link will appear on the enquiry when the transfer completes', { url: h?.url || null, state: h?.state || null })
+      return { ...rec, delivery: 'servicem8', servicem8Url: h?.url || null, servicem8State: h?.state || null }
+    }
     // 2. the email; recomposed when prices changed so the figures in it match, with the public link substituted now that it exists
     let subject = p.subject, body = p.bodyText || ''
     if (edited) { const m = await deps.compose(j, 'quote', { quote: data(j).quote, publicUrl: rec.publicUrl }); subject = m.subject; body = m.body }
     if (body.includes('{{quote_link}}')) body = body.replace('{{quote_link}}', rec.publicUrl)
     const sent = await sendEmail(j, 'quote', { ...p, subject, bodyText: body })
     await deps.records.markQuoteSent({ businessId: j.business_id, jobId: rec.jobId })
-    return { ...sent, ...rec }
+    return { ...sent, ...rec, delivery: 'email' }
   }
 
   async function sendEmail(j, kind, p) {

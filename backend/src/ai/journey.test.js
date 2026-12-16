@@ -28,6 +28,8 @@ function harness(opts = {}) {
   let bookingFailures = opts.bookingFailures || 0
   const deps = {
     store, now: () => clock,
+    // Most of these tests cover TurnKey's own quote email; production defaults to ServiceM8 delivery (see the ServiceM8 delivery tests).
+    quoteDelivery: opts.quoteDelivery || 'email', handoffWaitMs: 0, sleep: async () => {},
     log: async (biz, e) => { logs.push(e) },
     gate: opts.gate || (async ({ step }) => ({ action: 'execute', reasons: [] })),
     approvals: { request: async (a) => { approvals.push(a); return { id: `a${approvals.length}` } } },
@@ -437,6 +439,39 @@ test('unknown storeys on a storey-priced service are estimated, flagged on the a
   assert.equal(ap.payload.property.address, '106 Nelson Street, Howick')
   assert.match(ap.payload.assumptions[0], /assumed two storeys/)
   assert.ok(!JSON.stringify(ap.payload).includes('estimatedCost'), 'no internal cost in the approval payload')
+})
+
+test('ServiceM8 delivery (production default): Send saves the quote to ServiceM8, hands back the job link and emails nothing from TurnKey', async () => {
+  const h = harness({ quoteDelivery: 'servicem8', gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-m', email: 'm@example.com', name: 'Mo', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash', 'driveway'] })
+  assert.equal(journey.waiting_on, 'approval')
+  const ap = h.approvals.at(-1)
+  assert.equal(ap.payload.delivery, 'servicem8')
+  assert.equal(ap.payload.bodyText, undefined, 'no email draft on the card')
+  assert.equal(ap.payload.quote.totalInclGst, 800)
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'succeeded', done: true, failed: false, url: 'https://go.servicem8.com/OpenJob/abc', message: null }
+  const j = await h.engine.onApprovalDecision(journey.id, { status: 'approved', actor: 'elliot' })
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(h.sent.length, 0, 'TurnKey sends no customer email; ServiceM8 Send Quote does')
+  assert.deepEqual(h.handoffs, [{ businessId: 'biz', jobId: 'job1', mode: 'quote' }])
+  assert.equal(j.lastActionResult.delivery, 'servicem8')
+  assert.equal(j.lastActionResult.servicem8Url, 'https://go.servicem8.com/OpenJob/abc')
+  assert.equal(journey.data.handoff.quote.state, 'succeeded')
+  assert.ok(journey.data.metrics.quoteHandedOffAt)
+  assert.ok(h.logs.some((e) => JSON.stringify(e).includes('quote_ready_in_servicem8')))
+})
+
+test('ServiceM8 delivery: a transfer still running hands back no link yet; a failed transfer fails the Send', async () => {
+  const h = harness({ quoteDelivery: 'servicem8', gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-n', email: 'n@example.com', name: 'Nia', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash'] })
+  const j = await h.engine.onApprovalDecision(journey.id, { status: 'approved', actor: 'elliot' })
+  assert.equal(j.lastActionResult.servicem8Url, null)
+  assert.equal(journey.state, 'quote_sent')
+  const h2 = harness({ quoteDelivery: 'servicem8', gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  const r2 = await h2.engine.onInboundLead('biz', { id: 'job-f', email: 'f@example.com', name: 'Fi', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash'] })
+  h2.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'failed', done: false, failed: true, url: null, message: 'ServiceM8 rejected the company' }
+  await assert.rejects(h2.engine.onApprovalDecision(r2.journey.id, { status: 'approved', actor: 'elliot' }), /ServiceM8 transfer failed: ServiceM8 rejected the company/)
+  assert.equal(h2.sent.length, 0)
 })
 
 test('staff can change line prices on the quote card: the saved quote, ServiceM8 lines and the email all carry the edited figures', async () => {
