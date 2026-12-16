@@ -79,8 +79,12 @@ export function createJourneyDeps(o) {
     if (!weatherProviders.has(businessId)) weatherProviders.set(businessId, createWeatherProvider({ settings: await weatherSettingsFor(db, businessId), fetchImpl: o.weatherFetch, now }))
     return weatherProviders.get(businessId)
   }
+  // Who Radar signs customer emails as: the business's chosen assistant name (pricing_config.assistant.signOff), else the Gmail sender's owner.
   async function senderName(businessId) {
-    try { const s = await outbound.sender(businessId); return /luca/i.test(s.auth.account.email_address || '') ? 'Luca' : 'Elliot' } catch { return 'Elliot' }
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
+    const chosen = String(biz?.pricing_config?.assistant?.signOff || '').trim()
+    if (chosen) return chosen.slice(0, 40)
+    try { const s = await gmailOutbound.sender(businessId); return /luca/i.test(s.auth.account.email_address || '') ? 'Luca' : 'Elliot' } catch { return 'Elliot' }
   }
   async function monthSpend(businessId) {
     const from = new Date(now()); from.setUTCDate(1); from.setUTCHours(0, 0, 0, 0)
