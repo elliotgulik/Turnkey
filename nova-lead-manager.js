@@ -231,13 +231,13 @@
     const bar=document.getElementById('bottom-nav');if(!bar)return;
     if(!bar.dataset.nlmNavigation){
       bar.dataset.nlmNavigation='true';bar.setAttribute('aria-label','Main navigation');
-      bar.innerHTML=[['dashboard','Today'],['leads','Leads'],['pipeline','Pipeline'],['calendar','Calendar'],['more','More']].map(([view,label])=>`<button type="button" ${view==='more'?'onclick="openMoreSheet()"':`data-view="${view}"`} aria-label="${label}"><span class="bn-ico" aria-hidden="true">${typeof NAV_ICONS!=='undefined'?NAV_ICONS[view]||'':''}</span><span>${label}</span>${view==='leads'?'<span class="nlm-nav-count" hidden></span>':''}</button>`).join('');
+      bar.innerHTML=[['dashboard','Today'],['leads','Leads'],['pipeline','Pipeline'],['calendar','Calendar'],['ai','Radar AI'],['more','More']].map(([view,label])=>`<button type="button" ${view==='more'?'onclick="openMoreSheet()"':`data-view="${view}"`} aria-label="${label}"><span class="bn-ico" aria-hidden="true">${typeof NAV_ICONS!=='undefined'?NAV_ICONS[view]||'':''}</span><span>${label}</span>${view==='leads'?'<span class="nlm-nav-count" hidden></span>':''}</button>`).join('');
     }
     for(const button of bar.querySelectorAll('[data-view]')){
       const active=document.getElementById('view-'+button.dataset.view)?.classList.contains('active');
       button.classList.toggle('active',!!active);
       if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
-      if(['leads','pipeline'].includes(button.dataset.view))button.style.display=typeof currentUserRole!=='undefined'&&currentUserRole==='technician'?'none':'';
+      if(['leads','pipeline','ai'].includes(button.dataset.view))button.style.display=typeof currentUserRole!=='undefined'&&currentUserRole==='technician'?'none':'';
     }
   }
   updateMobileNav();
