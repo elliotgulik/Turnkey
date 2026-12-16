@@ -1,0 +1,45 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { quoteFacts, addOnPrices, quotedServices, createQuoteAnswerer } from './quoteAnswers.js'
+import { DEFAULT_EFFORT_RATES } from './effortPricing.js'
+import { classifyLine } from './serviceTaxonomy.js'
+
+const job = { uuid: 'j1', generated_job_id: 622, status: 'Quote', job_address: '12 Example Street\nMt Eden, Auckland 1024', total_invoice_amount: '680' }
+const materials = [
+  { name: 'House wash', quantity: '1', price: '400', active: '1' },
+  { name: 'Roof treatment', quantity: '1', price: '191.30', active: '1' },
+  { name: 'Old line', quantity: '1', price: '999', active: '0' },
+]
+
+test('quoteFacts: lines incl. GST from ex-tax prices, inactive lines dropped, total from the job', () => {
+  const f = quoteFacts(job, materials)
+  assert.equal(f.job_number, 622)
+  assert.equal(f.property_address, '12 Example Street Mt Eden, Auckland 1024')
+  assert.deepEqual(f.quoted_lines.map((l) => [l.item, l.price_incl_gst]), [['House wash', 460], ['Roof treatment', 220]])
+  assert.equal(f.quote_total_incl_gst, 680)
+  assert.deepEqual(quotedServices(f.quoted_lines, classifyLine), ['house_wash', 'roof_treatment'])
+})
+
+test('addOnPrices: only services not on the quote, only where the property is measured', () => {
+  const assessment = { attributes: { perimeter_m: { value: 50, status: 'measured', uncertainty: { pct: 5 } }, storeys: { value: 2, status: 'measured', reliableFor: ['house_wash', 'gutter'] } } }
+  const p = addOnPrices({ assessment, rates: DEFAULT_EFFORT_RATES, quoted: ['house_wash', 'roof_treatment'] })
+  assert.ok(p.gutter?.price_incl_gst > 0 && p.spider?.price_incl_gst > 0 && p.windows?.price_incl_gst > 0, 'gutter, spider and windows priced from the perimeter and storeys')
+  assert.equal(p.house_wash, undefined, 'already on the quote')
+  assert.equal(p.driveway, undefined, 'no driveway measurement')
+  assert.deepEqual(addOnPrices({ assessment: null, rates: DEFAULT_EFFORT_RATES }), {}, 'unmeasured property: nothing')
+})
+
+test('answer: facts go to compose; off when paid composing is off', async () => {
+  let seen = null
+  const ai = { enabled: (c) => c === 'compose', compose: async (input) => { seen = input; return { subject: 'Re: quote', body: 'Hi Marissa, the $680 does not include gutters. Gutter clearing would be $160 on top.', needsHuman: false, model: 'test' } } }
+  const cache = { key: ({ address }) => 'addr:' + address, latest: async () => ({ attributes: { perimeter_m: { value: 50, status: 'measured' }, storeys: { value: 1, status: 'measured' } } }) }
+  const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { pricing_config: {} }, error: null }) }) }) }) }
+  const a = createQuoteAnswerer({ ai, readList: async () => materials, db, cache, classifyLine })
+  const r = await a.answer('biz', { job, email: { subject: 'Re: quote', text: 'Does the $680 include the gutters?' }, firstName: 'Marissa', senderName: 'Elliot' })
+  assert.equal(r.needsHuman, false)
+  assert.equal(seen.kind, 'quote_question'); assert.equal(seen.facts.quote_total_incl_gst, 680)
+  assert.ok(seen.facts.add_on_prices_incl_gst.some((x) => x.service === 'Gutter clearing'), 'gutter add-on price offered as a fact')
+  assert.match(seen.instructions, /needs_human/)
+  const off = createQuoteAnswerer({ ai: { enabled: () => false }, readList: async () => [], db: null, cache: null, classifyLine })
+  assert.equal(await off.answer('biz', { job, email: {}, firstName: 'x', senderName: 'E' }), null)
+})

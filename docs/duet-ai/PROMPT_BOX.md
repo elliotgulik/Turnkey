@@ -106,3 +106,14 @@ change to Unsuccessful is not a customer message, so it happens on the decline i
 Questions and unclear replies park as `customer_reply` items ("Customer reply to answer") with the
 customer's words and the ServiceM8 job number; answer from the job, then press "Done, I've replied".
 Needs migration `20261222090000_duet_customer_reply_kind.sql` (adds the kind to the check constraint).
+
+### Answers from the quote (`backend/src/ai/quoteAnswers.js`)
+
+With paid composing on (`DUET_AI_PROVIDER=anthropic`, `DUET_AI_COMPOSE=llm`, `ANTHROPIC_API_KEY`
+on the backend), a question on a quote is answered by Claude from facts gathered off the record:
+the job's quoted lines and total (ServiceM8 `/jobmaterial.json`), prices for services not yet on
+the quote where Duet has measured the property (effort rates × stored quantities), and the fixed
+terms. `verifyDraftFacts` rejects any dollar figure or time the facts do not contain; a question the
+facts cannot answer (availability, discounts, unlisted prices) parks as "Customer reply to answer".
+Drafts park in Approvals in Draft mode like every other email. Spend is capped by
+`DUET_AI_MAX_CALLS_PER_DAY` and the NZ$ monthly limit in Radar's controls.

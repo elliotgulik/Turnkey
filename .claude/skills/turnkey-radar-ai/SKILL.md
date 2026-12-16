@@ -154,3 +154,7 @@ Full notes: `docs/duet-ai/PROMPT_BOX.md`.
   and raises a high-priority "book it" item; an objection gets Nova's reply; anything else goes to
   Approvals as a question for a person to answer (no holding email). Draft mode parks all replies in Approvals.
   Needs migration `20261221090000_duet_quote_replies.sql`. `POST /api/ai/quote-replies/scan`.
+- **Answers from the quote** (`backend/src/ai/quoteAnswers.js`): when `DUET_AI_PROVIDER=anthropic` and
+  `DUET_AI_COMPOSE=llm` are set with `ANTHROPIC_API_KEY`, quote questions get a Claude-drafted answer
+  from the quoted lines, measured add-on prices and the terms only; unsupported figures or unanswerable
+  questions still go to a person. Drafts park in Approvals in Draft mode.
