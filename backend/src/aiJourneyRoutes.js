@@ -465,6 +465,15 @@ export function installJourneyRoutes(app, h) {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })
   }))
+  // Read some replies again (after a rule change): retire their pending items, forget them, rescan.
+  app.post(`${base}/quote-replies/reread`, ...guard, route(async (req) => {
+    if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
+    const ids = (Array.isArray(req.body?.emailUuids) ? req.body.emailUuids : []).map(String).filter((x) => /^[\w-]{8,64}$/.test(x)).slice(0, 50)
+    if (!ids.length) throw fail('emailUuids required', 400)
+    await unwrap(db.from('ai_approval_items').update({ status: 'expired' }).eq('business_id', req.businessId).eq('status', 'pending').in('idempotency_key', ids.map((x) => `sm8reply:${x}`)))
+    await unwrap(db.from('ai_quote_replies').delete().eq('business_id', req.businessId).in('email_uuid', ids))
+    return quoteReplies.scan(req.businessId)
+  }))
   app.get(`${base}/quote-replies`, ...guard, route(async (req) => ({ items: await unwrap(db.from('ai_quote_replies').select('*').eq('business_id', req.businessId).order('created_at', { ascending: false }).limit(100)) })))
 
   // ---------- time on jobs (ServiceM8 check-ins and crew positions) ----------

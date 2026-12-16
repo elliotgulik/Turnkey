@@ -8,7 +8,7 @@
 //               told to book it (the status change to Work Order stays with staff)
 //   objection → Nova's reply for that objection (objections.js); "not happy with
 //               their current cleaner" is a hot lead to call, no email
-//   question / other → a polite, to-the-point acknowledgement, flagged for a person
+//   question / other → no email; the customer's words go to Approvals for a person to answer
 // Replies go through the business's email assistant gate: Draft mode parks them as
 // approval items; only autonomous mode with live actions sends them unseen.
 // Nothing is invented: every reply is a template filled from the record.
@@ -33,23 +33,21 @@ Great, thank you. I'll come back to you shortly with a couple of days that work 
 
 Cheers,
 {{sender}}` },
-  question_ack: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
-
-Thanks for getting back to me, good question. I want to give you a proper answer rather than a quick one, so I'll come back to you today.
-
-Cheers,
-{{sender}}` },
-  other_ack: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
-
-Thanks for your message, got it. I'll come back to you today.
-
-Cheers,
-{{sender}}` },
 })
+
+/** ServiceM8 gives some bodies as HTML with <br /> breaks: turn them into lines so quoted history can be cut. */
+export function plainText(text) {
+  return String(text || '')
+    .replace(/\uFEFF/g, '')
+    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"')
+    .replace(/[ \t]+\n/g, '\n')
+}
 
 /** Read one reply. Pure. */
 export function classifyQuoteReply({ subject = '', text = '' }) {
-  const body = stripQuoted(String(text || '')).replace(/\s+/g, ' ').trim()
+  const body = stripQuoted(plainText(text)).replace(/\s+/g, ' ').trim()
   if (AUTO_REPLY.test(subject) || AUTO_REPLY.test(body)) return { kind: 'auto_reply' }
   const sig = deterministicSignals(`${subject}\n${body}`)
   if (sig.injection) return { kind: 'other', escalations: ['prompt_injection'] }
@@ -113,7 +111,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       status = await reply(businessId, fill('decline_ack'), { category: 'quote_declined', title: `Quote declined: thank ${who}` })
     } else if (c.kind === 'objection') {
       if (c.objection.hot) {
-        await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: 'high', confidence: 0.9, title: `Hot lead: call ${who} (${c.objection.label.toLowerCase()})`, reason: 'They are unhappy with their current cleaner. A call beats an email here.', payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: stripQuoted(e.message_text || '').slice(0, 2000), servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: 'hot_lead' } } })
+        await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: 'high', confidence: 0.9, title: `Hot lead: call ${who} (${c.objection.label.toLowerCase()})`, reason: 'They are unhappy with their current cleaner. A call beats an email here.', payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: stripQuoted(plainText(e.message_text || '')).slice(0, 2000), servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: 'hot_lead' } } })
         action = 'hot_lead'; status = 'approval'
       } else {
         const r = objectionReply(c.objection.key, { firstName: name, sender })
@@ -125,9 +123,11 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       await note(businessId, job.uuid, `Customer accepted the quote by email on ${sm8Wall(now())}. Book it and change the status to Work Order.`)
       action = 'accepted'
     } else {
+      // A question or anything else needs a real answer from a person. No holding email: the
+      // customer's own words go to Approvals as a "needs your answer" item.
       const esc = c.escalations || []
-      status = await reply(businessId, fill(c.kind === 'question' ? 'question_ack' : 'other_ack'), { category: 'general', escalations: esc, confidence: 0.6, title: `${esc.length ? `Needs a person (${esc.join(', ')})` : c.kind === 'question' ? 'Customer question' : 'Customer reply'}: ${who}`, extra: { needsPerson: true, customerText: stripQuoted(e.message_text || '').slice(0, 2000) } })
-      action = c.kind
+      await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: esc.length ? 'high' : 'normal', confidence: 0.6, title: `${esc.length ? `Needs a person (${esc.join(', ')})` : c.kind === 'question' ? 'Customer question to answer' : 'Customer reply to answer'}: ${who}`, reason: c.kind === 'question' ? 'They asked something Radar must not guess at (price, scope or timing). Reply from the ServiceM8 job.' : 'Not a clear yes, no or objection. Read it and reply from the ServiceM8 job.', job_id: null, payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: stripQuoted(plainText(e.message_text || '')).slice(0, 2000), servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: c.kind } } })
+      action = c.kind; status = 'approval'
     }
     return { kind: c.kind, action, status }
   }

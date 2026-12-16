@@ -92,7 +92,7 @@ reads the job, and classifies the reply with fixed rules (`classifyQuoteReply`):
 | Decline ("gone with another company", "not interested", "decided not to") | `POST /job/{uuid}.json {status:'Unsuccessful'}`, a note on the job, and a short thank-you reply |
 | Accept ("yes please, go ahead", "book us in") | a short "great, we'll come back with days" reply, a note on the job, a high-priority approval titled "Quote accepted: … book it" (the Work Order change stays with staff) |
 | Objection (objections.js phrasings) | Nova's reply for that objection; "not happy with their current cleaner" is a call prompt, no email |
-| Question / anything else | a polite, to-the-point acknowledgement ("I'll come back to you today"), flagged for a person with the customer's words |
+| Question / anything else | no email; the customer's words go to Approvals as a "Customer question to answer" item, answered from the ServiceM8 job |
 | Auto-reply / out of office | ignored |
 
 A decline wins over an objection in the same email; quoted text is stripped first.
