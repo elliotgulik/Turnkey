@@ -60,14 +60,33 @@ export function addOnPrices({ assessment, rates, quoted = [], storeys = null }) 
  * inverting the effort formula (price = setup + rate × perimeter × storeyFactor^(storeys−1)).
  * Single storey unless the job says otherwise. Marked estimated: the owner checks it.
  */
-export function estimateFromQuote({ lines, rates, storeys = 1, classifyLine }) {
+export function estimateFromQuote({ lines, rates, storeys = 1, classifyLine, description = '' }) {
+  const known = sizeFromDescription(description)
+  const st = known?.storeys || storeys
+  if (known?.perimeter) return { attributes: { perimeter_m: { value: known.perimeter, status: 'measured', source: 'job_description' }, storeys: { value: st, status: known.storeys ? 'measured' : 'inferred' } }, basis: `perimeter ${known.perimeter} m as recorded on the job, ${st} storey${st > 1 ? 's' : ''}` }
   const hw = rates.house_wash
   const line = lines.find((l) => { const c = classifyLine(l.item); return (typeof c === 'string' ? c : c?.service) === 'house_wash' })
   if (!line || !(line.price_incl_gst > hw.setup)) return null
-  const sf = hw.storeyFactor ** Math.max(0, storeys - 1)
-  const perimeter = Math.round((line.price_incl_gst - hw.setup) / (hw.rate * sf))
+  // Multi-service quotes carry the package discount on each line: gross the line up before inverting.
+  const distinct = new Set(lines.map((l) => { const c = classifyLine(l.item); return typeof c === 'string' ? c : c?.service }).filter((x) => x && x !== 'other')).size
+  const discount = distinct >= 3 ? 0.15 : distinct === 2 ? 0.10 : 0
+  const full = line.price_incl_gst / (1 - discount)
+  const sf = hw.storeyFactor ** Math.max(0, st - 1)
+  const perimeter = Math.round((full - hw.setup) / (hw.rate * sf))
   if (!(perimeter >= 20 && perimeter <= 200)) return null
-  return { attributes: { perimeter_m: { value: perimeter, status: 'inferred', source: 'house_wash_price' }, storeys: { value: storeys, status: 'inferred' } }, basis: `perimeter about ${perimeter} m worked back from the house-wash price, ${storeys} storey${storeys > 1 ? 's' : ''} assumed` }
+  return { attributes: { perimeter_m: { value: perimeter, status: 'inferred', source: 'house_wash_price' }, storeys: { value: st, status: known?.storeys ? 'measured' : 'inferred' } }, basis: `perimeter about ${perimeter} m worked back from the house-wash price${discount ? ` (after the ${Math.round(discount * 100)}% package discount)` : ''}, ${st} storey${st > 1 ? 's' : ''} ${known?.storeys ? 'as recorded on the job' : 'assumed'}` }
+}
+
+/**
+ * Duet writes what it measured into the ServiceM8 job description ("perimeter about 50 m",
+ * "Two-storey house"). Read it back rather than guessing from prices.
+ */
+export function sizeFromDescription(text = '') {
+  const t = String(text || '')
+  const per = t.match(/perimeter (?:of |is |about |around |approx\.? |~)?(\d{2,3})\s?m\b/i)
+  const storeys = /\b(three|3)[- ]?store/i.test(t) ? 3 : /\b(two|2|double)[- ]?store/i.test(t) ? 2 : /\b(single|one|1)[- ]?store/i.test(t) ? 1 : null
+  if (!per && !storeys) return null
+  return { perimeter: per ? Number(per[1]) : null, storeys }
 }
 
 export const TERMS = Object.freeze({
@@ -101,9 +120,18 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, cor
     }
     if (!measured) {
       // Best effort from the quote itself; every figure is marked estimated for the owner.
-      const storeys = /\b(two|2|double)[- ]?stor/i.test(`${job.job_description || ''} ${f.quoted_lines.map((l) => l.item).join(' ')}`) ? 2 : 1
-      const est = estimateFromQuote({ lines: f.quoted_lines, rates, storeys, classifyLine })
-      if (est) { addOns = addOnPrices({ assessment: est, rates, quoted }); for (const v of Object.values(addOns)) { v.measured = false; v.estimated = true }; estimateBasis = est.basis }
+      const storeys = /\b(two|2|double)[- ]?stor/i.test(f.quoted_lines.map((l) => l.item).join(' ')) ? 2 : 1
+      const est = estimateFromQuote({ lines: f.quoted_lines, rates, storeys, classifyLine, description: job.job_description || '' })
+      if (est) { addOns = addOnPrices({ assessment: est, rates, quoted }); for (const v of Object.values(addOns)) { v.measured = est.attributes.perimeter_m.status === 'measured'; v.estimated = !v.measured }; estimateBasis = est.basis }
+    }
+    // What the whole job would cost with one add-on: full prices less the package offer for the new service count.
+    const distinct = quoted.length
+    const currentDiscount = distinct >= 3 ? 0.15 : distinct === 2 ? 0.10 : 0
+    const fullNow = f.quote_total_incl_gst != null ? f.quote_total_incl_gst / (1 - currentDiscount) : null
+    for (const v of Object.values(addOns)) {
+      const n = distinct + 1, d = n >= 3 ? 0.15 : n === 2 ? 0.10 : 0
+      if (fullNow != null) v.whole_job_with_this_added_incl_gst = Math.round((fullNow + v.price_incl_gst) * (1 - d))
+      v.package_offer_when_added = d ? `${Math.round(d * 100)}% off the whole job for ${n} services` : 'none'
     }
     const lessons = corrections ? await corrections.lessons(businessId).catch(() => []) : []
     return { business: 'Nova Exterior', phone: '022 091 1825', ...f, services_on_quote: quoted.map((s) => SERVICES[s]?.label || s), add_on_prices_incl_gst: Object.keys(addOns).length ? Object.values(addOns) : 'none available: a team member must price any extra service', add_on_pricing_basis: estimateBasis ? `estimated (${estimateBasis}). These are our prices to add the service and may be quoted to the customer as such.` : measured ? 'from Duet\'s measurement of this property' : null, property_measured_by_duet: measured, key_terms: TERMS, ...knowledgeFacts([...quoted, ...Object.keys(addOns), 'gutter', 'house_wash']), ...(lessons.length ? { owner_corrections: lessons } : {}) }
@@ -118,7 +146,7 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, cor
     const f = await facts(businessId, job)
     const r = await ai.compose({
       kind: 'quote_question', senderName, customerFirstName: firstName || null, subject: email.subject || null, customerText: email.text || '', facts: f,
-      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS, as a knowledgeable owner would: what is and is not included (quoted_lines, services_on_quote and service_scope: for example a house wash covers the outside of the gutters but not clearing inside them), what an extra service would cost (a figure from add_on_prices_incl_gst, stated plainly as the price to add it; an estimated figure is still our price and must be quoted plainly, never hedged and never a reason to set needs_human), how a service is done (service_process) or the terms. Do not bring up the package discount unless they ask about discounts; if they do, say the combined figure will be confirmed when they add the service. Set needs_human true ONLY when FACTS has no price for the service they ask about, or they ask about availability or something outside our services. Do not resend the whole quote. Two short paragraphs at most, then offer to lock in a day.`,
+      instructions: `The customer has replied to our quote #${f.job_number} with a question or comment. Answer it directly and briefly from FACTS, as a knowledgeable owner would: what is and is not included (quoted_lines, services_on_quote and service_scope: for example a house wash covers the outside of the gutters but not clearing inside them), what an extra service would cost (a figure from add_on_prices_incl_gst, stated plainly as the price to add it; an estimated figure is still our price and must be quoted plainly, never hedged and never a reason to set needs_human), how a service is done (service_process) or the terms. When you give an add-on price, also give whole_job_with_this_added_incl_gst and name the package offer (package_offer_when_added) in one plain sentence; those figures already include it. Set needs_human true ONLY when FACTS has no price for the service they ask about, or they ask about availability or something outside our services. Do not resend the whole quote. Two short paragraphs at most, then offer to lock in a day.`,
     })
     return { subject: r.subject, body: r.body, needsHuman: !!r.needsHuman, needsHumanReason: r.needsHumanReason || null, unsupported: r.unsupportedClaims || [], model: r.model || null, facts: f, estimated: !!f.add_on_pricing_basis && !f.property_measured_by_duet }
   }

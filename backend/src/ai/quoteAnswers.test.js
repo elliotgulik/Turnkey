@@ -52,7 +52,7 @@ test('estimateFromQuote: an unmeasured property is sized from the house-wash lin
   const lines = [{ item: 'House wash', price_incl_gst: 460 }, { item: 'Roof treatment', price_incl_gst: 220 }]
   const est = estimateFromQuote({ lines, rates: DEFAULT_EFFORT_RATES, storeys: 1, classifyLine })
   assert.ok(est && est.attributes.perimeter_m.value > 20, 'perimeter worked back from $460')
-  assert.match(est.basis, /worked back from the house-wash price, 1 storey assumed/)
+  assert.match(est.basis, /worked back from the house-wash price \(after the 10% package discount\), 1 storey assumed/)
   const p = addOnPrices({ assessment: est, rates: DEFAULT_EFFORT_RATES, quoted: ['house_wash', 'roof_treatment'] })
   assert.ok(p.gutter.price_incl_gst >= 130, 'gutter clearing priced from the estimated perimeter')
   assert.equal(estimateFromQuote({ lines: [{ item: 'Gutter clean', price_incl_gst: 190 }], rates: DEFAULT_EFFORT_RATES, storeys: 1, classifyLine }), null, 'no house wash on the quote: nothing to work from')
@@ -78,4 +78,16 @@ test('knowledge: the guide and terms are in every prompt; corrections become les
   const db = { from: () => { const q = { select: () => q, eq: () => q, in: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: rows, error: null }) }; return q } }
   const l = await createCorrections({ db }).lessons('biz')
   assert.equal(l.length, 1); assert.equal(l[0].what, 'edited'); assert.match(l[0].note, /never under \$190/); assert.match(l[0].now, /\$190/)
+})
+
+import { sizeFromDescription } from './quoteAnswers.js'
+test('estimates read Duet\'s measurements back off the job description and gross up discounted lines', () => {
+  assert.deepEqual(sizeFromDescription('Two-storey house on the corner. Roof outline measured in Google Earth: about 156 m2, perimeter about 50 m (no LINZ outline yet).'), { perimeter: 50, storeys: 2 })
+  assert.equal(sizeFromDescription('Quote Q-715BC8\nHouse Wash: 1'), null)
+  const est = estimateFromQuote({ lines: [{ item: 'House Wash (two storey)', price_incl_gst: 423 }, { item: 'Exterior Window Clean', price_incl_gst: 180 }], rates: DEFAULT_EFFORT_RATES, storeys: 1, classifyLine, description: 'Two-storey house, perimeter about 50 m' })
+  assert.equal(est.attributes.perimeter_m.value, 50); assert.equal(est.attributes.storeys.value, 2); assert.match(est.basis, /as recorded on the job/)
+  const spider = addOnPrices({ assessment: est, rates: DEFAULT_EFFORT_RATES, quoted: ['house_wash', 'windows'] }).spider
+  assert.equal(spider.price_incl_gst, 138, 'Oliver\'s spider treatment: $90 + $0.8 × 50 m × 1.2')
+  const inv = estimateFromQuote({ lines: [{ item: 'House Wash', price_incl_gst: 423 }, { item: 'Exterior Window Clean', price_incl_gst: 180 }], rates: DEFAULT_EFFORT_RATES, storeys: 2, classifyLine })
+  assert.match(inv.basis, /after the 10% package discount/)
 })
