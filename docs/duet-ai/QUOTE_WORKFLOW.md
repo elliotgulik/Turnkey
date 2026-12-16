@@ -175,3 +175,7 @@ table are for the stages that could be exercised from here.
 - Nominatim returns both units at 40 Eversleigh Road, so that address is reported ambiguous until the unit is given, which is the correct outcome.
 - Supabase round-trip counts are by design (2 in load, 3–4 writes); they were not timed from this session.
 - Read-back uses `total_invoice_amount` from `/job.json`; a ServiceM8 account that discounts at job level would show a difference and fail verification loudly rather than pass silently.
+
+## Estimate, do not ask (16 Dec 2026)
+
+A new lead is never held to ask the customer for storeys or measurements. When the imagery cannot settle a detail, `stepAssess` fills it with `estimateUnknowns()` (labelled `estimated`), records every assumption on the journey (`assessment.assumptions`) and prices straight away. The `send_quote` approval card shows the address with aerial and Street View links, each line with what it was measured or estimated from, the assumptions, and editable prices; `Send quote` creates the TurnKey quote, queues the ServiceM8 handoff and emails the customer, with the assumptions stated beside the price. Staff price edits are applied to the stored quote before any of that happens, so the record, the ServiceM8 lines and the email agree.

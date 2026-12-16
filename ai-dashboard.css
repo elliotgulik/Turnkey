@@ -250,3 +250,6 @@
  .ai-dialog{max-width:calc(100vw - 32px);max-height:85dvh;overflow-y:auto;padding:22px}
  .ai-dl{gap:2px}.ai-dl dd{margin-bottom:12px}.ops-grid{grid-template-columns:minmax(0,1fr)}
 }
+.ai-approval-address{margin:0 0 4px;font-size:14px}
+.ai-approval-address a{color:var(--tk-accent,#0f7d6b)}
+.ai-price{width:96px;text-align:right;font-variant-numeric:tabular-nums;padding:4px 6px;border:1px solid var(--tk-rule,#e6ebee);border-radius:6px;font:inherit}

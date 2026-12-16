@@ -99,16 +99,15 @@ test('missing address: asks the customer, resumes on reply, then quotes', async 
   assert.equal(journey.data.questions.rounds, 1)
 })
 
-test('assessment gap: asks a specific question, reply answers it', async () => {
-  const h = harness({ askStoreys: true, triages: { e2: { category: 'general', confidence: 0.9, summary: 'two storey', escalations: [], extracted: {}, answers: { storeys: 2 } } } })
+test('assessment gap: estimated and flagged, not asked (Elliot, 16 Dec 2026)', async () => {
+  const h = harness({ askStoreys: true })
   const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
-  assert.equal(journey.state, 'awaiting_info')
-  assert.equal(journey.data.questions.asked[0].key, 'storeys')
-  await h.engine.onInboundEmail('biz', h.email('e2'))
   assert.equal(journey.state, 'quote_sent')
-  assert.equal(journey.data.facts.storeys, 2)
+  assert.equal(journey.data.questions.asked.length, 0)
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'estimated')
+  assert.equal(journey.data.assessment.estimated, true)
+  assert.ok(h.logs.some((e) => JSON.stringify(e).includes('assessment_estimated')))
 })
-
 test('unassessable property escalates instead of guessing', async () => {
   const h = harness({ unassessable: true })
   const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
@@ -416,23 +415,50 @@ test('a lead whose address has no street number is asked for the full address im
   assert.equal(journey.data.lead.eventId, 'ev1')
 })
 
-test('unknown storeys on a storey-priced service ask the exact clarification question and never price as single storey', async () => {
-  const h = harness({ triages: { e9: { category: 'general', confidence: 0.9, summary: 'two storey', escalations: [], extracted: {}, answers: { storeys: 'two storey all round' } } } })
-  h.deps.assess.run = async ({ requested }) => ({ attributes: {}, quantities: { house_wash: { quantity: 62, unit: 'm', status: 'measured', uncertaintyPct: 6 } }, unknowns: [], lat: -36.9, lng: 174.9, propertyMatch: { ambiguous: false } })
+test('unknown storeys on a storey-priced service are estimated, flagged on the approval card and in the email, never asked (Elliot, 16 Dec 2026)', async () => {
+  const h = harness({ gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  h.deps.assess.run = async () => ({ attributes: { footprint_m2: { value: 95, unit: 'm2', status: 'measured', source: 'linz_outline' }, perimeter_m: { value: 42, unit: 'm', status: 'measured', source: 'linz_outline' } }, quantities: { house_wash: { quantity: null, unit: 'm', status: 'unknown', ask: 'question', attribute: 'storeys', why: 'Storeys unknown' } }, unknowns: [{ attribute: 'storeys', why: 'height unavailable', ask: 'question', question: 'Is the house single or two storey?' }], lat: -36.9, lng: 174.9, propertyMatch: { ambiguous: false } })
   const built = []
   const origBuild = h.deps.quote.build
-  h.deps.quote.build = async (p) => { built.push(p.storeys); return origBuild(p) }
+  h.deps.quote.build = async (p) => { built.push(p); return origBuild(p) }
   const { journey } = await h.engine.onInboundLead('biz', { id: 'job-s', email: 'a@example.com', name: 'Alesha', address: '106 Nelson Street, Howick', requested: ['house_wash'] })
-  assert.equal(journey.state, 'awaiting_info')
-  assert.equal(journey.data.questions.asked[0].key, 'storeys')
-  assert.equal(journey.data.questions.asked[0].question, 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.')
-  assert.deepEqual(built, [], 'no price built with storeys unknown')
-  // customer answers "two storey"; the per-elevation assessor is on
-  h.deps.storeys = { assess: async ({ customerAnswer }) => customerAnswer ? { classification: 'two_storey', maxExposedLevels: 2, unseenSides: [], sources: ['customer'], verified: false, basis: 'customer', decision: { action: 'proceed' } } : { classification: 'unknown', maxExposedLevels: null, unseenSides: ['front', 'rear', 'left', 'right'], sources: [], decision: { action: 'ask' } } }
-  await h.engine.onInboundEmail('biz', { ...h.email('e9'), from_address: 'a@example.com', thread_id: 'thr-' + journey.id })
+  assert.equal(journey.state, 'quoting', 'priced straight away')
+  assert.equal(journey.waiting_on, 'approval')
+  assert.equal(journey.data.questions.asked.length, 0, 'the customer is not asked')
+  assert.equal(h.sent.length, 0)
+  assert.equal(built.at(-1).storeys, 2, 'small footprint: assumed two storeys')
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'estimated')
+  assert.equal(journey.data.assessment.estimated, true)
+  assert.match(journey.data.assessment.assumptions.join(' '), /assumed two storeys/)
+  const ap = h.approvals.at(-1)
+  assert.equal(ap.step, 'send_quote')
+  assert.match(ap.title, /^Quote ready: \$800 for Alesha, 106 Nelson Street, Howick$/)
+  assert.deepEqual(ap.payload.storeys, { value: 2, status: 'estimated' })
+  assert.equal(ap.payload.property.address, '106 Nelson Street, Howick')
+  assert.match(ap.payload.assumptions[0], /assumed two storeys/)
+  assert.ok(!JSON.stringify(ap.payload).includes('estimatedCost'), 'no internal cost in the approval payload')
+})
+
+test('staff can change line prices on the quote card: the saved quote, ServiceM8 lines and the email all carry the edited figures', async () => {
+  const h = harness({ gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  const created = []
+  h.deps.records.createQuote = async (p) => { created.push(p); return { jobId: 'job1', quoteId: 'quote1', publicUrl: 'https://turnkey/quote.html?t=tok' } }
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-e', email: 'e@example.com', name: 'Eve', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash', 'driveway'] })
+  assert.equal(journey.waiting_on, 'approval')
+  const ap = h.approvals.at(-1)
+  assert.equal(ap.payload.quote.totalInclGst, 800)
+  const edited = { quote: { ...ap.payload.quote, lines: ap.payload.quote.lines.map((l) => (l.service === 'house_wash' ? { ...l, priceInclGst: 450 } : l)) } }
+  await h.engine.onApprovalDecision(journey.id, { status: 'edited', editedPayload: edited, actor: 'elliot' })
   assert.equal(journey.state, 'quote_sent')
-  assert.equal(built.at(-1), 2)
-  assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported', 'customer answers stay customer-reported')
+  const q = journey.data.quote
+  assert.equal(q.customerTotalInclGst, 850)
+  assert.equal(q.lines.find((l) => l.service === 'house_wash').priceInclGst, 450)
+  assert.equal(q.editedByStaff, true)
+  assert.equal(q.gst, Math.round((850 - Math.round((850 / 1.15) * 100) / 100) * 100) / 100)
+  assert.equal(created.at(-1).quote.customerTotalInclGst, 850, 'the TurnKey quote record uses the edited total')
+  assert.equal(h.handoffs.length, 1, 'queued for ServiceM8 once')
+  assert.match(h.sent[0].bodyText, /Quote \$850\. View: https/, 'email recomposed with the edited total')
+  assert.ok(h.logs.some((e) => e.event === 'quote_edited' || e.kind === 'quote_edited' || JSON.stringify(e).includes('quote_edited')))
 })
 
 test('a driveway-only enquiry does not wait on storeys', async () => {
@@ -468,36 +494,29 @@ test('no paid AI: a complete structured lead reaches quote_sent on templates alo
   assert.equal(h.forms.length, 0, 'nothing to ask')
 })
 
-test('no paid AI: a split-level answer resumes the same journey but unseen sides still need confirmation', async () => {
+test('no paid AI: a lead with no storey detail is priced on a flagged estimate; the email says what was assumed', async () => {
   const h = noAi(harness())
   h.deps.assess.run = async () => measured()
   const { journey } = await h.engine.onInboundLead('biz', { id: 'job-u', email: 'm@example.com', name: 'Murti', address: '5 Example Street, Drury', requested: ['house_wash'] })
-  assert.equal(journey.state, 'awaiting_info')
-  const q = h.sent.find((m) => m.kind === 'questions')
-  assert.match(q.bodyText, /Is your house one or two storeys on every side/); assert.match(q.bodyText, /clarify\.html\?t=tok1/)
-  assert.deepEqual(h.forms[0].items.map((i) => i.key), ['storeys'])
-  assert.equal(h.forms[0].journeyId, journey.id)
-  // customer completes the form (validated by the route; the engine gets clean answers)
-  await h.engine.onStructuredAnswers(journey.id, { purpose: 'details', answers: { storeys: 'split', rear_lower_level: 'yes' } })
-  assert.equal(journey.state, 'assessing'); assert.equal(journey.waiting_on, null)
-  await h.engine.advance(journey)
-  assert.equal(journey.state, 'awaiting_info')
-  assert.equal(h.sent.some(m=>m.kind==='quote'),false,'do not firm-price unseen elevations')
-  assert.equal(journey.data.assessment.attributes.storeys.value, 2, 'lower level at the back counts as two exposed levels')
-  assert.equal(journey.data.assessment.attributes.storeys.status, 'customer_reported')
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(h.forms.length, 0, 'no clarification form')
+  assert.equal(h.sent.some((m) => m.kind === 'questions'), false)
+  assert.equal(journey.data.assessment.attributes.storeys.value, 1)
+  assert.equal(journey.data.assessment.attributes.storeys.status, 'estimated')
+  const quoteMail = h.sent.find((m) => m.kind === 'quote')
+  assert.match(quoteMail.bodyText, /we have assumed it \(assumed single storey/i)
+  assert.match(quoteMail.bodyText, /confirm on the day/)
 })
-
 test('no paid AI: a free-text reply during a journey goes to a person instead of being interpreted', async () => {
   const h = noAi(harness())
   h.deps.assess.run = async () => measured()
   const { journey } = await h.engine.onInboundLead('biz', { id: 'job-r', email: 'r@example.com', name: 'Ria', address: '7 Example Street, Howick', requested: ['house_wash'] })
-  assert.equal(journey.state, 'awaiting_info')
-  await h.engine.onInboundEmail('biz', { ...h.email('e-reply'), from_address: 'r@example.com', subject: 'Re: details', body_text: 'two storeys, go ahead and book us' })
+  assert.equal(journey.state, 'quote_sent')
+  await h.engine.onInboundEmail('biz', { ...h.email('e-reply'), from_address: 'r@example.com', subject: 'Re: your quote', body_text: 'actually it is two storeys at the back, can you re-check' })
   assert.equal(journey.state, 'escalated')
   assert.match(journey.blocked_reason, /needs a person/)
   assert.ok(h.approvals.some((a) => a.kind === 'customer_reply'))
 })
-
 test('no paid AI: a brand-new email enquiry gets the intake link, not a guess', async () => {
   const h = noAi(harness())
   const { journey } = await h.engine.onInboundEmail('biz', { ...h.email('e-new'), from_address: 'New Person <n@example.com>', subject: 'quote?', body_text: 'hi can you do my place' })

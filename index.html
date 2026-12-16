@@ -2478,9 +2478,10 @@ async function sendLifecycleEmail(r,key){
    team_member_joined has no natural per-event "quiet it down" case (it's
    rare and always relevant to an owner) — both still fire, just without a
    dedicated Settings toggle. */
-const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid','job_checklist_completed']);
+const ACTIONABLE_NOTIFICATION_TYPES=new Set(['new_lead','customer_reply','email_received','customer_question','quote_accepted','payment_received','invoice_paid','job_checklist_completed','duet_approval']);
 const NOTIFICATION_EVENTS=[
   {key:'new_lead',label:'New leads'},
+  {key:'duet_approval',label:'Quotes ready to send (Radar AI)'},
   {key:'customer_question',label:'Quote questions'},
   {key:'quote_accepted',label:'Quote accepted'},
   {key:'payment_received',label:'Payment received'}
@@ -2792,6 +2793,7 @@ function subscribeNotificationsRealtime(){
 // scope: the right page, not (yet) the right record within it.
 function notificationTypeToView(type){
   if(type==='new_lead')return 'leads';
+  if(type==='duet_approval')return 'ai';
   if(['customer_reply','email_received'].includes(type))return 'inbox';
   if(type==='job_booked')return 'calendar';
   return 'pipeline';

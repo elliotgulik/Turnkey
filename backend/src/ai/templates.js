@@ -198,6 +198,8 @@ export function createTemplateComposer({ db = null, senderName, business = { nam
         if (q.lines.some((l) => l.status === 'measured')) basisBits.push('measured from the property outline')
         if (storeys?.value) basisBits.push(`${storeys.value === 1 ? 'single' : storeys.value === 2 ? 'two' : storeys.value + ''}-storey home${storeys.status === 'customer_reported' ? ' as you described it' : ''}`)
         vars.basis = basisBits.length ? `This is based on a ${basisBits.join(', ')}.` : 'This is based on the details you gave us.'
+        // Estimated details are said plainly beside the price (Elliot, 16 Dec 2026): never a hidden guess.
+        if (d.assessment?.assumptions?.length) vars.basis += ` Where we could not see a detail from the imagery we have assumed it (${d.assessment.assumptions.join('; ').toLowerCase()}); we will confirm on the day and let you know before starting if anything changes the price.`
         vars.quote_notes = ctx.estimateNote ? `\n\n${ctx.estimateNote}` : (d.requested || []).includes('roof_treatment') ? '\n\nFor roof treatments, tank downpipes need to be disconnected at least three days before.' : ''
         break
       }

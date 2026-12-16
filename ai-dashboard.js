@@ -352,21 +352,29 @@
         ${isEmail ? `<label class="ai-field">To <input data-f="to" value="${esc(p.to)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Subject <input data-f="subject" value="${esc(p.subject)}" ${i.status !== 'pending' ? 'disabled' : ''}></label>
           <label class="ai-field">Message <textarea data-f="bodyText" rows="8" ${i.status !== 'pending' ? 'disabled' : ''}>${esc(p.bodyText)}</textarea></label>`
-          : approvalPreview(p)}
+          : approvalPreview(p, i.kind === 'quote' && i.status === 'pending')}
       </div>
       ${i.status === 'pending' ? `<div class="ai-row-controls">
-        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : 'Approve'}</button>
+        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? 'Send quote' : 'Approve'}</button>
         <button class="btn" data-d="reject">Reject</button>
         ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
       </div>` : ''}
     </article>`
   }
-  function approvalPreview(p) {
+  // A generated quote: itemised lines with what each was measured from, every assumption
+  // Radar made, and (while pending) editable prices. Staff read it, fix anything, press Send.
+  function approvalPreview(p, editable = false) {
     const q = p.quote || {}, lines = q.lines || []
+    const total = q.totalInclGst ?? q.customerTotalInclGst
+    const storeys = p.storeys ? `${p.storeys.value} storey${p.storeys.value === 1 ? '' : 's'}${p.storeys.status === 'estimated' || p.storeys.status === 'inferred' ? ' (assumed)' : p.storeys.status === 'customer_reported' ? ' (customer said)' : ''}` : ''
+    const basis = (l) => l.quantity != null && l.unit ? `${l.quantity} ${l.unit}${l.status === 'estimated' ? ', estimated' : l.status === 'measured' ? ', measured' : ''}` : ''
     return `<div class="ai-approval-preview">
+      ${p.property?.address ? `<p class="ai-approval-address"><strong>${esc(p.property.address)}</strong>${storeys ? ` · ${esc(storeys)}` : ''}${p.property.lat != null ? ` · <a href="https://basemaps.linz.govt.nz/@${esc(p.property.lat)},${esc(p.property.lng)},z19" target="_blank" rel="noopener">aerial</a> · <a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${esc(p.property.lat)},${esc(p.property.lng)}" target="_blank" rel="noopener">street view</a>` : ''}</p>` : ''}
       ${p.to ? `<p class="ai-muted">To ${esc(p.to)}</p>` : ''}
-      ${q.customerTotalInclGst != null ? `<div class="ai-approval-total">${nzd(q.customerTotalInclGst,2)} <span>including GST</span></div>` : ''}
-      ${lines.length ? `<dl class="ai-preview-lines">${lines.map(l => `<dt>${esc(l.label || SERVICES.find(s => s[0] === l.service)?.[1] || l.service)}</dt><dd>${l.priceInclGst != null ? nzd(l.priceInclGst,2) : '–'}</dd>`).join('')}</dl>` : ''}
+      ${total != null ? `<div class="ai-approval-total" data-total>${nzd(total,2)} <span>including GST${p.packageDiscountRate ? `, ${Math.round(p.packageDiscountRate * 100)}% package discount applied` : ''}</span></div>` : ''}
+      ${lines.length ? `<dl class="ai-preview-lines">${lines.map(l => `<dt>${esc(l.label || SERVICES.find(s => s[0] === l.service)?.[1] || l.service)}${basis(l) ? `<span class="ai-muted"> · ${esc(basis(l))}</span>` : ''}</dt><dd>${editable ? `<input class="ai-price" type="number" min="1" step="1" data-line="${esc(l.service)}" value="${esc(l.priceInclGst ?? '')}">` : l.priceInclGst != null ? nzd(l.priceInclGst,2) : '–'}</dd>`).join('')}</dl>` : ''}
+      ${p.assumptions?.length ? `<div class="ai-reason">Assumed, not measured: ${esc(p.assumptions.join('; '))}. Check these before sending.</div>` : ''}
+      ${p.uncertaintyPct != null ? `<p class="ai-muted">About ±${esc(p.uncertaintyPct)}% from measurement uncertainty.</p>` : ''}
       ${p.slot?.label ? `<p><strong>Proposed time</strong> ${esc(p.slot.label)}</p>` : ''}
       ${p.subject ? `<p><strong>${esc(p.subject)}</strong></p>` : ''}
       ${p.bodyText ? `<div class="ai-message-preview">${esc(p.bodyText)}</div>` : ''}
@@ -376,15 +384,20 @@
   function wireApproval(row, item) {
     const p = item.payload || {}
     const busy = (on) => row.querySelectorAll('button').forEach((b) => { b.disabled = on })
+    // Live total while prices are being changed on a quote card.
+    const priceInputs = [...row.querySelectorAll('[data-line]')]
+    const lineEdits = () => priceInputs.map((inp) => ({ service: inp.dataset.line, priceInclGst: Number(inp.value) })).filter((l) => Number.isFinite(l.priceInclGst) && l.priceInclGst > 0)
+    const linesChanged = () => lineEdits().some((l) => l.priceInclGst !== Number((p.quote?.lines || []).find((x) => x.service === l.service)?.priceInclGst))
+    priceInputs.forEach((inp) => inp.addEventListener('input', () => { const t = row.querySelector('[data-total]'); if (t) t.firstChild.textContent = nzd(lineEdits().reduce((s, l) => s + l.priceInclGst, 0), 2) + ' ' }))
     row.querySelector('[data-d=approve]')?.addEventListener('click', async () => {
       busy(true)
       try {
         const fields = Object.fromEntries([...row.querySelectorAll('[data-f]')].map((f) => [f.dataset.f, f.value]))
-        const edited = Object.keys(fields).some((k) => fields[k] !== (p[k] ?? ''))
-        const editedPayload = edited ? { ...p, ...fields } : null
+        const edited = Object.keys(fields).some((k) => fields[k] !== (p[k] ?? '')) || linesChanged()
+        const editedPayload = edited ? { ...p, ...fields, ...(linesChanged() ? { quote: { ...(p.quote || {}), lines: (p.quote?.lines || []).map((l) => ({ ...l, priceInclGst: lineEdits().find((e) => e.service === l.service)?.priceInclGst ?? l.priceInclGst })) } } : {}) } : null
         const res = await post(`/api/ai/approvals/${item.id}/decision`, { decision: edited ? 'edited' : 'approved', editedPayload })
         const final = editedPayload || p
-        if (res?.item?.journeyHandled) notify('Approved: Radar has carried it out and the enquiry moves on')
+        if (res?.item?.journeyHandled) notify(item.kind === 'quote' ? 'Quote sent: saved to ServiceM8 and emailed to the customer' : 'Approved: Radar has carried it out and the enquiry moves on')
         else if (item.kind === 'email_draft' || (item.kind === 'complaint' && final.bodyText)) {
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           try {
