@@ -102,6 +102,7 @@ test('LINZ client builds WFS requests and parses features with an injected fetch
   const urls = []
   const fetchImpl = async (url) => {
     urls.push(url)
+    if (url.includes('DescribeFeatureType')) return { ok: true, text: async () => '<xsd:schema><xsd:element name="address_number"/><xsd:element name="full_road_name"/><xsd:element name="suburb_locality"/><xsd:element name="town_city"/><xsd:element name="unit_value"/></xsd:schema>' }
     if (url.includes('layer-123113')) return { ok: true, json: async () => ({ features: [{ id: 'x', properties: { address_id: 1, full_address: '12 Example Street, Takapuna', unit_value: null }, geometry: { type: 'Point', coordinates: [LNG, LAT] } }] }) }
     if (url.includes('raster.json')) return { ok: true, json: async () => ({ rasterQuery: { layers: { 106411: { bands: [{ value: 26.4 }] } } } }) }
     return { ok: true, json: async () => ({ features: [] }) }
@@ -109,8 +110,10 @@ test('LINZ client builds WFS requests and parses features with an injected fetch
   const linz = createLinz({ apiKey: 'k', fetchImpl })
   const r = await linz.findAddress('12 Example Street, Takapuna')
   assert.equal(r.candidates.length, 1)
-  assert.match(urls[0], /data\.linz\.govt\.nz\/services;key=k\/wfs/)
-  assert.match(decodeURIComponent(urls[0]).replace(/\+/g, ' '), /address_number=12 AND road_name ILIKE 'Example Street%'/)
+  const getFeature = urls.find((u) => u.includes('GetFeature'))
+  assert.match(urls[0], /DescribeFeatureType/, 'field names are discovered before the first search')
+  assert.match(getFeature, /data\.linz\.govt\.nz\/services;key=k\/wfs/)
+  assert.match(decodeURIComponent(getFeature).replace(/\+/g, ' '), /address_number=12 AND full_road_name ILIKE 'Example Street%'/, 'uses the field the layer actually has')
   assert.equal(await linz.elevation('106411', LAT, LNG), 26.4)
   assert.ok(!urls.some((u) => /google/i.test(u)), 'no Google endpoints')
 })
