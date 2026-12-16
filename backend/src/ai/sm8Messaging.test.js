@@ -95,3 +95,17 @@ test('helpers', () => {
   assert.equal(jobUuidFromUrl('nope'), null)
   assert.equal(fill('Hi {first_name}, {missing}', { first_name: 'Jo' }), 'Hi Jo, {missing}')
 })
+
+test('router workaround: with no ServiceM8 send permission, a job email replies to the customer\'s ServiceM8-forwarded email', async () => {
+  const sent = []
+  const relay = { address: 'messaging-service@post.servicem8.com', threadId: 'th-9', messageId: '<abc@sm8>', references: '<root@sm8> <abc@sm8>', subject: 'Re: NZ Nova Exterior Quote #683' }
+  const outbound = { send: async (msg) => { sent.push(msg); return { id: 'g2', threadId: 'th-9' } }, findServiceM8Relay: async (b, q) => (q.customerEmail === 'oliver@example.com' ? relay : null) }
+  const { m, calls } = harness({ authMode: 'api_key', scope: null })
+  const router = createEmailRouter({ messaging: m, outbound })
+  const r = await router.send({ businessId: 'b', to: 'oliver@example.com', subject: 'Your quote', bodyText: 'Hi Oliver', jobUuid: JOB, jobNumber: 683, idempotencyKey: 'x1' })
+  assert.equal(r.via, 'servicem8_relay')
+  assert.deepEqual({ to: sent[0].to, relayTo: sent[0].relayTo, threadId: sent[0].threadId, inReplyTo: sent[0].inReplyTo, subject: sent[0].subject }, { to: 'oliver@example.com', relayTo: relay.address, threadId: 'th-9', inReplyTo: '<abc@sm8>', subject: 'Re: NZ Nova Exterior Quote #683' })
+  assert.equal(calls.filter((c) => c.path === '/note.json').length, 0, 'ServiceM8 records it; no duplicate note')
+  const plain = await router.send({ businessId: 'b', to: 'new@example.com', subject: 's', bodyText: 'x', jobUuid: JOB, idempotencyKey: 'x2' })
+  assert.equal(plain.via, 'gmail'); assert.equal(plain.diaryCopy, true)
+})

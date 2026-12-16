@@ -421,7 +421,7 @@
           if (!final.to || !final.bodyText.trim()) throw Error('Add a recipient and a message first')
           // The server sends it: through ServiceM8 on the job when the connection may send, else Gmail with a copy on the job.
           const sent = await post(`/api/ai/approvals/${item.id}/send`, {})
-          notify(sent?.via === 'servicem8' ? 'Sent through ServiceM8 (on the job diary)' : sent?.diaryCopy ? 'Sent from Gmail, with a copy on the ServiceM8 job. Reconnect ServiceM8 to send from it.' : 'Email sent from Gmail')
+          notify(sent?.via === 'servicem8' ? 'Sent through ServiceM8 (on the job diary)' : sent?.via === 'servicem8_relay' ? 'Sent as a reply in the customer\'s ServiceM8 thread (it lands on the job diary)' : sent?.diaryCopy ? 'Sent from Gmail, with a copy on the ServiceM8 job. Reconnect ServiceM8 to send from it.' : 'Email sent from Gmail')
         } else notify(item.kind === 'customer_reply' ? 'Marked as answered' : 'Approved')
       } catch (e) { notify(e.message); busy(false) }
       render()

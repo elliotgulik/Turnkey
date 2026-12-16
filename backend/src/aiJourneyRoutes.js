@@ -147,10 +147,10 @@ export function installJourneyRoutes(app, h) {
     const jobUuid = p.servicem8?.jobUuid || p.command?.jobUuid || p.jobUuid || null
     const stamp = new Date(now()).toISOString()
     try {
-      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, idempotencyKey: `approval:${item.id}` })
+      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
       await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null } }).eq('id', item.id).eq('business_id', req.businessId))
       await log(req.businessId, { automation: item.automation, stage: 'email_sent', outcome: 'success', approval_id: item.id, customer_id: item.customer_id, email_id: item.email_id, actor: req.userId, summary: `${item.title} — sent after approval ${r?.via === 'servicem8' ? 'through ServiceM8' : 'from Gmail'}`.slice(0, 300), detail: { via: r?.via || 'gmail', jobUuid, responseMinutes: Math.round((now() - Date.parse(item.created_at)) / 60000) } })
-      return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null }
+      return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, relay: r?.relay || null, servicem8Reason: r?.servicem8Reason || null }
     } catch (e) {
       await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid } }).eq('id', item.id).eq('business_id', req.businessId)
       throw fail(`Approved, but the email did not go: ${e.message}`, 502)

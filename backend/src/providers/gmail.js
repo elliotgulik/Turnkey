@@ -95,6 +95,16 @@ export async function listMessageIds(accessToken, { afterUnix } = {}) {
   return [...ids];
 }
 
+/** Message ids matching a Gmail search query, newest first (one page). */
+export async function searchMessageIds(accessToken, q, max = 20) {
+  const params = new URLSearchParams({ maxResults: String(Math.min(100, max)), q })
+  const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(20000) })
+  if (res.status === 401) { const error = Error('Gmail auth expired'); error.code = 'AUTH_EXPIRED'; throw error }
+  if (!res.ok) throw Error('Gmail search failed')
+  const data = await res.json()
+  return (data.messages || []).map((m) => m.id).filter(Boolean)
+}
+
 export async function getMessage(accessToken, id) {
   const res = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`, {
     signal: AbortSignal.timeout(20000),
@@ -108,6 +118,7 @@ export async function getMessage(accessToken, id) {
     id: msg.id, threadId: msg.threadId, snippet: msg.snippet,
     from: headerVal(headers, 'From'), to: headerVal(headers, 'To'),
     subject: headerVal(headers, 'Subject'), messageId: headerVal(headers, 'Message-ID'),
+    replyTo: headerVal(headers, 'Reply-To'), references: headerVal(headers, 'References'),
     date: headerVal(headers, 'Date'), bodyHtml: html, bodyText: text,
     isSentByUs: (msg.labelIds || []).includes('SENT')
   }

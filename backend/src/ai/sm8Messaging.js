@@ -181,6 +181,16 @@ export function createEmailRouter({ messaging, outbound }) {
     const caps = messaging ? await messaging.capabilities(m.businessId) : { email: false }
     if (caps.email) return messaging.sendEmail(m.businessId, m)
     if (!outbound) throw Object.assign(new Error(caps.reason || 'No way to send email'), { code: 'EMAIL_NOT_CONNECTED' })
+    // Workaround while ServiceM8 refuses API sends: reply to the customer's ServiceM8-forwarded email.
+    // ServiceM8's Two Way Email then puts the reply on the job diary and sends it to the customer from ServiceM8.
+    if (m.jobUuid && outbound.findServiceM8Relay) {
+      const relay = await outbound.findServiceM8Relay(m.businessId, { customerEmail: m.to, jobNumber: m.jobNumber || null }).catch(() => null)
+      if (relay) {
+        const subject = /^re:/i.test(relay.subject || '') ? relay.subject : `Re: ${relay.subject || m.subject}`
+        const r = await outbound.send({ ...m, subject, relayTo: relay.address, threadId: relay.threadId, inReplyTo: relay.messageId, references: relay.references })
+        return { ...r, via: 'servicem8_relay', relay: relay.address, servicem8Reason: caps.reason || null }
+      }
+    }
     const r = await outbound.send(m)
     let diary = false
     if (m.jobUuid && messaging && !r.duplicate) diary = await messaging.diaryCopy(m.businessId, m.jobUuid, `Emailed ${m.to} from Gmail (ServiceM8 cannot send for TurnKey yet: ${caps.reason || 'not connected'}).\nSubject: ${m.subject}\n\n${m.bodyText}`)
