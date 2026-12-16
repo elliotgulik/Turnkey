@@ -121,10 +121,18 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return [...found.values()]
   }
 
+  /** ServiceM8's Quote PDF for the job, saved to its diary: { bytes, attachmentUuid, filename }. */
+  async function quoteDocument(businessId, jobUuid, jobNumber) {
+    let bytes = null
+    const uuid = await quotePdf(businessId, jobUuid, jobNumber, (b) => { bytes = b })
+    return { bytes, attachmentUuid: uuid, filename: `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf') }
+  }
+
   /** ServiceM8's own Quote PDF for the job, saved to its diary; returns the attachment uuid. */
-  async function quotePdf(businessId, jobUuid, jobNumber) {
+  async function quotePdf(businessId, jobUuid, jobNumber, onBytes = null) {
     const { bytes } = await request(businessId, '/platform_produce_document', { method: 'POST', base: PLATFORM, raw: true, body: { objectType: 'Job', objectUUID: jobUuid, templateType: 'Quote', outputFormat: 'pdf' } })
     if (!bytes?.byteLength) throw new Error('ServiceM8 returned an empty quote PDF')
+    if (onBytes) onBytes(bytes)
     const filename = `NZ Nova Exterior Quote #${jobNumber || ''}.pdf`.replace('#.pdf', '.pdf')
     const form = new FormData()
     for (const [k, v] of Object.entries({ related_object: 'job', related_object_uuid: jobUuid, attachment_name: filename, attachment_source: 'QUOTE', file_type: '.pdf' })) form.set(k, v)
@@ -168,7 +176,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: String(text).slice(0, 4000) } }).then(() => true).catch(() => false)
   }
 
-  return { capabilities, sendEmail, sendQuote, quotePdf, quoteDocuments, diaryCopy }
+  return { capabilities, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**
