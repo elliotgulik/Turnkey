@@ -179,7 +179,7 @@ test('prompt box with Claude: an unrecognised request is read into an intent, an
   const ai = { enabled: () => true, readCommand: async (p) => { reads.push(p); return { intent: 'move_booking', from: '2026-12-17', to: '2026-12-18', day: null, horizonDays: null, note: 'apologise, the forecast is awful', needs: null } }, adapt: async (p) => { adapts.push(p); return { subject: p.reference.subject, body: `Hi ${p.customerFirstName}, sorry about this, the forecast is awful for Thursday. ${p.reference.body.split('\n').slice(-2).join(' ')}`, needsHuman: false } } }
   const events = [booking({ id: 1, name: 'Ana Smith', date: '2026-12-17', job: 'job-1', activity: 'act-1' }), booking({ id: 2, name: 'Ben Jones', date: '2026-12-17', start: '13:00', end: '16:00', job: 'job-2', activity: 'act-2' })]
   const { r } = runner({ events, ai, staff: [{ staff_key: 'servicem8:s1', display_name: 'Luca', unavailable_days: [] }] })
-  const out = await r.run('biz', "Thursday looks awful, shunt everyone to the next day and say sorry about it")
+  const out = await r.run('biz', "Thursday's weather looks awful, move everyone to Friday and say sorry about it")
   assert.equal(out.intent, 'move_booking'); assert.equal(out.readBy, 'claude')
   assert.ok(reads[0].help.length && /2026-12-16/.test(reads[0].today))
   assert.ok(out.proposals.length >= 1, 'move asks drafted')

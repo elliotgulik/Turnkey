@@ -355,10 +355,10 @@ export function createCommandRunner({ db, now = () => Date.now(), weatherFor, re
   }
 
   /** Read and answer one request. Never sends anything. */
-  /** Fixed rules first; when they cannot read the request and Claude is on, Claude maps it to the same intents. */
+  /** Claude reads the request when it is on (it also catches an instruction about wording); the fixed rules otherwise, and whenever Claude cannot place it. */
   async function read(businessId, text) {
     let p = parseCommand(text, { today: today() })
-    if ((p.intent === 'unknown' || p.needs) && ai?.enabled?.('triage') && ai.readCommand) {
+    if (p.intent !== 'help' && ai?.enabled?.('triage') && ai.readCommand) {
       try {
         const t = today()
         const r = await ai.readCommand({ text, today: t, weekday: nzWeekday(t), help: HELP })
