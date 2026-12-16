@@ -31,7 +31,7 @@
   const MODE_LABEL = { draft: 'Draft only', assisted: 'Assisted', autonomous: 'Autonomous' }
   // Work TurnKey or ServiceM8 already does: Radar reads it rather than duplicating it.
   const EXISTING = { quote_followups: 'ServiceM8 already sends quote follow-ups (4 emails over 14 days). Leave this off so customers don\'t get duplicates.', property_measurement: 'Measurements come from the TurnKey Google Earth extension and the measure page.', schedule_optimisation: 'Uses the Post Office weather planning forecast and thresholds.' }
-  const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation' }
+  const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation', customer_reply: 'Customer reply to answer' }
   const state = { tab: 'overview', range: 30, loaded: false }
   const panels = new Map()
   const TAB_INFO = {
@@ -363,7 +363,7 @@
           : approvalPreview(p, i.kind === 'quote' && i.status === 'pending')}
       </div>
       ${i.status === 'pending' ? `<div class="ai-row-controls">
-        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? (p.delivery === 'email' ? 'Send quote' : 'Send via ServiceM8') : 'Approve'}</button>
+        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? (p.delivery === 'email' ? 'Send quote' : 'Send via ServiceM8') : i.kind === 'customer_reply' ? "Done, I've replied" : 'Approve'}</button>
         <button class="btn" data-d="reject">Reject</button>
         ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
       </div>` : ''}
@@ -372,7 +372,7 @@
   // A generated quote: itemised lines with what each was measured from, every assumption
   // Radar made, and (while pending) editable prices. Staff read it, fix anything, press Send.
   function approvalPreview(p, editable = false) {
-    if (p?.servicem8?.jobNumber && p.approvalKind === 'customer_reply') return `<p class="ai-approval-address">ServiceM8 job #${esc(p.servicem8.jobNumber)} · from ${esc(p.from || '')}</p><pre class="ai-prompt-pre">${esc(p.text || '')}</pre><p class="ai-muted">Call them rather than emailing. Reject this item once you have.</p>`
+    if (p?.servicem8?.jobNumber && p.approvalKind === 'customer_reply') return `<p class="ai-approval-address">ServiceM8 job #${esc(p.servicem8.jobNumber)} · from ${esc(p.from || '')}</p><pre class="ai-prompt-pre">${esc(p.text || '')}</pre><p class="ai-muted">${p.servicem8.kind === 'hot_lead' ? 'Call them rather than emailing.' : 'Answer this one yourself from the ServiceM8 job (Radar never guesses at prices or scope).'} Mark it done once you have.</p>`
     const q = p.quote || {}, lines = q.lines || []
     const total = q.totalInclGst ?? q.customerTotalInclGst
     const storeys = p.storeys ? `${p.storeys.value} storey${p.storeys.value === 1 ? '' : 's'}${p.storeys.status === 'estimated' || p.storeys.status === 'inferred' ? ' (assumed)' : p.storeys.status === 'customer_reported' ? ' (customer said)' : ''}` : ''
@@ -424,7 +424,7 @@
             await post(`/api/ai/approvals/${item.id}/executed`, { ok: false, error: e.message }).catch(() => {})
             throw e
           }
-        } else notify('Approved')
+        } else notify(item.kind === 'customer_reply' ? 'Marked as answered' : 'Approved')
       } catch (e) { notify(e.message); busy(false) }
       render()
     })
