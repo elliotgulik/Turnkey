@@ -36,6 +36,7 @@ function harness({ authMode = 'oauth', scope = 'read_jobs publish_email' } = {})
     if (path === '/attachment.json') return { recordUuid: '11111111-2222-3333-4444-555555555555', data: {} }
     if (path.startsWith('/attachment.json?')) return { data: /Guide/.test(decodeURIComponent(path)) ? [{ uuid: '22222222-2222-3333-4444-555555555555' }] : /TERMS  CONDITIONS/.test(decodeURIComponent(path)) ? [{ uuid: '33333333-2222-3333-4444-555555555555' }] : [] }
     if (path === `/job/${JOB}.json` && !opts.method) return { data: { uuid: JOB, active: 1, generated_job_id: 683, job_address: '1 Kearns Drive, Hobsonville', total_invoice_amount: '603.00' } }
+    if (path === '/queue.json') return { data: [{ uuid: 'q-pending', name: 'Pending Quotes', default_timeframe: '14' }] }
     if (path.startsWith('/jobcontact.json')) return { data: [{ type: 'JOB', first: 'Oliver', email: 'oliver@example.com' }] }
     return { data: {} }
   }
@@ -133,4 +134,13 @@ test('the quote PDF is uploaded in two steps: attachment record, then the file b
   assert.equal(rec.opts.body.related_object_uuid, JOB); assert.ok(!(rec.opts.body instanceof FormData))
   const file = h.calls.find((c) => c.path === '/Attachment/11111111-2222-3333-4444-555555555555.file')
   assert.ok(file.opts.body instanceof Uint8Array); assert.equal(file.opts.body.length, 4)
+})
+
+test('after a quote is sent it goes into Pending Quotes for the queue timeframe', async () => {
+  const h = harness()
+  const r = await h.m.queueForFollowUp('b', JOB, 'Pending Quotes')
+  assert.equal(r.ok, true); assert.equal(r.queue, 'Pending Quotes')
+  const set = h.calls.find((c) => c.path === `/job/${JOB}.json` && c.opts.body?.queue_uuid)
+  assert.equal(set.opts.body.queue_uuid, 'q-pending'); assert.match(set.opts.body.queue_expiry_date, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  assert.equal((await h.m.queueForFollowUp('b', JOB, 'Nope')).ok, false)
 })

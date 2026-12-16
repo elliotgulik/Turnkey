@@ -175,7 +175,19 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: q.bodyText || fill(cfg.bodyText, vars), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
     // Mirror the Send Quote button's flag so ServiceM8's quote follow-ups treat the quote as sent. Best effort: the email is what matters.
     const flagged = await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '1' } }).then(() => true).catch(() => false)
-    return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged }
+    const queued = await queueForFollowUp(businessId, q.jobUuid, cfg.followUpQueue || 'Pending Quotes').catch((e) => ({ ok: false, error: String(e.message).slice(0, 200) }))
+    return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged, queued }
+  }
+
+  /** Put a sent quote in the follow-up queue (Pending Quotes) for the queue's own timeframe, as staff do after Send Quote. */
+  async function queueForFollowUp(businessId, jobUuid, name) {
+    const { data: queues } = await request(businessId, '/queue.json')
+    const qu = (Array.isArray(queues) ? queues : []).find((x) => String(x.name || '').trim().toLowerCase() === String(name).toLowerCase() && String(x.active ?? '1') !== '0')
+    if (!qu) return { ok: false, error: `No ServiceM8 queue named ${name}` }
+    const days = Number(qu.default_timeframe) > 0 ? Number(qu.default_timeframe) : 14
+    const expiry = new Date(now() + days * 86400000).toLocaleString('sv-SE', { timeZone: 'Pacific/Auckland' }).slice(0, 19)
+    await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body: { queue_uuid: qu.uuid, queue_expiry_date: expiry } })
+    return { ok: true, queue: qu.name, expires: expiry }
   }
 
   /** A copy of a message on the job diary, for sends ServiceM8 could not make itself. */
@@ -208,7 +220,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return out
   }
 
-  return { capabilities, probeEmail, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
+  return { capabilities, probeEmail, queueForFollowUp, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**
