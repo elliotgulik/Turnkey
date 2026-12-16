@@ -30,3 +30,41 @@ test('Duet registers every route at startup and authenticates crew corrections',
     automation.stop()
   }
 })
+
+test('overview attention clears resolved approvals while preserving historical failures', async () => {
+  const app = express()
+  const rows = [
+    {id:'pending',business_id:'nova',status:'pending'},
+    {id:'failed',business_id:'nova',status:'failed'},
+    ...['rejected','approved','edited','executed','regenerating'].map(status=>({id:status,business_id:'nova',status})),
+    {id:'other-business',business_id:'other',status:'failed'},
+  ]
+  const db = {from(table) {
+    const filters=[];let countOnly=false
+    const q={
+      select(_fields,options){countOnly=options?.head===true;return q},
+      eq(key,value){filters.push(r=>r[key]===value);return q},
+      gte(){return q},lt(){return q},not(){return q},range(){return q},
+      then(resolve,reject){
+        const data=table==='ai_approval_items'?rows.filter(r=>filters.every(f=>f(r))):table==='ai_activity_log'?Array.from({length:15},()=>({outcome:'failed',stage:'action_executed',created_at:'2026-12-15T00:00:00Z'})):[]
+        return Promise.resolve({data:countOnly?null:data,count:countOnly?data.length:null,error:null}).then(resolve,reject)
+      }
+    };return q
+  }}
+  const automation=installAiAutomation(app,{db,requireBusiness(){},startWorkers:false,now:()=>Date.parse('2026-12-16T00:00:00Z')})
+  try{
+    const route=app._router.stack.find(l=>l.route?.path==='/api/ai/overview').route
+    const handler=route.stack.at(-1).handle
+    const read=async()=>{
+      let result,status=200
+      await handler({businessId:'nova',query:{},path:'/api/ai/overview'},{status(v){status=v;return this},json(v){result=v}})
+      assert.equal(status,200);return result
+    }
+    assert.deepEqual((await read()).attention,{pendingApprovals:1,failures:1})
+    rows.find(r=>r.id==='pending').status='rejected'
+    rows.find(r=>r.id==='failed').status='executed'
+    assert.deepEqual((await read()).attention,{pendingApprovals:0,failures:0},'handled items disappear despite 15 old failure logs')
+    rows.push({id:'new',business_id:'nova',status:'pending'})
+    assert.deepEqual((await read()).attention,{pendingApprovals:1,failures:0},'new unresolved work still appears')
+  }finally{automation.stop()}
+})
