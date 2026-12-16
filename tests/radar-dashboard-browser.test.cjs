@@ -29,6 +29,41 @@ async function mount(page){
  await page.addScriptTag({content:source('ai-dashboard.js')})
  await page.evaluate(()=>TK_AI_DASHBOARD.render())
 }
+test('phone quote reviews fit narrow screens and keep prices and actions usable',async()=>{
+ const browser=await chromium.launch({headless:true})
+ try{
+  const page=await browser.newPage({viewport:{width:320,height:740}})
+  await mount(page)
+  await page.evaluate(()=>{
+   const original=TK_SALES_PLATFORM.request
+   TK_SALES_PLATFORM.request=(path,options={})=>path.startsWith('/api/ai/approvals')&&!options.method?Promise.resolve({items:[{
+    id:'mobile-quote',kind:'quote',status:'pending',title:'House wash and exterior windows for a long customer name',
+    created_at:'2026-12-16T01:00:00Z',payload:{to:'long.customer.address@example.test',address:'106 Example Street, An Extra Long Auckland Suburb, Auckland',
+     quote:{totalInclGst:1580,lines:[{service:'house_wash',quantity:125,unit:'m',status:'estimated',priceInclGst:1200},{service:'windows',quantity:48,unit:'panes',priceInclGst:380}]}}
+   }]}):original(path,options)
+  })
+  await page.getByRole('tab',{name:'Approvals',exact:true}).click()
+  await page.locator('.ai-price').first().waitFor()
+  for(const width of [320,390,430]){
+   await page.setViewportSize({width,height:844})
+   const layout=await page.evaluate(()=>({
+    fits:document.documentElement.scrollWidth<=innerWidth,
+    controls:[...document.querySelectorAll('.ai-price,.ai-approval>.ai-row-controls .btn')].map(el=>{
+     const r=el.getBoundingClientRect();return {height:r.height,left:r.left,right:r.right,font:parseFloat(getComputedStyle(el).fontSize)}
+    })
+   }))
+   assert.equal(layout.fits,true,`quote fits ${width}px phone`)
+   for(const control of layout.controls){
+    assert.ok(control.height>=44,'touch targets are at least 44px high')
+    assert.ok(control.left>=0&&control.right<=width,'price and action fit the screen')
+   }
+   assert.ok(layout.controls.slice(0,2).every(c=>c.font>=16),'editing does not trigger iOS input zoom')
+  }
+  await page.locator('.ai-price').first().fill('1000')
+  assert.match(await page.locator('[data-total]').innerText(),/1,380\.00/,'editing still recalculates the quote total')
+  assert.equal(await page.getByRole('button',{name:'Send via ServiceM8',exact:true}).isEnabled(),true)
+ }finally{await browser.close()}
+})
 test('Radar reuses panels, preserves edits, isolates account state and loads independent reads together',async()=>{
  const browser=await chromium.launch({headless:true})
  try{
