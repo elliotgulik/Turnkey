@@ -250,7 +250,7 @@
       <div class="ai-review-summary">
         <div><h3>${pending ? `${pending} ${pending === 1 ? 'item is' : 'items are'} ready for your review` : 'Your review inbox is clear'}</h3>
           <p>${pending ? 'Check the details, make any changes and approve when you’re happy.' : 'Quotes, replies and booking requests that need you will appear here.'}</p>
-          ${o.attention.failures ? `<p class="ai-alert">${o.attention.failures} failed ${o.attention.failures === 1 ? 'action needs' : 'actions need'} a look in this period.</p>` : ''}</div>
+          ${o.attention.failures ? `<p class="ai-alert">${o.attention.failures} failed ${o.attention.failures === 1 ? 'action needs' : 'actions need'} your review.</p>` : ''}</div>
         <button class="btn btn-primary" data-ai-go="approvals">${pending ? 'Review approvals' : 'Open approvals'}</button>
       </div>
       <div class="ai-toolbar ai-period"><label>Show <select id="ai-range">${[7,30,90,365].map(d => `<option value="${d}" ${d === state.range ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></label></div>

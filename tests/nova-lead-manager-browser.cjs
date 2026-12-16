@@ -236,9 +236,9 @@ const assert = require('node:assert/strict');
       assert.equal(await leads.locator('.nlm-new:visible').count(),0);
       if(width<760){
         const nav=page.locator('#bottom-nav');
-        assert.deepEqual(await nav.locator('button').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label'))),['Leads','Pipeline','Calendar','Inbox','More']);
+        assert.deepEqual(await nav.locator('button').evaluateAll(els=>els.map(el=>el.getAttribute('aria-label'))),['Today','Leads','Pipeline','Calendar','Radar AI','More']);
         assert.equal(await nav.getAttribute('aria-label'),'Main navigation');
-        for(const view of ['pipeline','calendar','inbox','leads']){
+        for(const view of ['pipeline','calendar','ai','leads']){
           await nav.locator(`[data-view="${view}"]`).click();
           assert.equal(await page.locator('#view-'+view).evaluate(el=>el.classList.contains('active')),true);
           assert.equal(await nav.locator(`[data-view="${view}"]`).getAttribute('aria-current'),'page');

@@ -353,8 +353,14 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     const prevFrom = from - (to - from)
     const acts = await pageAll(() => db.from('ai_activity_log').select('automation,stage,outcome,created_at,detail').eq('business_id', req.businessId).gte('created_at', new Date(prevFrom).toISOString()).lt('created_at', new Date(to).toISOString()))
     const preds = await pageAll(() => db.from('ml_predictions').select('model_kind,error_pct,error_minutes,prediction,actual,resolved_at').eq('business_id', req.businessId).not('resolved_at', 'is', null).gte('resolved_at', new Date(prevFrom).toISOString()).lt('resolved_at', new Date(to).toISOString()))
-    const pending = await unwrap(db.from('ai_approval_items').select('id', { count: 'exact', head: true }).eq('business_id', req.businessId).eq('status', 'pending'))
-    const failedRecent = acts.filter((a) => a.outcome === 'failed' && Date.parse(a.created_at) >= from).length
+    // Attention describes work still outstanding, not failures in the activity
+    // history. Handling an approval must clear it even when its old log remains.
+    const attentionCounts = await Promise.all(['pending', 'failed'].map(status =>
+      db.from('ai_approval_items').select('id', { count: 'exact', head: true })
+        .eq('business_id', req.businessId).eq('status', status)))
+    for (const result of attentionCounts) if (result.error) throw result.error
+    const pending = attentionCounts[0].count ?? 0
+    const unresolvedFailures = attentionCounts[1].count ?? 0
     const period = (lo, hi) => {
       const a = acts.filter((x) => { const t = Date.parse(x.created_at); return t >= lo && t < hi })
       const p = preds.filter((x) => { const t = Date.parse(x.resolved_at); return t >= lo && t < hi })
@@ -392,7 +398,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       const c = current[k], p = previous[k]
       return [k, Number.isFinite(c) && Number.isFinite(p) && p !== 0 ? Math.round(((c - p) / Math.abs(p)) * 1000) / 10 : null]
     }))
-    return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), current, previous, change, attention: { pendingApprovals: pending?.length ?? 0, failures: failedRecent }, notes: { adminHoursSaved: 'Estimate: minutes per automated action (email 6, quote 15, booking 10).', margin: 'Actual margin needs recorded job costs; shown only where they exist.' } }
+    return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), current, previous, change, attention: { pendingApprovals: pending, failures: unresolvedFailures }, notes: { adminHoursSaved: 'Estimate: minutes per automated action (email 6, quote 15, booking 10).', margin: 'Actual margin needs recorded job costs; shown only where they exist.' } }
   }))
 
   // ---------- ML: import, summary, train, promote ----------

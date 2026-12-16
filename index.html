@@ -1429,6 +1429,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <div class="sidebar-label">Workspace</div>
         <button data-view="dashboard" class="active"><span class="nav-ico" data-icon="dashboard"></span>Dashboard</button>
         <button data-view="leads" class="lead-manager-nav" aria-label="Leads Manager"><span class="nav-ico" data-icon="leads"></span><span>Leads Manager</span><span class="count" id="cnt-leads">0</span></button>
+        <button data-view="ai"><span class="nav-ico" data-icon="ai"></span>Radar AI</button>
         <button data-view="pipeline"><span class="nav-ico" data-icon="pipeline"></span>Pipeline</button>
         <button data-sale-action="quote-home"><span class="nav-ico" data-icon="pricing"></span>Quote builder</button>
         <button data-view="customers"><span class="nav-ico" data-icon="customers"></span>Customers</button>
@@ -1441,7 +1442,6 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <button data-view="goals"><span class="nav-ico" data-icon="goals"></span>Goals</button>
         <button onclick="openConnections()"><span class="nav-ico" data-icon="settings"></span>Connections</button>
         <button data-view="pricing"><span class="nav-ico" data-icon="pricing"></span>Pricing &amp; costs</button>
-        <button data-view="ai"><span class="nav-ico" data-icon="goals"></span>Radar AI</button>
         <button onclick="TK_JOB_WORK.openCalendar()"><span class="nav-ico" data-icon="calendar"></span>Work hours</button>
         <button onclick="TK_JOB_WORK.openEquipment()"><span class="nav-ico" data-icon="jobsflow"></span>Equipment &amp; service</button>
         <button onclick="openImportWizard()"><span class="nav-ico" data-icon="customers"></span>Import records</button>
@@ -1845,6 +1845,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 // instead, consistent with "clean status badges, subtle indicators" rather
 // than a second icon system to maintain.
 const NAV_ICONS={
+  ai:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6-6M12 7a5 5 0 1 0 5 5"/><circle cx="8" cy="15" r="1" fill="currentColor"/></svg>',
   sales:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
   dashboard:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>',
   pipeline:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="16" y2="12"/><line x1="4" y1="18" x2="12" y2="18"/></svg>',
@@ -8407,6 +8408,7 @@ function openMoreSheet(){
   // behind !isTech the way the owner/manager-only rows below are.
   document.getElementById('more-body').innerHTML=`
     <div class="more-group-label">Overview</div>
+    ${!isTech?row('Radar AI',"switchView('ai')"):''}
     ${!isTech?row('Dashboard',"switchView('dashboard')"):''}
     ${!isTech?row('Analytics',"switchView('sales')"):''}
     ${row('Notifications',"openNotificationCentre()",false,notificationCentre.unread)}
@@ -9377,7 +9379,7 @@ function stopLastSeenHeartbeat(){
    Cosmetic tab-hiding only — same precedent as the Marketing/Accounting tabs
    already hidden for everyone ("code intact, just hidden"). Actual data
    access is governed by RLS regardless of what's shown in the nav. */
-const TECH_HIDDEN_VIEWS=['pipeline','leads','customers','pricing','dashboard','goals','sales'];
+const TECH_HIDDEN_VIEWS=['pipeline','leads','customers','pricing','dashboard','goals','sales','ai'];
 function applyRoleVisibility(){
   const hide=currentUserRole==='technician';
   TECH_HIDDEN_VIEWS.forEach(v=>{
@@ -11260,7 +11262,7 @@ async function retryPendingPhotos(){
 <script src="workspace-controls.js?v=20261019a"></script>
 <script src="settings-experience.js?v=20261103a"></script>
 <script src="workspace-experience.js?v=20261019b"></script>
-<script src="nova-lead-manager.js?v=20261213-archive"></script>
+<script src="nova-lead-manager.js?v=20261216-radar-nav"></script>
 <script src="pricing-learning-ui.js?v=20261110customfixed1"></script>
 <script src="mobile-experience.js?v=20261102h"></script>
 <script src="workspace-help.js?v=20261102a"></script>
