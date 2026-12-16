@@ -99,6 +99,37 @@ export function installJourneyRoutes(app, h) {
     return { ok: true }
   }))
 
+  // ---------- the assistant's name ----------
+  app.get(`${base}/assistant`, ...guard, route(async (req) => {
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', req.businessId).maybeSingle())
+    return { signOff: await (deps.senderName ? deps.senderName(req.businessId) : 'Elliot'), assistant: biz?.pricing_config?.assistant || {} }
+  }))
+  /** Owner only: the name Radar signs customer emails with, and (optionally) a matching ServiceM8 staff record without a login. */
+  app.put(`${base}/assistant`, ...guard, route(async (req) => {
+    owner(req)
+    const name = String(req.body?.signOff || '').trim()
+    if (name && !/^[A-Za-z][A-Za-z' -]{0,39}$/.test(name)) throw fail('Use a plain first name for the sign-off')
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', req.businessId).maybeSingle())
+    const pc = biz?.pricing_config && typeof biz.pricing_config === 'object' ? biz.pricing_config : {}
+    const assistant = { ...(pc.assistant || {}), signOff: name || null, updatedAt: new Date(now()).toISOString(), updatedBy: req.userId }
+    let staff = null
+    if (name && req.body?.servicem8Staff && h.salesPlatform?.request) {
+      const q = encodeURIComponent(`first eq '${name.replace(/'/g, '')}' and active eq 1`).replace(/%24/g, '$')
+      const found = await h.salesPlatform.request(req.businessId, `/staff.json?$filter=${q}`).then((r) => (Array.isArray(r.data) ? r.data : [])).catch(() => [])
+      if (found[0]?.uuid) staff = { uuid: found[0].uuid, created: false }
+      else {
+        try {
+          const r = await h.salesPlatform.request(req.businessId, '/staff.json', { method: 'POST', body: { first: name, last: String(req.body?.lastName || 'Nova Exterior').slice(0, 40), job_title: 'Assistant (Radar)', active: 1 } })
+          staff = { uuid: r.recordUuid || r.data?.uuid || null, created: true }
+        } catch (e) { staff = { error: `ServiceM8 would not add the staff member: ${e.message}` } }
+      }
+      if (staff?.uuid) assistant.servicem8StaffUuid = staff.uuid
+    }
+    await unwrap(db.from('businesses').update({ pricing_config: { ...pc, assistant } }).eq('id', req.businessId))
+    await log(req.businessId, { automation: 'email_assistant', stage: 'settings', outcome: 'success', actor: req.userId, summary: `Radar now signs customer emails as ${name || 'the sender'}${staff?.created ? '; ServiceM8 staff member added' : ''}`.slice(0, 300) })
+    return { signOff: name || null, staff }
+  }))
+
   // ---------- sending through ServiceM8 ----------
   app.get(`${base}/servicem8/messaging`, ...guard, route(async (req) => {
     const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(req.businessId) : { email: false, sms: false, reason: 'ServiceM8 is not connected' }
