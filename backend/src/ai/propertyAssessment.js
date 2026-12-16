@@ -59,7 +59,8 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
     } else if (p.address) {
       let linzFound = linzOn ? await limit(() => linz.findAddress(p.address)).catch((e) => ({ candidates: [], parsed: null, error: String(e?.message || e).slice(0, 200) })) : null
       // The geocoder only runs when LINZ is not the source: unset, or failing (a bad key, an outage). LINZ answers are authoritative when present.
-      const linzUsable = linzFound && !linzFound.error
+      // ...or when LINZ answers but has no record of the address (new subdivisions, spelling), so a lead is not lost.
+      const linzUsable = linzFound && !linzFound.error && linzFound.candidates.length > 0
       const geoFound = !linzUsable && geocoder && p.hint?.lat == null ? await limit(() => geocoder.geocode(p.address)).catch(() => []) : null
       if (linzFound?.error) { providersTried.push(`linz_addresses:error (${linzFound.error.slice(0, 120)})`); console.warn('[assess] LINZ address lookup failed:', linzFound.error); linzFound = null }
       if (linzFound) {

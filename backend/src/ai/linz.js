@@ -53,16 +53,38 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     }
   }
 
+  /** Field names of a layer (DescribeFeatureType), cached per process. */
+  const fieldCache = new Map()
+  async function describe(layer) {
+    if (fieldCache.has(layer)) return fieldCache.get(layer)
+    const q = new URLSearchParams({ service: 'WFS', version: '2.0.0', request: 'DescribeFeatureType', typeNames: `${TYPE_PREFIX}layer-${layer}` })
+    const ctl = new AbortController()
+    const t = setTimeout(() => ctl.abort(), timeoutMs)
+    try {
+      const r = await fetchImpl(`https://data.linz.govt.nz/services;key=${encodeURIComponent(apiKey)}/wfs?${q}`, { headers: { accept: 'application/xml' }, signal: ctl.signal })
+      const body = await r.text()
+      if (!r.ok) throw new Error(`DescribeFeatureType failed (${r.status})`)
+      const fields = [...body.matchAll(/<(?:xsd:|xs:)?element[^>]*\bname="([A-Za-z0-9_]+)"/g)].map((m) => m[1]).filter((n) => !/^layer-/.test(n))
+      fieldCache.set(layer, fields)
+      return fields
+    } finally { clearTimeout(t) }
+  }
+
   /** Address search: returns candidate addresses with coordinates. */
   async function findAddress(text) {
     const parsed = parseNzAddress(text)
     if (!parsed) return { candidates: [], parsed: null }
     const esc = (s) => String(s).replace(/'/g, "''")
-    let filter = `address_number=${Number(parsed.number)} AND road_name ILIKE '${esc(parsed.road)}%'`
-    if (parsed.unit) filter = `unit_value='${esc(parsed.unit)}' AND ${filter}`
-    if (parsed.suburb) filter += ` AND (suburb_locality ILIKE '${esc(parsed.suburb)}%' OR town_city ILIKE '${esc(parsed.suburb)}%')`
+    // NZ Addresses (layer 123113) names the street "full_road_name"; the older NZ Street Address layer used "road_name".
+    const fields = await describe(layers.addresses).catch(() => [])
+    const pick = (...names) => names.find((n) => fields.includes(n)) || names[0]
+    const F = { number: pick('address_number'), road: pick('full_road_name', 'road_name'), unit: pick('unit_value'), suburb: pick('suburb_locality'), town: pick('town_city') }
+    const core = `${F.number}=${Number(parsed.number)} AND ${F.road} ILIKE '${esc(parsed.road)}%'`
+    let filter = core
+    if (parsed.unit) filter = `${F.unit}='${esc(parsed.unit)}' AND ${filter}`
+    if (parsed.suburb) filter += ` AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')`
     let fc = await wfs(layers.addresses, { cql_filter: filter, count: '10' })
-    if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: `address_number=${Number(parsed.number)} AND road_name ILIKE '${esc(parsed.road)}%'`, count: '10' })
+    if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: core, count: '10' })
     const candidates = (fc.features || []).map((f) => ({
       addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: f.properties.unit_value || null,
       suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
@@ -151,7 +173,7 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     } finally { clearTimeout(t) }
   }
 
-  return { configured, capabilities, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
+  return { configured, capabilities, describe, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
 }
 
 // ---------------- pure helpers ----------------
