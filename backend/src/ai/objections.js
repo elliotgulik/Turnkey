@@ -19,7 +19,7 @@ export const OBJECTIONS = Object.freeze([
   { key: 'others_cheaper', label: 'Another quote was cheaper',
     test: /\b(cheaper|lower|better) (quote|price|deal|offer)|\b(quote|quoted|price)d? .{0,30}\b(less|lower|cheaper)\b|\b(someone|another|other) (company|guy|mob|crew|business)? ?(quoted|offered|came in|can do it) .{0,20}(less|lower|cheaper|\$\d)|\$\d{2,4}\b.{0,30}\b(cheaper|less)\b/i },
   { key: 'other_quotes', label: 'Getting other quotes',
-    test: /\b(getting|get|got|gathering|waiting on|comparing|collecting|have) (a few |some |a couple of |three |two |other |more |several )?(other )?quotes\b|\bshop(ping)? around\b|\bcompare (prices|quotes)\b|\bother companies\b/i },
+    test: /\b(getting|get|got|gathering|waiting on|comparing|collecting|have) (a few |some |a couple of |three |two |other |more |several )?(other )?quotes\b|\bshop(ping)? around\b|\bcompare (prices|quotes)\b|\bother companies\b|\b(one|two|three) of (the|a few|several|our|my) quotes\b|\b(a few|several|other|multiple|couple of) quotes\b|\bquotes (from|off) (other|a few|some)\b/i },
   { key: 'do_it_for_less', label: 'Asked for a lower price',
     test: /\b(do it|do this|do that|come down|go lower|knock|take) .{0,20}\b(less|cheaper|lower|off|down)\b|\b(any|best|better|sharper|cheaper) (price|deal|discount|rate)\b|\bdiscount\b|\bround (it )?down\b|\bbudget of\b|\bmeet (me|us) (at|in the middle)/i },
   { key: 'expensive_service', label: 'The service feels like a lot for what it is',

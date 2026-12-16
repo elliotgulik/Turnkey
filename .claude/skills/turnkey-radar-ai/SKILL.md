@@ -151,6 +151,6 @@ Full notes: `docs/duet-ai/PROMPT_BOX.md`.
 - **Replies to ServiceM8 quotes** (`backend/src/ai/quoteReplies.js`, 16 Dec 2026). The worker
   reads ServiceM8's inbound job emails (`/email.json`) for jobs still at Quote: a decline marks
   the job Unsuccessful and drafts a thank-you; an acceptance drafts "we'll come back with days"
-  and raises a high-priority "book it" item; an objection gets Nova's reply; anything else a
-  short acknowledgement flagged for a person. Draft mode parks all replies in Approvals.
+  and raises a high-priority "book it" item; an objection gets Nova's reply; anything else goes to
+  Approvals as a question for a person to answer (no holding email). Draft mode parks all replies in Approvals.
   Needs migration `20261221090000_duet_quote_replies.sql`. `POST /api/ai/quote-replies/scan`.
