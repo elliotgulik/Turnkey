@@ -22,7 +22,7 @@ test('classifyQuoteReply: declines, acceptances, objections, questions and auto-
   assert.equal(c('Thanks, we are getting a couple of quotes first'), 'objection')
 })
 
-function harness({ jobStatus = 'Quote', gateAction = 'approve' } = {}) {
+function harness({ jobStatus = 'Quote', gateAction = 'approve', answerer = null } = {}) {
   const writes = [], sent = [], approvals = [], logs = [], rows = new Map()
   const emails = [
     { uuid: 'e-dec', related_object_uuid: 'job-1', related_object: 'job', direction: 'inbound', from_email: 'ana@example.com', subject: 'Re: NZ Nova Exterior Quote #730 for $524', message_text: "Thanks Elliot but we've gone with another company.", timestamp: '2026-12-16 10:00:00' },
@@ -49,7 +49,7 @@ function harness({ jobStatus = 'Quote', gateAction = 'approve' } = {}) {
     gate: async () => ({ action: gateAction, reasons: ['test'] }),
     enqueueApproval: async (b, item) => { approvals.push(item); return { id: 'a' + approvals.length } },
     senderName: async () => 'Elliot', log: async (b, e) => { logs.push(e) },
-    now: () => Date.parse('2026-12-16T13:00:00+13:00'),
+    now: () => Date.parse('2026-12-16T13:00:00+13:00'), answerer,
   })
   return { h, writes, sent, approvals, logs, rows }
 }
@@ -102,4 +102,16 @@ test('autonomous mode with live actions sends the reply itself and notes it on t
 
 test('templates: short, polite, Nova sign-off, nothing invented', () => {
   for (const [k, t] of Object.entries(QUOTE_REPLY_TEMPLATES)) { assert.match(t.body, /^Hi \{\{first_name\}\},/, k); assert.match(t.body, /\{\{sender\}\}$/, k); assert.ok(t.body.length < 400, k + ' is to the point'); assert.doesNotMatch(t.body, /\$\d/, k) }
+})
+
+test('with paid composing on, a question gets a drafted answer from the quote; an unanswerable one still goes to a person', async () => {
+  const answerer = { answer: async (b, { job, email }) => /back fence/.test(email.text) ? { body: 'Hi Dee,\n\nYes, the back fence is in the quote.\n\nCheers,\nElliot', subject: 'Re: q', needsHuman: false, model: 'test', facts: { quoted_lines: [], quote_total_incl_gst: 300, add_on_prices_incl_gst: 'none' } } : { body: '', needsHuman: true, needsHumanReason: 'availability is not in the facts', facts: {} } }
+  const { h, approvals } = harness({ answerer })
+  const out = await h.scan('biz')
+  const q = approvals.find((a) => a.idempotency_key === 'sm8reply:e-q')
+  assert.equal(q.kind, 'email_draft'); assert.match(q.title, /^Answer to #733 Test/); assert.match(q.payload.bodyText, /back fence is in the quote/); assert.equal(q.payload.draftedBy, 'test')
+  assert.equal(out.handled.find((x) => x.job === 733).action, 'answered:question')
+  const r = await h.handle('biz', { uuid: 'e-when', from_email: 'w@example.com', subject: 'Re: quote', message_text: 'Can you do it this Saturday morning?' }, { uuid: 'job-8', generated_job_id: 738, status: 'Quote', company_name: 'Wira' })
+  assert.equal(r.action, 'question'); assert.equal(r.status, 'approval')
+  const item = approvals.at(-1); assert.equal(item.kind, 'customer_reply'); assert.match(item.reason, /could not answer from the quote: availability/)
 })

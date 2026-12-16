@@ -75,7 +75,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
  * @param {() => number} [d.now]
  * @param {number} [d.lookbackDays]
  */
-export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3 }) {
+export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null }) {
   const sm8Wall = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` }
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
@@ -123,10 +123,20 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       await note(businessId, job.uuid, `Customer accepted the quote by email on ${sm8Wall(now())}. Book it and change the status to Work Order.`)
       action = 'accepted'
     } else {
-      // A question or anything else needs a real answer from a person. No holding email: the
-      // customer's own words go to Approvals as a "needs your answer" item.
       const esc = c.escalations || []
-      await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: esc.length ? 'high' : 'normal', confidence: 0.6, title: `${esc.length ? `Needs a person (${esc.join(', ')})` : c.kind === 'question' ? 'Customer question to answer' : 'Customer reply to answer'}: ${who}`, reason: c.kind === 'question' ? 'They asked something Radar must not guess at (price, scope or timing). Reply from the ServiceM8 job.' : 'Not a clear yes, no or objection. Read it and reply from the ServiceM8 job.', job_id: null, payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: stripQuoted(plainText(e.message_text || '')).slice(0, 2000), servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: c.kind } } })
+      const customerText = stripQuoted(plainText(e.message_text || '')).slice(0, 2000)
+      // With paid composing on, Claude answers from the quote's own facts; a draft the facts
+      // cannot support (or any figure not in them) goes to a person instead.
+      let drafted = null
+      if (answerer && !esc.length) {
+        try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
+      }
+      if (drafted && !drafted.needsHuman && drafted.body.trim()) {
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who} (${c.kind === 'question' ? 'question' : 'reply'})`, extra: { customerText, draftedBy: drafted.model || 'claude', factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst } } })
+        return { kind: c.kind, action: `answered:${c.kind}`, status }
+      }
+      // Otherwise a person answers. No holding email: the customer's own words go to Approvals.
+      await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: esc.length ? 'high' : 'normal', confidence: 0.6, title: `${esc.length ? `Needs a person (${esc.join(', ')})` : c.kind === 'question' ? 'Customer question to answer' : 'Customer reply to answer'}: ${who}`, reason: drafted?.needsHumanReason ? `Radar could not answer from the quote: ${drafted.needsHumanReason}` : c.kind === 'question' ? 'They asked something Radar must not guess at (price, scope or timing). Reply from the ServiceM8 job.' : 'Not a clear yes, no or objection. Read it and reply from the ServiceM8 job.', job_id: null, payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: customerText, servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: c.kind } } })
       action = c.kind; status = 'approval'
     }
     return { kind: c.kind, action, status }
