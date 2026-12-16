@@ -132,6 +132,13 @@ export function installJourneyRoutes(app, h) {
   }))
 
   // ---------- sending through ServiceM8 ----------
+  // Owner-only: one test email through ServiceM8 to the business's own address, to learn whether this connection can send.
+  app.post(`${base}/servicem8/messaging/test`, ...guard, route(async (req) => {
+    owner(req)
+    if (!deps.sm8Messaging) throw Object.assign(new Error('ServiceM8 messaging is not configured'), { status: 503 })
+    return deps.sm8Messaging.probeEmail(req.businessId, { to: String(req.body?.to || '').trim(), jobUuid: req.body?.jobUuid || null })
+  }))
+
   app.get(`${base}/servicem8/messaging`, ...guard, route(async (req) => {
     const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(req.businessId) : { email: false, sms: false, reason: 'ServiceM8 is not connected' }
     return { ...caps, emailVia: caps.email ? 'servicem8' : 'gmail' }

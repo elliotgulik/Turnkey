@@ -131,3 +131,13 @@ test('booking-form property details become customer-reported facts', () => {
   assert.deepEqual(factsFromPropertyDetails({ storeys: 'unsure', rear_lower_level: 'unsure' }), {})
   assert.equal(factsFromPropertyDetails({ storeys: 1, rearLowerLevel: false }).storeys, 'single storey on every side')
 })
+
+test('the lead form storey answer becomes a customer-reported storey fact', async () => {
+  const { storeysFromNotes } = await import('./journey.js')
+  assert.equal(storeysFromNotes('urgency: as_soon_as_possible\nhow_many_storeys_is_your_property?: two\nlist: Windows'), 'two')
+  assert.equal(storeysFromNotes('how_many_storeys_is_your_property?: one · Submitted via online quote tool'), 'one')
+  assert.equal(storeysFromNotes('how_many_storeys_is_your_property?: three_or_more'), 'three_plus')
+  assert.equal(storeysFromNotes('How many storeys? Split level'), null, 'no colon: not the form field')
+  assert.equal(storeysFromNotes('residential_or_commercial: residential'), null)
+  assert.equal(factsFromPropertyDetails({ storeys: storeysFromNotes('how_many_storeys_is_your_property?: two') }).storeys, 'two storey on every side')
+})

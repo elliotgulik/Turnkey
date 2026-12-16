@@ -33,6 +33,21 @@ const REQUIRED_FOR_QUOTE = ['property_address', 'services']
 export function hasStreetAddress(a) { return /\d/.test(String(a || '')) }
 const STOREY_QUESTION = 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.'
 const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
+/**
+ * The storey answer from a lead form's notes, e.g. Meta's "how_many_storeys_is_your_property?: two".
+ * Returns a propertyDetails-style value ('one' | 'two' | 'three_plus' | 'split') or null.
+ */
+export function storeysFromNotes(notes) {
+  const m = String(notes || '').match(/(?:how[_ ]many[_ ])?stor(?:e)?ys?[^:\n]{0,40}\?*\s*:\s*([^\n·]+)/i)
+  if (!m) return null
+  const v = m[1].trim().toLowerCase().replace(/[_-]+/g, ' ')
+  if (/split/.test(v)) return 'split'
+  if (/^(3|three|3\+|three plus|three or more|more)/.test(v)) return 'three_plus'
+  if (/^(2|two|double)/.test(v)) return 'two'
+  if (/^(1|one|single)/.test(v)) return 'one'
+  return null
+}
+
 /** Structured property details from the booking form or clarification form become customer-reported facts. */
 export function factsFromPropertyDetails(pd = {}) {
   const f = {}
@@ -282,6 +297,7 @@ export function createJourneyEngine(deps) {
     if (lead.notes && !f.special_instructions) f.special_instructions = lead.notes
     if (lead.requested?.length) data(j).requested = uniq([...(data(j).requested || []), ...lead.requested])
     for (const [k, v] of Object.entries(factsFromPropertyDetails(lead.propertyDetails))) if (f[k] == null) f[k] = v
+    if (f.storeys == null) { const st = storeysFromNotes(lead.notes || f.special_instructions); if (st) Object.assign(f, factsFromPropertyDetails({ storeys: st })) }
     data(j).lead = { ...(data(j).lead || {}), jobId: lead.id || null, eventId: lead.leadEventId || null, source: lead.source || null }
     data(j).metrics = { ...(data(j).metrics || {}), leadSavedAt: lead.leadSavedAt || lead.submittedAt || null, processingStartedAt: lead.processingStartedAt || iso() }
     data(j).lastTriage = { category: 'quote_request', confidence: 1, summary: `Lead asked for ${(lead.requested || []).join(', ') || 'unspecified services'}`, escalations: [], at: iso() }
