@@ -16,7 +16,7 @@ import { configuredEstimate } from './ai/sharedEngines.js'
 import { readiness, LOCKED_ESCALATIONS, FORCED_ESCALATIONS, DEFAULT_RULES } from './ai/automationPolicy.js'
 import { compareOutcome } from './ai/durationModel.js'
 import { durationRecordsFromWorkLogs } from './ai/historicalImport.js'
-import { SERVICE_TOLERANCE_PCT } from './ai/propertyAssessment.js'
+import { SERVICE_TOLERANCE_PCT, estimateUnknowns, quantityFor } from './ai/propertyAssessment.js'
 import { createValidation } from './ai/validation.js'
 import { leadFromJob, isNewLeadJob, verifyWebhookSecret } from './ai/leadIntake.js'
 import { applyQuoteChange } from './ai/quoteChanges.js'
@@ -323,11 +323,20 @@ export function installJourneyRoutes(app, h) {
     const hint = Number.isFinite(Number(req.body?.hint?.lat)) && Number.isFinite(Number(req.body?.hint?.lng)) ? { lat: Number(req.body.hint.lat), lng: Number(req.body.hint.lng) } : undefined
     const a = await deps.assessor.run({ businessId: req.businessId, address, requested, customerAnswers: answers, hint })
     if (!req.body?.quote) return a
+    // As for a live lead: anything the imagery could not measure is estimated and labelled, so every
+    // requested service gets a line. Pass estimate:false to see only what was measured.
+    let estimated = []
+    if (req.body?.estimate !== false && requested.some((s) => a.quantities?.[s]?.quantity == null || a.quantities?.[s]?.status === 'unknown')) {
+      const est = estimateUnknowns(a.attributes || {}, requested, { notes: String(req.body?.notes || '').slice(0, 2000) })
+      a.attributes = est.attributes
+      a.quantities = Object.fromEntries(requested.map((s) => [s, quantityFor(s, a.attributes, answers)]))
+      estimated = est.assumptions
+    }
     const storeys = Number(answers.storeys) || a.attributes?.storeys?.value || null
     const lines = requested.map((s) => { const q = a.quantities?.[s]; return { service: s, quantity: q?.quantity ?? null, unit: q?.unit, status: q?.status || 'unknown', uncertaintyPct: q?.uncertaintyPct } })
     const quote = a.propertyMatch?.ambiguous ? { ok: false, reason: a.propertyMatch.reason || 'property match ambiguous' }
       : await deps.quote.build({ businessId: req.businessId, lines, storeys: storeys || 1, access: answers.access || 'standard', lat: a.lat, lng: a.lng })
-    return { ...a, quote, storeysUsed: storeys, storeysSource: Number(answers.storeys) ? 'answer' : a.attributes?.storeys?.value != null ? 'assessed' : 'assumed single' }
+    return { ...a, quote, estimated, storeysUsed: storeys, storeysSource: Number(answers.storeys) ? 'answer' : a.attributes?.storeys?.value != null ? 'assessed' : 'assumed single' }
   }))
 
   // ---------- outcomes from completed jobs ----------
