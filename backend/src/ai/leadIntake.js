@@ -13,6 +13,27 @@ const ID_MAP = Object.freeze({
   spider: 'spider', solar: 'solar', commercial: 'commercial',
 })
 
+// Lead forms put several services in one answer ("House, roof", "House deck fences carport",
+// "Windows/outside of house"). Each part is classified on its own and every service named counts;
+// a bare "house", "home" or "full exterior" is the house wash. Unplaceable parts are dropped.
+const HOUSE_WORDS = /\bhouse\b|\bhome\b|full exterior|whole exterior|exterior of|outside of (the )?(house|home)|\btownhouse\b/i
+const SERVICE_WORDS = /\b(roof|moss|gutters?|windows?|solar|spider|decks?|fenc\w*|driveways?|paths?|patio|concrete|carport|paving|pavers)\b/i
+export function servicesInText(text) {
+  const out = []
+  const add = (k) => { if (k && isKnownService(k) && k !== 'other' && !out.includes(k)) out.push(k) }
+  const parts = String(text || '').split(/[,;&+\n\/]|\band\b|\bplus\b/i).map((x) => x.trim()).filter(Boolean)
+  for (const part of parts) {
+    // A part naming several services with no separator ("House deck fences carport") is read word by word.
+    const words = SERVICE_WORDS.test(part) && part.split(/\s+/).length > 1 && !/wash|clean|treat/i.test(part) ? part.split(/\s+/) : [part]
+    for (const w of words) {
+      if (HOUSE_WORDS.test(w)) add('house_wash')
+      const c = classifyLine(w)
+      if (c.service !== 'unknown' && c.service !== 'other' && c.confidence >= 0.7) add(c.service)
+    }
+  }
+  return out
+}
+
 /** Canonical services a lead asked for, in the order given, deduplicated. Unknown items are dropped, never guessed. */
 export function requestedServicesFromLead(details = {}) {
   const out = []
@@ -21,8 +42,7 @@ export function requestedServicesFromLead(details = {}) {
   for (const it of items) {
     const id = String(it?.service_id || it?.id || it?.key || '').toLowerCase().replace(/[^a-z_]/g, '')
     if (ID_MAP[id]) { add(ID_MAP[id]); continue }
-    const c = classifyLine(it?.name || it?.label || (typeof it === 'string' ? it : ''))
-    if (c.service !== 'unknown' && c.service !== 'other' && c.confidence >= 0.7) add(c.service)
+    for (const k of servicesInText(it?.name || it?.label || (typeof it === 'string' ? it : ''))) add(k)
   }
   if (details.windowsRequested === true) add('windows')
   return out
