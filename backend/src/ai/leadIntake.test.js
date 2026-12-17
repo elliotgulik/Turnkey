@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { requestedServicesFromLead, leadFromJob, isNewLeadJob, verifyWebhookSecret } from './leadIntake.js'
+import { servicesInText, requestedServicesFromLead, leadFromJob, isNewLeadJob, verifyWebhookSecret } from './leadIntake.js'
 
 // The shape the Wix booking tool wrote for the 13 Dec 2026 test lead.
 const wixDetails = {
@@ -48,4 +48,14 @@ test('webhook secret check is strict and constant-time safe for unequal lengths'
   assert.equal(verifyWebhookSecret('abc', 'abcd'), false)
   assert.equal(verifyWebhookSecret(undefined, 'abc'), false)
   assert.equal(verifyWebhookSecret('abc', ''), false)
+})
+
+test('a lead form answer naming several services counts every one of them', () => {
+  assert.deepEqual(requestedServicesFromLead({ requestedServices: [{ name: 'House, roof' }] }), ['house_wash', 'roof_treatment'])
+  assert.deepEqual(servicesInText('House deck fences carport'), ['house_wash', 'deck', 'fence', 'driveway'])
+  assert.deepEqual(servicesInText('Windows,gutters and possibly house wash'), ['windows', 'gutter', 'house_wash'])
+  assert.deepEqual(servicesInText('Windows/outside of house'), ['windows', 'house_wash'])
+  assert.deepEqual(servicesInText('Deck softwash'), ['deck'])
+  assert.deepEqual(servicesInText('All of the above'), [])
+  assert.deepEqual(servicesInText('Outside'), [])
 })
