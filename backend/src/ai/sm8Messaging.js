@@ -230,12 +230,16 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
   async function markQuoteSent(businessId, jobUuid) {
     if (!UUID_RE.test(String(jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job'), { code: 'NO_JOB', permanent: true })
     const stamp = new Date(now()).toLocaleString('sv-SE', { timeZone: 'Pacific/Auckland' }).slice(0, 19)
-    for (const value of ['1', true]) {
-      await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body: { quote_sent: value, quote_sent_stamp: stamp } })
+    // ServiceM8 rejects some of these shapes (400) and silently ignores others, so try each and keep the first it stores.
+    const tried = []
+    for (const body of [{ quote_sent: '1', quote_sent_stamp: stamp }, { quote_sent: '1' }, { quote_sent: true }, { quote_sent: 1 }]) {
+      const posted = await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}`); return false })
+      if (!posted) continue
       const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
-      if (sentFlag(job)) return { ok: true, verified: true, stamp }
+      if (sentFlag(job)) return { ok: true, verified: true, stamp, body }
+      tried.push(`${JSON.stringify(body)}: accepted but not kept (quote_sent=${job?.quote_sent ?? '?'})`)
     }
-    return { ok: true, verified: false, stamp }
+    return { ok: tried.length < 4, verified: false, stamp, tried }
   }
 
   /** Put a sent quote in the follow-up queue (Pending Quotes) for the queue's own timeframe, as staff do after Send Quote. */
