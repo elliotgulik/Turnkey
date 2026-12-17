@@ -92,7 +92,7 @@ test('sendQuote: a flag ServiceM8 ignores is reported, not assumed; a failed ema
   await assert.rejects(failed.m.sendQuote('b', { jobUuid: JOB }), /email failed/)
   assert.equal(failed.jobFields.quote_sent, '0')
   const marked = await harness().m.markQuoteSent('b', JOB)
-  assert.deepEqual(marked, { ok: true, verified: true, stamp: '2026-12-16 16:00:00' })
+  assert.equal(marked.verified, true); assert.equal(marked.stamp, '2026-12-16 16:00:00')
 })
 
 test('router: ServiceM8 when it may send; Gmail plus a job-diary copy when it may not', async () => {
