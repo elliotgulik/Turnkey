@@ -183,6 +183,16 @@ export function installJourneyRoutes(app, h) {
     return r
   }))
 
+  /** Mark a ServiceM8 job's quote as sent when it went out without the flag (so ServiceM8's follow-ups run). No email. */
+  app.post(`${base}/servicem8/mark-quote-sent`, ...guard, route(async (req) => {
+    owner(req)
+    if (!deps.sm8Messaging?.markQuoteSent) throw fail('ServiceM8 is not connected', 409)
+    const jobUuid = String(req.body?.jobUuid || '')
+    const r = await deps.sm8Messaging.markQuoteSent(req.businessId, jobUuid)
+    await log(req.businessId, { automation: 'quoting', stage: 'quote_flagged_sent', outcome: r.verified ? 'success' : 'failed', actor: req.userId, summary: r.verified ? 'ServiceM8 quote marked as sent' : 'ServiceM8 did not keep the quote-sent flag', detail: { jobUuid, stamp: r.stamp } })
+    return r
+  }))
+
   app.put(`${base}/spend-limit`, ...guard, route(async (req) => {
     owner(req)
     const v = Number(req.body?.monthlyNzd)

@@ -61,6 +61,7 @@ export function quoteEmailHtml(text, { signatureImageUrl, signatureText } = {}) 
 
 export const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && vars[k] !== '' ? String(vars[k]) : m))
 export const jobUuidFromUrl = (url) => { const m = String(url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i); return m && UUID_RE.test(m[1]) ? m[1] : null }
+const sentFlag = (job) => !!job && (['1', 'true'].includes(String(job.quote_sent).toLowerCase()) || job.quote_sent === true)
 const nzDate = (ms) => new Date(ms).toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland', day: '2-digit', month: '2-digit', year: 'numeric' })
 
 /**
@@ -205,11 +206,36 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
     const docs = await quoteDocuments(businessId, cfg)
     const text = q.bodyText || fill(cfg.bodyText, vars)
-    const sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: cfg.signatureText ? `${text}\n\n${cfg.signatureText}` : text, htmlBody: quoteEmailHtml(text, cfg), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
-    // Mirror the Send Quote button's flag so ServiceM8's quote follow-ups treat the quote as sent. Best effort: the email is what matters.
-    const flagged = await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '1' } }).then(() => true).catch(() => false)
+    // Flag the quote as sent before the email goes, as the Send Quote button does: ServiceM8 decides whether
+    // to schedule its quote follow-ups when the email lands, and a flag set afterwards is too late for that.
+    const wasSent = sentFlag(job)
+    const flag = await markQuoteSent(businessId, q.jobUuid).catch((e) => ({ ok: false, verified: false, error: String(e.message).slice(0, 200) }))
+    let sent
+    try {
+      sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: cfg.signatureText ? `${text}\n\n${cfg.signatureText}` : text, htmlBody: quoteEmailHtml(text, cfg), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
+    } catch (e) {
+      // Nothing went to the customer: put the flag back so the job does not claim a quote was sent.
+      if (!wasSent && flag.ok) await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '0' } }).catch(() => null)
+      throw e
+    }
+    const flagged = flag.verified === true
     const queued = await queueForFollowUp(businessId, q.jobUuid, cfg.followUpQueue || 'Pending Quotes').catch((e) => ({ ok: false, error: String(e.message).slice(0, 200) }))
     return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged, queued }
+  }
+
+  /**
+   * Mark a job's quote as sent (the flag and time the Send Quote button sets), then read the job back:
+   * ServiceM8 answers 200 even when it ignores a field, so only the read-back counts as done.
+   */
+  async function markQuoteSent(businessId, jobUuid) {
+    if (!UUID_RE.test(String(jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job'), { code: 'NO_JOB', permanent: true })
+    const stamp = new Date(now()).toLocaleString('sv-SE', { timeZone: 'Pacific/Auckland' }).slice(0, 19)
+    for (const value of ['1', true]) {
+      await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body: { quote_sent: value, quote_sent_stamp: stamp } })
+      const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
+      if (sentFlag(job)) return { ok: true, verified: true, stamp }
+    }
+    return { ok: true, verified: false, stamp }
   }
 
   /** Put a sent quote in the follow-up queue (Pending Quotes) for the queue's own timeframe, as staff do after Send Quote. */
@@ -253,7 +279,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return out
   }
 
-  return { capabilities, probeEmail, queueForFollowUp, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
+  return { capabilities, probeEmail, queueForFollowUp, markQuoteSent, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**
