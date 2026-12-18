@@ -857,14 +857,13 @@ export function createJourneyEngine(deps) {
     if (quoteDelivery() === 'servicem8') {
       // 2. the ServiceM8 job is the quote: staff press Send Quote there. Nothing is emailed from TurnKey
       //    and the TurnKey quote is not marked sent, because ServiceM8 has not sent it yet.
-      // Only when the owner opts in (quoteEmail.sendByApi) is the approved quote emailed from the job by API; otherwise
-      // staff press Send Quote, which is the only way ServiceM8 records the quote as sent and runs its follow-ups.
-      const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(j.business_id).catch(() => ({ email: false, quotes: false })) : { email: false, quotes: false }
-      if (caps.quotes && !['sent', 'sending'].includes(data(j).sm8QuoteSend?.state)) { data(j).sm8QuoteSend = { state: 'pending', to: p.to || j.email_address, firstName: p.firstName || null, key: data(j).quote?.fingerprint || rec.quoteId || '', at: iso() }; await save(j) }
+      // When ServiceM8 may send email, the approved quote is emailed from the job itself (as Send Quote would) the moment the transfer lands.
+      const caps = deps.sm8Messaging ? await deps.sm8Messaging.capabilities(j.business_id).catch(() => ({ email: false })) : { email: false }
+      if (caps.email && !['sent', 'sending'].includes(data(j).sm8QuoteSend?.state)) { data(j).sm8QuoteSend = { state: 'pending', to: p.to || j.email_address, firstName: p.firstName || null, key: data(j).quote?.fingerprint || rec.quoteId || '', at: iso() }; await save(j) }
       const h = await awaitHandoff(j, 'quote')
       if (h?.state === 'failed' || h?.state === 'skipped') throw Object.assign(new Error(`ServiceM8 transfer ${h.state}: ${h.message || h.reason || 'see the enquiry activity'}`), { code: 'HANDOFF_FAILED' })
       data(j).metrics = { ...(data(j).metrics || {}), quoteHandedOffAt: iso() }
-      if (caps.quotes) {
+      if (caps.email) {
         const sent = h?.state === 'succeeded' ? (data(j).sm8QuoteSend?.state === 'sent' ? data(j).sm8QuoteSend : await sendQuoteThroughServiceM8(j)) : null
         const st = data(j).sm8QuoteSend?.state
         if (st !== 'sent') await activity(j, 'quote_ready_in_servicem8', 'info', st === 'failed' || st === 'unknown' ? 'Quote saved to ServiceM8 but not emailed; press Send Quote on the job' : 'Quote queued for ServiceM8; it is emailed from the job as soon as the transfer completes', { url: h?.url || null })

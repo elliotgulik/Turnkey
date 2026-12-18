@@ -79,14 +79,6 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
   }
 
   async function capabilities(businessId) {
-    const caps = await emailCapabilities(businessId)
-    // Quotes go out with ServiceM8's own Send Quote button unless the owner opts in: only the button records
-    // the quote as sent (its time cannot be written through the API), and ServiceM8's quote follow-ups and
-    // the review-and-sign link depend on that. Replies to customers still go through the API.
-    const quotes = caps.email && (await settings(businessId)).sendByApi === true
-    return { ...caps, quotes, quotesReason: quotes ? null : caps.email ? 'Quotes are sent with ServiceM8\'s Send Quote button so its follow-ups run' : caps.reason }
-  }
-  async function emailCapabilities(businessId) {
     const c = await Promise.resolve(connection ? connection(businessId) : null).catch(() => null)
     const scopes = String(c?.scope || '').split(/\s+/)
     const oauth = c?.auth_mode === 'oauth'
