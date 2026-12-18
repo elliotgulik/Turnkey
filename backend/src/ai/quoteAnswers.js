@@ -105,7 +105,7 @@ export const TERMS = Object.freeze({
  * @param {{latest:Function, key:Function}} d.cache          property cache (latest(businessId, key))
  * @param {(text:string) => string|null} d.classifyLine
  */
-export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, corrections = null, slots = null, now = () => Date.now() }) {
+export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, corrections = null, slots = null, assessor = null, now = () => Date.now() }) {
   const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
   async function facts(businessId, job) { return (await gather(businessId, job)).f }
@@ -120,6 +120,13 @@ export function createQuoteAnswerer({ ai, readList, db, cache, classifyLine, cor
     if (f.property_address && cache?.latest) {
       const row = await cache.latest(businessId, cache.key({ address: f.property_address })).catch(() => null)
       if (row) { measured = true; addOns = addOnPrices({ assessment: row, rates, quoted }) }
+    }
+    if (!measured && f.property_address && assessor?.run) {
+      // Elliot (18 Dec 2026): Radar's job is quoting. Nothing saved for this address, so measure it now
+      // rather than handing an "add a roof treatment?" question to a person (#701).
+      const hint = Number(job.lat) && Number(job.lng) ? { lat: Number(job.lat), lng: Number(job.lng) } : null
+      const a = await assessor.run({ businessId, address: f.property_address, requested: [...ADDON_SERVICES], customerAnswers: {}, hint }).catch(() => null)
+      if (a?.attributes && !a.propertyMatch?.ambiguous) { const got = addOnPrices({ assessment: a, rates, quoted }); if (Object.keys(got).length) { measured = true; addOns = got } }
     }
     if (!measured) {
       // Best effort from the quote itself; every figure is marked estimated for the owner.
