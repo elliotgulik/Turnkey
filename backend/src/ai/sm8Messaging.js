@@ -43,6 +43,16 @@ export const DEFAULT_QUOTE_EMAIL = Object.freeze({
   signatureImageUrl: 'https://turnkeycrm.net/assets/nova-email-signature.png',
 })
 
+/** Adds, after the paragraph naming the address, a line asking the customer to confirm it (when the address was a best guess). */
+export function withAddressCheck(text, address) {
+  if (!address) return text
+  const line = `We weren't sure this is the correct address, so the quote is for ${address}. Please confirm it's right, or reply with the correct address.`
+  const parts = String(text).split('\n\n')
+  const at = parts.findIndex((p) => p.includes(address))
+  parts.splice(at >= 0 ? at + 1 : Math.min(1, parts.length), 0, line)
+  return parts.join('\n\n')
+}
+
 /** The quote email as HTML: paragraphs, bold section headings, bullet lists, then the signature image. */
 export function quoteEmailHtml(text, { signatureImageUrl, signatureText } = {}) {
   const font = 'font-family:Tahoma,Verdana,Arial,sans-serif;font-size:14px;line-height:1.5;color:#222'
@@ -205,7 +215,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const key = q.idempotencyKey || `sm8quote:${q.jobUuid}:${Number.isFinite(total) ? total.toFixed(2) : ''}`
     const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
     const docs = await quoteDocuments(businessId, cfg)
-    const text = q.bodyText || fill(cfg.bodyText, vars)
+    const text = withAddressCheck(q.bodyText || fill(cfg.bodyText, vars), q.confirmAddress ? vars.address : null)
     // Flag the quote as sent before the email goes, as the Send Quote button does: ServiceM8 decides whether
     // to schedule its quote follow-ups when the email lands, and a flag set afterwards is too late for that.
     const wasSent = sentFlag(job)

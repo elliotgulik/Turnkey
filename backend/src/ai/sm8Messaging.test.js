@@ -161,3 +161,12 @@ test('after a quote is sent it goes into Pending Quotes for the queue timeframe'
   assert.equal(set.opts.body.queue_uuid, 'q-pending'); assert.match(set.opts.body.queue_expiry_date, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   assert.equal((await h.m.queueForFollowUp('b', JOB, 'Nope')).ok, false)
 })
+
+test('a best-guess address is put to the customer to confirm, right after the paragraph naming it', async () => {
+  const { withAddressCheck } = await import('./sm8Messaging.js')
+  const body = 'Hi Alfie,\n\nPlease find your quote for 31 Rewi Street, Torbay, Auckland.\n\nThanks'
+  const out = withAddressCheck(body, '31 Rewi Street, Torbay, Auckland').split('\n\n')
+  assert.match(out[2], /weren't sure this is the correct address, so the quote is for 31 Rewi Street, Torbay, Auckland\. Please confirm/)
+  assert.equal(out[3], 'Thanks')
+  assert.equal(withAddressCheck(body, null), body)
+})

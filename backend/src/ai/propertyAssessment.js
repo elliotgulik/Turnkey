@@ -13,6 +13,7 @@
 //
 // Each attribute: {value, unit, status, source, capturedAt, uncertainty:{low,high,pct,reason}, evidence, reliableFor:[services], notReliableReason}
 
+
 export const STOREY_HEIGHT_M = 2.9           // typical NZ floor-to-floor incl. roof allowance
 export const WALL_HEIGHT_PER_STOREY_M = 2.7
 export const DEFAULT_PITCH_DEG = { tile: 25, metal: 15, membrane: 3, unknown: 20 }
@@ -23,6 +24,17 @@ export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 15, roof_treatm
 import { createLimiter } from './concurrency.js'
 import { assessmentPassViews } from './outlineProviders.js'
 import { evidenceHash } from './propertyCache.js'
+
+// Nova works across Auckland: of several addresses with the same number and street, the likeliest is in Auckland,
+// and of several there, the one nearest the city centre. Exported for tests.
+const AUCKLAND = { lat: -36.8485, lng: 174.7633 }
+export function likeliestAddress(candidates = []) {
+  const inAuckland = candidates.filter((c) => /\bauckland\b/i.test(c.full || ''))
+  const pool = inAuckland.length ? inAuckland : []
+  if (!pool.length) return null
+  const d = (c) => (c.lat == null || c.lng == null ? Infinity : (c.lat - AUCKLAND.lat) ** 2 + (c.lng - AUCKLAND.lng) ** 2)
+  return [...pool].sort((a, b) => d(a) - d(b))[0]
+}
 
 const attr = (value, unit, status, source, extra = {}) => ({ value, unit, status, source, ...extra })
 const settled = (r, fallback) => (r.status === 'fulfilled' ? r.value : fallback)
@@ -74,7 +86,13 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
             if (units.length && !found.parsed?.unit) {
               unknowns.push({ attribute: 'unit', why: `${found.candidates.length} units at this address`, ask: 'question', question: 'Which unit or flat number is the property?' })
               propertyMatch = { ambiguous: false, confidence: 0.5, candidates: found.candidates.length }
-            } else propertyMatch = { ambiguous: true, confidence: 0.3, reason: `${found.candidates.length} addresses match`, candidates: found.candidates.map((c) => c.full) }
+            } else {
+              // Elliot (18 Dec 2026): quote the likeliest match and ask the customer to confirm it, rather than stopping.
+              addr = likeliestAddress(found.candidates)
+              propertyMatch = addr
+                ? { ambiguous: false, confidence: 0.6, guessed: true, addressId: addr.addressId, full: addr.full, reason: `${found.candidates.length} addresses match; picked the likeliest`, alternatives: found.candidates.filter((c) => c !== addr).map((c) => c.full) }
+                : { ambiguous: true, confidence: 0.3, reason: `${found.candidates.length} addresses match`, candidates: found.candidates.map((c) => c.full) }
+            }
           } else propertyMatch = { ambiguous: false, confidence: 0.9, addressId: addr.addressId, full: addr.full }
         } else propertyMatch = { ambiguous: true, confidence: 0, reason: 'Address not found in LINZ addresses' }
         if (addr) { lat = addr.lat; lng = addr.lng; sources.add('linz_addresses') }

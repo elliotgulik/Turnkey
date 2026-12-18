@@ -147,7 +147,7 @@ export function createJourneyEngine(deps) {
     pend.state = 'sending'; await save(j)
     try {
       const sender = pend.sender || (deps.senderName ? await deps.senderName(j.business_id).catch(() => null) : null)
-      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
+      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, confirmAddress: !!data(j).addressToConfirm, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
       Object.assign(pend, { state: 'sent', at: iso(), messageId: r.id || null, documents: r.documents, quoteFlagged: r.quoteFlagged })
       if (deps.records?.markQuoteSent && j.job_id) await deps.records.markQuoteSent({ businessId: j.business_id, jobId: j.job_id }).catch(() => {})
       data(j).emails ||= []; data(j).emails.push({ id: r.id || null, at: iso(), direction: 'sent', kind: 'quote' })
@@ -580,6 +580,11 @@ export function createJourneyEngine(deps) {
     if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
     const unknowns = [...(a.unknowns || [])]
     const assumptions = []
+    if (a.propertyMatch?.guessed) {
+      assumptions.push(`Address not certain: quoted for ${a.propertyMatch.full}${a.propertyMatch.alternatives?.length ? ` (also matches ${a.propertyMatch.alternatives.join('; ')})` : ''}. The quote asks the customer to confirm it.`)
+      f.property_address = a.propertyMatch.full
+      data(j).addressToConfirm = a.propertyMatch.full
+    }
     if (storeys?.decision?.action === 'review') assumptions.push(`Storey evidence needs a look: ${storeys.decision.why || 'conflicting sources'}`)
     if(storeys?.decision?.action==='ask'&&!unknowns.some(u=>u.attribute==='storeys'))unknowns.push({attribute:'storeys',why:storeys.decision.why,ask:'question',question:STOREY_QUESTION})
     if (unknowns.some((u) => !u.ask)) return escalate(j, `Property cannot be assessed reliably: ${unknowns.map((u) => u.attribute).join(', ')}`, { key: 'assess' })
