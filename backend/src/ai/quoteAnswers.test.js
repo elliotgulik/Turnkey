@@ -91,3 +91,16 @@ test('estimates read Duet\'s measurements back off the job description and gross
   const inv = estimateFromQuote({ lines: [{ item: 'House Wash', price_incl_gst: 423 }, { item: 'Exterior Window Clean', price_incl_gst: 180 }], rates: DEFAULT_EFFORT_RATES, storeys: 2, classifyLine })
   assert.match(inv.basis, /after the 10% package discount/)
 })
+
+test('an add-on question on an unmeasured property is measured now, not handed to a person (#701)', async () => {
+  let seen = null, measuredFor = null
+  const ai = { enabled: () => true, compose: async (input) => { seen = input; return { subject: 's', body: 'ok', needsHuman: false } } }
+  const assessor = { run: async (q) => { measuredFor = q; return { propertyMatch: { ambiguous: false }, attributes: { perimeter_m: { value: 53, status: 'measured' }, footprint_m2: { value: 150, status: 'measured' }, roof_footprint_m2: { value: 150, status: 'measured' }, storeys: { value: 1, status: 'estimated' } } } } }
+  const a = createQuoteAnswerer({ ai, readList: async () => materials, db: null, cache: { key: () => 'k', latest: async () => null }, classifyLine, assessor })
+  await a.answer('biz', { job: { ...job, lat: '-36.698', lng: '174.735' }, email: { subject: 's', text: 'How much to add a gutter clean?' }, firstName: 'M', senderName: 'Elliot' })
+  assert.equal(measuredFor.address, job.job_address.replace(/\s+/g, ' ').trim())
+  assert.deepEqual(measuredFor.hint, { lat: -36.698, lng: 174.735 })
+  const gutter = seen.facts.add_on_prices_incl_gst.find((x) => /gutter/i.test(x.service))
+  assert.ok(gutter && gutter.price_incl_gst > 0, 'add-on priced from the fresh measurement')
+  assert.doesNotMatch(String(seen.facts.add_on_pricing_basis || ''), /worked back from the house-wash price/)
+})
