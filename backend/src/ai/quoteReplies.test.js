@@ -131,3 +131,11 @@ test('an objection reply is adapted to the customer when Claude is on, and falls
   assert.match(calls[0].purpose, /Said the price was too high|too expensive/i); assert.match(calls[0].reference.body, /which way you mean/)
   void h
 })
+
+test('a conditional "if we go ahead" is not an acceptance', () => {
+  const c = (t) => classifyQuoteReply({ subject: 'Re: Your Quote from Nova Exterior', text: t }).kind
+  assert.notEqual(c('Hi Elliot, Thank you for the quote. l will contact you again if we go ahead with your service. Regards, Manu'), 'accept')
+  assert.notEqual(c('We might go ahead in the new year'), 'accept')
+  assert.equal(c('Yes please, go ahead'), 'accept')
+  assert.equal(c('Happy to go ahead, when can you come?'), 'accept')
+})
