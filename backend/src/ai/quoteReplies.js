@@ -18,6 +18,8 @@ import { stripQuoted, deterministicSignals } from './emailAssistant.js'
 
 const DECLINE = /\b(no thanks?|not interested|no longer (interested|need|require)|don'?t need|won'?t (be )?(need|go|proceed|be going)|not (going|proceeding|go) ahead|(gone|went|going|go) with (someone|another|a different|somebody|other)|found (someone|another|somebody)|decided (not to|against|to go with|to hold)|chosen (another|someone)|cancel (the|my|our)? ?quote|withdraw|pass on (this|it)|not for us|too far (away|out)|sold the (house|property)|no need|we'?ll (leave|hold off)|hold off (for now|on this)|not (right )?now thanks|not this time)\b/i
 const ACCEPT = /\b(yes please|go ahead|let'?s (do|go|book) (it|this|ahead)|book (us|me|it) in|happy to (proceed|go ahead|book)|accept(ed)?( the| your)? quote|we'?d like to (go ahead|proceed|book)|please (book|proceed|schedule)|that works,? (let'?s|book)|confirm(ed)? (the )?(quote|booking)|sounds good,? (go ahead|book)|keen to (go ahead|book|proceed)|when can you (come|do it|start|fit us in)|what dates? (do you have|are available|suit)|approve(d)?)\b/i
+// "If we go ahead", "I'll contact you again if...", "might go ahead": a maybe, never an acceptance (#726, 17 Dec 2026).
+const CONDITIONAL = /\b(if|whether|when|once|should|might|may|could|thinking (about|of)|considering)\b[^.!?]{0,40}\b(go(ing)? ahead|proceed|book|accept)|\b(contact|get back to|let) you (know|again)?\b[^.!?]{0,20}\b(if|when|once)\b/i
 const AUTO_REPLY = /^(auto(matic)?[- ]?reply|out of (the )?office|automatic response|delivery status notification|undeliverable)/i
 
 export const QUOTE_REPLY_TEMPLATES = Object.freeze({
@@ -54,7 +56,7 @@ export function classifyQuoteReply({ subject = '', text = '' }) {
   if (DECLINE.test(body)) return { kind: 'decline' }
   const ob = detectObjection(body)
   if (ob) return { kind: 'objection', objection: ob }
-  if (ACCEPT.test(body)) return { kind: 'accept' }
+  if (ACCEPT.test(body) && !CONDITIONAL.test(body)) return { kind: 'accept' }
   if (sig.escalations.some((e) => ['refund', 'damage', 'complaint'].includes(e))) return { kind: 'other', escalations: sig.escalations }
   return { kind: /\?/.test(body) ? 'question' : 'other', escalations: sig.escalations }
 }
