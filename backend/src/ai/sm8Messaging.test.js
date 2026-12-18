@@ -48,6 +48,11 @@ function harness({ authMode = 'oauth', scope = 'read_jobs publish_email', ignore
   return { m, calls, db, jobFields }
 }
 
+test('capabilities: quotes wait for the Send Quote button unless the owner opts in', async () => {
+  const caps = await harness().m.capabilities('b')
+  assert.equal(caps.email, true); assert.equal(caps.quotes, false); assert.match(caps.quotesReason, /Send Quote button/)
+})
+
 test('capabilities: only an OAuth connection with publish_email may send', async () => {
   assert.equal((await harness().m.capabilities('b')).email, true)
   const key = await harness({ authMode: 'api_key', scope: null }).m.capabilities('b')
