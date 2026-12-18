@@ -178,7 +178,7 @@ export function installJourneyRoutes(app, h) {
     const caps = await deps.sm8Messaging.capabilities(req.businessId)
     if (!caps.email) throw fail(caps.reason || 'ServiceM8 cannot send email for TurnKey', 409)
     const jobUuid = String(req.body?.jobUuid || '')
-    const r = await deps.sm8Messaging.sendQuote(req.businessId, { jobUuid, to: req.body?.to || undefined, sender: await (deps.senderName ? deps.senderName(req.businessId) : 'Elliot') })
+    const r = await deps.sm8Messaging.sendQuote(req.businessId, { jobUuid, to: req.body?.to || undefined, confirmAddress: req.body?.confirmAddress === true, sender: await (deps.senderName ? deps.senderName(req.businessId) : 'Elliot') })
     await log(req.businessId, { automation: 'quoting', stage: 'quote_sent', outcome: 'success', actor: req.userId, summary: `Quote emailed to ${r.to} through ServiceM8`, detail: { jobUuid, documents: r.documents, quoteFlagged: r.quoteFlagged } })
     return r
   }))
