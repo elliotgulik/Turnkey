@@ -27,12 +27,12 @@ function fakeDb() {
   return { from: q, rows }
 }
 
-function harness({ authMode = 'oauth', scope = 'read_jobs publish_email', ignoresFlag = false, emailFails = false } = {}) {
+function harness({ authMode = 'oauth', scope = 'read_jobs publish_email', ignoresFlag = false, emailFails = false, keepsStamp = () => true } = {}) {
   const calls = []
   const jobFields = {}
   const request = async (biz, path, opts = {}) => {
     calls.push({ path, opts })
-    if (path === `/job/${JOB}.json` && opts.method === 'POST') { if (!(ignoresFlag && 'quote_sent' in opts.body)) Object.assign(jobFields, opts.body); return { data: {} } }
+    if (path === `/job/${JOB}.json` && opts.method === 'POST') { if (!(ignoresFlag && 'quote_sent' in opts.body)) { const { quote_sent_stamp, ...rest } = opts.body; Object.assign(jobFields, rest); if (quote_sent_stamp && keepsStamp(opts.body)) jobFields.quote_sent_stamp = quote_sent_stamp } return { data: {} } }
     if (path === '/platform_service_email' && emailFails) throw new Error('ServiceM8 email failed (500)')
     if (path === '/platform_service_email') return { data: { errorCode: 0, messageID: 'm-1' } }
     if (path === '/platform_produce_document') return { bytes: new Uint8Array([37, 80, 68, 70]) }
@@ -80,7 +80,7 @@ test('sendQuote: ServiceM8 quote PDF saved to the job, guide and T&Cs attached, 
   assert.match(mail.textBody, /^Hi Oliver,/); assert.match(mail.textBody, /valid for 30 days from 16\/12\/2026/); assert.match(mail.textBody, /Our cleaning process:\n• Initial assessment/); assert.match(mail.textBody, /The Nova Exterior Team\nHouse & Exterior Cleaning\nM 022 091 1825/)
   assert.match(mail.htmlBody, /<strong>Expected outcome:<\/strong>/); assert.match(mail.htmlBody, /<li>\$1 million public liability insurance<\/li>/); assert.match(mail.htmlBody, /<img src="https:\/\/turnkeycrm\.net\/assets\/nova-email-signature\.png"/); assert.doesNotMatch(mail.htmlBody, /<script/)
   // The flag (and its time) is set before the email, so ServiceM8's follow-ups see a sent quote.
-  const flagAt = calls.findIndex((x) => x.path === `/job/${JOB}.json` && x.opts.method === 'POST' && x.opts.body.quote_sent === '1')
+  const flagAt = calls.findIndex((x) => x.path === `/job/${JOB}.json` && x.opts.method === 'POST' && x.opts.body.quote_sent === 1)
   assert.ok(flagAt >= 0 && flagAt < calls.findIndex((x) => x.path === '/platform_service_email'))
   assert.equal(calls[flagAt].opts.body.quote_sent_stamp, '2026-12-16 16:00:00')
 })
@@ -90,9 +90,22 @@ test('sendQuote: a flag ServiceM8 ignores is reported, not assumed; a failed ema
   assert.equal((await ignored.m.sendQuote('b', { jobUuid: JOB })).quoteFlagged, false)
   const failed = harness({ emailFails: true })
   await assert.rejects(failed.m.sendQuote('b', { jobUuid: JOB }), /email failed/)
-  assert.equal(failed.jobFields.quote_sent, '0')
+  assert.equal(failed.jobFields.quote_sent, 0)
   const marked = await harness().m.markQuoteSent('b', JOB)
   assert.equal(marked.verified, true); assert.equal(marked.stamp, '2026-12-16 16:00:00')
+})
+
+test('markQuoteSent: the sent time must stick, since ServiceM8 follow-ups key on it', async () => {
+  // ServiceM8 drops the time when quote_sent is an integer, keeps it with the string form: the second shape wins.
+  const picky = harness({ keepsStamp: (b) => b.quote_sent === '1' })
+  const r = await picky.m.markQuoteSent('b', JOB)
+  assert.equal(r.verified, true); assert.equal(r.stampKept, true); assert.deepEqual(r.body, { quote_sent: '1', quote_sent_stamp: '2026-12-16 16:00:00' })
+  assert.equal(picky.jobFields.quote_sent_stamp, '2026-12-16 16:00:00')
+  // Never keeps the time: the flag still counts, but the result says the time did not stick.
+  const never = await harness({ keepsStamp: () => false }).m.markQuoteSent('b', JOB)
+  assert.equal(never.verified, true); assert.equal(never.stampKept, false); assert.ok(never.tried.length >= 2)
+  assert.equal((await harness().m.sendQuote('b', { jobUuid: JOB })).quoteStampKept, true)
+  assert.deepEqual(await harness().m.quoteFields('b', JOB), { generated_job_id: 683, status: null, quote_date: null, quote_sent: '0', quote_sent_stamp: null, queue_uuid: null, queue_expiry_date: null, edit_date: null })
 })
 
 test('router: ServiceM8 when it may send; Gmail plus a job-diary copy when it may not', async () => {

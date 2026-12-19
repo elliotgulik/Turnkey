@@ -71,6 +71,7 @@ export function quoteEmailHtml(text, { signatureImageUrl, signatureText } = {}) 
 
 export const fill = (tpl, vars) => String(tpl || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null && vars[k] !== '' ? String(vars[k]) : m))
 export const jobUuidFromUrl = (url) => { const m = String(url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i); return m && UUID_RE.test(m[1]) ? m[1] : null }
+const stampSet = (job) => /^\d{4}-\d{2}-\d{2} /.test(String(job?.quote_sent_stamp || '')) && !String(job.quote_sent_stamp).startsWith('0000')
 const sentFlag = (job) => !!job && (['1', 'true'].includes(String(job.quote_sent).toLowerCase()) || job.quote_sent === true)
 const nzDate = (ms) => new Date(ms).toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland', day: '2-digit', month: '2-digit', year: 'numeric' })
 
@@ -225,12 +226,13 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
       sent = await sendEmail(businessId, { to, subject: q.subject || fill(cfg.subject, vars), bodyText: cfg.signatureText ? `${text}\n\n${cfg.signatureText}` : text, htmlBody: quoteEmailHtml(text, cfg), jobUuid: q.jobUuid, attachments: [pdf, ...docs], idempotencyKey: key, kind: 'quote' })
     } catch (e) {
       // Nothing went to the customer: put the flag back so the job does not claim a quote was sent.
-      if (!wasSent && flag.ok) await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: '0' } }).catch(() => null)
+      if (!wasSent && flag.ok) await request(businessId, `/job/${q.jobUuid}.json`, { method: 'POST', body: { quote_sent: 0 } }).catch(() => null)
       throw e
     }
     const flagged = flag.verified === true
+    const stampKept = flag.stampKept === true
     const queued = await queueForFollowUp(businessId, q.jobUuid, cfg.followUpQueue || 'Pending Quotes').catch((e) => ({ ok: false, error: String(e.message).slice(0, 200) }))
-    return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged, queued }
+    return { ...sent, to, quotePdf: pdf, documents: docs.length, documentsMissing: docs.length < 2, quoteFlagged: flagged, quoteStampKept: stampKept, queued }
   }
 
   /**
@@ -240,16 +242,30 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
   async function markQuoteSent(businessId, jobUuid) {
     if (!UUID_RE.test(String(jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job'), { code: 'NO_JOB', permanent: true })
     const stamp = new Date(now()).toLocaleString('sv-SE', { timeZone: 'Pacific/Auckland' }).slice(0, 19)
-    // ServiceM8 rejects some of these shapes (400) and silently ignores others, so try each and keep the first it stores.
+    // ServiceM8's quote follow-ups key on when the quote was sent, so the time must stick as well as the flag.
+    // The API documents quote_sent as an integer; some shapes are rejected (400) or silently ignored, so try
+    // each and keep the first that stores both, else the first that stores the flag.
     const tried = []
-    for (const body of [{ quote_sent: '1', quote_sent_stamp: stamp }, { quote_sent: '1' }, { quote_sent: true }, { quote_sent: 1 }]) {
+    let flagOnly = null
+    for (const body of [{ quote_sent: 1, quote_sent_stamp: stamp }, { quote_sent: '1', quote_sent_stamp: stamp }, { quote_sent: 1 }, { quote_sent: '1' }, { quote_sent: true }]) {
+      if (flagOnly && !('quote_sent_stamp' in body)) break
       const posted = await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}`); return false })
       if (!posted) continue
       const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
-      if (sentFlag(job)) return { ok: true, verified: true, stamp, body }
-      tried.push(`${JSON.stringify(body)}: accepted but not kept (quote_sent=${job?.quote_sent ?? '?'})`)
+      const stampKept = stampSet(job)
+      if (sentFlag(job) && stampKept) return { ok: true, verified: true, stampKept: true, stamp, jobStamp: job.quote_sent_stamp, body, tried }
+      if (sentFlag(job) && !flagOnly) flagOnly = { ok: true, verified: true, stampKept: false, stamp, jobStamp: job?.quote_sent_stamp ?? null, body }
+      tried.push(`${JSON.stringify(body)}: flag=${job?.quote_sent ?? '?'} stamp=${job?.quote_sent_stamp ?? '?'}`)
     }
-    return { ok: tried.length < 4, verified: false, stamp, tried }
+    return flagOnly ? { ...flagOnly, tried } : { ok: false, verified: false, stampKept: false, stamp, tried }
+  }
+
+  /** The quote-send fields of a ServiceM8 job, read back as stored (for checking why follow-ups did or did not start). */
+  async function quoteFields(businessId, jobUuid) {
+    if (!UUID_RE.test(String(jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job'), { code: 'NO_JOB', permanent: true })
+    const { data: job } = await request(businessId, `/job/${jobUuid}.json`)
+    const keys = ['generated_job_id', 'status', 'quote_date', 'quote_sent', 'quote_sent_stamp', 'queue_uuid', 'queue_expiry_date', 'edit_date']
+    return Object.fromEntries(keys.map((k) => [k, job?.[k] ?? null]))
   }
 
   /** Put a sent quote in the follow-up queue (Pending Quotes) for the queue's own timeframe, as staff do after Send Quote. */
@@ -293,7 +309,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return out
   }
 
-  return { capabilities, probeEmail, queueForFollowUp, markQuoteSent, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
+  return { capabilities, probeEmail, queueForFollowUp, markQuoteSent, quoteFields, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**
