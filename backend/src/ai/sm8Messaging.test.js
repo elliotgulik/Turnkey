@@ -27,12 +27,13 @@ function fakeDb() {
   return { from: q, rows }
 }
 
-function harness({ authMode = 'oauth', scope = 'read_jobs publish_email', ignoresFlag = false, emailFails = false, keepsStamp = () => true, rejectsStampWithFlag = false } = {}) {
+function harness({ authMode = 'oauth', scope = 'read_jobs publish_email', ignoresFlag = false, emailFails = false, stampsOnChange = true, startFlagged = false } = {}) {
+  const startFields = startFlagged ? { quote_sent: '1', quote_sent_stamp: '0000-00-00 00:00:00' } : {}
   const calls = []
-  const jobFields = {}
+  const jobFields = { ...startFields }
   const request = async (biz, path, opts = {}) => {
     calls.push({ path, opts })
-    if (path === `/job/${JOB}.json` && opts.method === 'POST') { if (rejectsStampWithFlag && 'quote_sent' in opts.body && 'quote_sent_stamp' in opts.body) throw Object.assign(new Error('ServiceM8 POST job request failed (400).'), { providerReason: 'bad field' }); if (!(ignoresFlag && 'quote_sent' in opts.body)) { const { quote_sent_stamp, ...rest } = opts.body; Object.assign(jobFields, rest); if (quote_sent_stamp && keepsStamp(opts.body)) jobFields.quote_sent_stamp = quote_sent_stamp } return { data: {} } }
+    if (path === `/job/${JOB}.json` && opts.method === 'POST') { if ('quote_sent_stamp' in opts.body) throw Object.assign(new Error('ServiceM8 POST job request failed (400).'), { providerReason: 'read-only' }); if ('quote_sent' in opts.body && !ignoresFlag) { const on = [1, '1', true].includes(opts.body.quote_sent), was = [1, '1', true].includes(jobFields.quote_sent); if (on && !was && stampsOnChange) jobFields.quote_sent_stamp = '2026-12-16 16:00:00' }  if (!(ignoresFlag && 'quote_sent' in opts.body)) Object.assign(jobFields, opts.body); return { data: {} } }
     if (path === '/platform_service_email' && emailFails) throw new Error('ServiceM8 email failed (500)')
     if (path === '/platform_service_email') return { data: { errorCode: 0, messageID: 'm-1' } }
     if (path === '/platform_produce_document') return { bytes: new Uint8Array([37, 80, 68, 70]) }
@@ -82,7 +83,7 @@ test('sendQuote: ServiceM8 quote PDF saved to the job, guide and T&Cs attached, 
   // The flag (and its time) is set before the email, so ServiceM8's follow-ups see a sent quote.
   const flagAt = calls.findIndex((x) => x.path === `/job/${JOB}.json` && x.opts.method === 'POST' && x.opts.body.quote_sent === 1)
   assert.ok(flagAt >= 0 && flagAt < calls.findIndex((x) => x.path === '/platform_service_email'))
-  assert.equal(calls[flagAt].opts.body.quote_sent_stamp, '2026-12-16 16:00:00')
+  assert.equal('quote_sent_stamp' in calls[flagAt].opts.body, false)
 })
 
 test('sendQuote: a flag ServiceM8 ignores is reported, not assumed; a failed email takes the flag back', async () => {
@@ -96,15 +97,16 @@ test('sendQuote: a flag ServiceM8 ignores is reported, not assumed; a failed ema
 })
 
 test('markQuoteSent: the sent time must stick, since ServiceM8 follow-ups key on it', async () => {
-  // As production did on 19 Dec 2026: the time is refused (400) alongside the flag, so the flag goes alone, then the time.
-  const picky = harness({ rejectsStampWithFlag: true })
-  const r = await picky.m.markQuoteSent('b', JOB)
-  assert.equal(r.verified, true); assert.equal(r.stampKept, true)
-  assert.deepEqual(r.body, { quote_sent: 1 }); assert.deepEqual(r.stampBody, { quote_sent_stamp: '2026-12-16 16:00:00' })
-  assert.equal(picky.jobFields.quote_sent_stamp, '2026-12-16 16:00:00'); assert.match(r.tried[0], /\(400\)\. bad field/)
-  // Never keeps the time: the flag still counts, but the result says the time did not stick.
-  const never = await harness({ keepsStamp: () => false }).m.markQuoteSent('b', JOB)
-  assert.equal(never.verified, true); assert.equal(never.stampKept, false); assert.ok(never.tried.length >= 2)
+  // As production on 19 Dec 2026: the flag was on with no time, and ServiceM8 sets the time only when the flag changes.
+  const stuck = harness({ startFlagged: true })
+  const r = await stuck.m.markQuoteSent('b', JOB)
+  assert.equal(r.stampKept, true); assert.equal(stuck.jobFields.quote_sent_stamp, '2026-12-16 16:00:00')
+  const posts = stuck.calls.filter((x) => x.opts.method === 'POST' && x.path === `/job/${JOB}.json`).map((x) => x.opts.body)
+  assert.deepEqual(posts, [{ quote_sent: 0 }, { quote_sent: 1 }])
+  // ServiceM8 never stamps: the flag is left on and the result says the time did not appear.
+  const never = harness({ stampsOnChange: false })
+  const n = await never.m.markQuoteSent('b', JOB)
+  assert.equal(n.verified, true); assert.equal(n.stampKept, false); assert.ok([1, '1', true].includes(never.jobFields.quote_sent))
   assert.equal((await harness().m.sendQuote('b', { jobUuid: JOB })).quoteStampKept, true)
   assert.deepEqual(await harness().m.quoteFields('b', JOB), { generated_job_id: 683, status: null, quote_date: null, quote_sent: '0', quote_sent_stamp: null, queue_uuid: null, queue_expiry_date: null, edit_date: null })
 })

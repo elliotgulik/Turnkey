@@ -242,32 +242,25 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
   async function markQuoteSent(businessId, jobUuid) {
     if (!UUID_RE.test(String(jobUuid || ''))) throw Object.assign(new Error('No ServiceM8 job'), { code: 'NO_JOB', permanent: true })
     const stamp = new Date(now()).toLocaleString('sv-SE', { timeZone: 'Pacific/Auckland' }).slice(0, 19)
-    // ServiceM8's quote follow-ups key on when the quote was sent, so the time must stick as well as the flag.
-    // The API documents quote_sent as an integer; some shapes are rejected (400) or silently ignored, so try
-    // each and keep the first that stores both, else the first that stores the flag.
+    // ServiceM8's quote follow-ups key on quote_sent_stamp. That field is read-only: ServiceM8 sets it itself
+    // "when quote_sent changes" (its 400 reply, 19 Dec 2026), and a flag that is already on does not change.
+    // So a flag that is on with no time is switched off first, then on, and the time is read back.
     const tried = []
-    const attempt = async (body) => {
-      const posted = await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}${e.providerReason ? ` ${e.providerReason}` : ''}`); return false })
-      if (!posted) return null
-      const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
-      tried.push(`${JSON.stringify(body)}: flag=${job?.quote_sent ?? '?'} stamp=${job?.quote_sent_stamp ?? '?'}`)
-      return job
-    }
-    // 1. The flag, with the time where ServiceM8 accepts both in one go.
+    const read = () => request(businessId, `/job/${jobUuid}.json`).then((r) => r.data, () => null)
+    const post = (body) => request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}${e.providerReason ? ` ${e.providerReason}` : ''}`); return false })
+    let job = await read()
+    if (sentFlag(job) && stampSet(job)) return { ok: true, verified: true, stampKept: true, stamp, jobStamp: job.quote_sent_stamp, body: null, tried }
     let flagOnly = null
-    for (const body of [{ quote_sent: 1, quote_sent_stamp: stamp }, { quote_sent: '1', quote_sent_stamp: stamp }, { quote_sent: 1 }, { quote_sent: '1' }, { quote_sent: true }]) {
-      const job = await attempt(body)
+    for (const body of [{ quote_sent: 1 }, { quote_sent: '1' }, { quote_sent: true }]) {
+      if (sentFlag(job)) await post({ quote_sent: 0 })
+      if (!(await post(body))) continue
+      job = await read()
+      tried.push(`${JSON.stringify(body)}: flag=${job?.quote_sent ?? '?'} stamp=${job?.quote_sent_stamp ?? '?'}`)
       if (sentFlag(job) && stampSet(job)) return { ok: true, verified: true, stampKept: true, stamp, jobStamp: job.quote_sent_stamp, body, tried }
-      if (sentFlag(job)) { flagOnly = { ok: true, verified: true, stampKept: false, stamp, jobStamp: job?.quote_sent_stamp ?? null, body }; break }
+      if (sentFlag(job) && !flagOnly) flagOnly = { ok: true, verified: true, stampKept: false, stamp, jobStamp: job?.quote_sent_stamp ?? null, body }
     }
-    // 2. The flag holds but the time did not: send the time on its own (ServiceM8 has refused it alongside
-    // the flag), in the documented format and two near variants.
-    if (flagOnly) {
-      for (const body of [{ quote_sent_stamp: stamp }, { quote_sent_stamp: stamp.replace(' ', 'T') }, { quote_sent_stamp: stamp.slice(0, 16) }]) {
-        const job = await attempt(body)
-        if (sentFlag(job) && stampSet(job)) return { ...flagOnly, stampKept: true, jobStamp: job.quote_sent_stamp, stampBody: body, tried }
-      }
-    }
+    // Leave the flag on even if the time never appeared: the quote did go out.
+    if (flagOnly && !sentFlag(job)) await post(flagOnly.body)
     return flagOnly ? { ...flagOnly, tried } : { ok: false, verified: false, stampKept: false, stamp, tried }
   }
 
