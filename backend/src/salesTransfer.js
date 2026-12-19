@@ -76,6 +76,14 @@ export async function request(
     error.stage = method.toLowerCase() + "_" + resource;
     if (![401, 403, 429].includes(res.status))
       error.message = `ServiceM8 ${method.toUpperCase()} ${resource} request failed (${res.status}).`;
+    // A 400's own short reason (e.g. which field it rejected), kept apart from the message so it is
+    // never logged by default; callers that diagnose a rejected field may surface it.
+    if (res.status === 400) {
+      try {
+        const reason = JSON.parse(await res.text())?.message;
+        if (typeof reason === "string") error.providerReason = reason.slice(0, 160);
+      } catch {}
+    }
     throw error;
   }
   // Binary responses (a generated quote PDF) come back as bytes, not JSON.

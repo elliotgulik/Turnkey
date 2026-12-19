@@ -246,16 +246,27 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     // The API documents quote_sent as an integer; some shapes are rejected (400) or silently ignored, so try
     // each and keep the first that stores both, else the first that stores the flag.
     const tried = []
+    const attempt = async (body) => {
+      const posted = await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}${e.providerReason ? ` ${e.providerReason}` : ''}`); return false })
+      if (!posted) return null
+      const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
+      tried.push(`${JSON.stringify(body)}: flag=${job?.quote_sent ?? '?'} stamp=${job?.quote_sent_stamp ?? '?'}`)
+      return job
+    }
+    // 1. The flag, with the time where ServiceM8 accepts both in one go.
     let flagOnly = null
     for (const body of [{ quote_sent: 1, quote_sent_stamp: stamp }, { quote_sent: '1', quote_sent_stamp: stamp }, { quote_sent: 1 }, { quote_sent: '1' }, { quote_sent: true }]) {
-      if (flagOnly && !('quote_sent_stamp' in body)) break
-      const posted = await request(businessId, `/job/${jobUuid}.json`, { method: 'POST', body }).then(() => true, (e) => { tried.push(`${JSON.stringify(body)}: ${String(e.message).slice(0, 80)}`); return false })
-      if (!posted) continue
-      const { data: job } = await request(businessId, `/job/${jobUuid}.json`).catch(() => ({ data: null }))
-      const stampKept = stampSet(job)
-      if (sentFlag(job) && stampKept) return { ok: true, verified: true, stampKept: true, stamp, jobStamp: job.quote_sent_stamp, body, tried }
-      if (sentFlag(job) && !flagOnly) flagOnly = { ok: true, verified: true, stampKept: false, stamp, jobStamp: job?.quote_sent_stamp ?? null, body }
-      tried.push(`${JSON.stringify(body)}: flag=${job?.quote_sent ?? '?'} stamp=${job?.quote_sent_stamp ?? '?'}`)
+      const job = await attempt(body)
+      if (sentFlag(job) && stampSet(job)) return { ok: true, verified: true, stampKept: true, stamp, jobStamp: job.quote_sent_stamp, body, tried }
+      if (sentFlag(job)) { flagOnly = { ok: true, verified: true, stampKept: false, stamp, jobStamp: job?.quote_sent_stamp ?? null, body }; break }
+    }
+    // 2. The flag holds but the time did not: send the time on its own (ServiceM8 has refused it alongside
+    // the flag), in the documented format and two near variants.
+    if (flagOnly) {
+      for (const body of [{ quote_sent_stamp: stamp }, { quote_sent_stamp: stamp.replace(' ', 'T') }, { quote_sent_stamp: stamp.slice(0, 16) }]) {
+        const job = await attempt(body)
+        if (sentFlag(job) && stampSet(job)) return { ...flagOnly, stampKept: true, jobStamp: job.quote_sent_stamp, stampBody: body, tried }
+      }
     }
     return flagOnly ? { ...flagOnly, tried } : { ok: false, verified: false, stampKept: false, stamp, tried }
   }
