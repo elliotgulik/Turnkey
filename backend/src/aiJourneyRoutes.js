@@ -189,8 +189,15 @@ export function installJourneyRoutes(app, h) {
     if (!deps.sm8Messaging?.markQuoteSent) throw fail('ServiceM8 is not connected', 409)
     const jobUuid = String(req.body?.jobUuid || '')
     const r = await deps.sm8Messaging.markQuoteSent(req.businessId, jobUuid)
-    await log(req.businessId, { automation: 'quoting', stage: 'quote_flagged_sent', outcome: r.verified ? 'success' : 'failed', actor: req.userId, summary: r.verified ? 'ServiceM8 quote marked as sent' : 'ServiceM8 did not keep the quote-sent flag', detail: { jobUuid, stamp: r.stamp } })
+    await log(req.businessId, { automation: 'quoting', stage: 'quote_flagged_sent', outcome: r.verified ? 'success' : 'failed', actor: req.userId, summary: r.verified ? 'ServiceM8 quote marked as sent' : 'ServiceM8 did not keep the quote-sent flag', detail: { jobUuid, stamp: r.stamp, stampKept: r.stampKept, tried: r.tried } })
     return r
+  }))
+
+  /** Owner-only, read-only: the quote-send fields ServiceM8 holds for a job. */
+  app.get(`${base}/servicem8/quote-fields/:jobUuid`, ...guard, route(async (req) => {
+    owner(req)
+    if (!deps.sm8Messaging?.quoteFields) throw fail('ServiceM8 is not connected', 409)
+    return deps.sm8Messaging.quoteFields(req.businessId, String(req.params.jobUuid || ''))
   }))
 
   app.put(`${base}/spend-limit`, ...guard, route(async (req) => {
