@@ -32,7 +32,7 @@ function fakeDb() {
 }
 
 function harness({ action = 'approve', now = NOW, settings = {} } = {}) {
-  const db = fakeDb(), sent = [], logs = []
+  const db = fakeDb(), sent = [], logs = [], jobReads = []
   const jobs = {
     [A]: { uuid: A, active: 1, status: 'Quote', generated_job_id: '763', company_name: 'Shaireen', quote_sent: true, quote_sent_stamp: '0000-00-00 00:00:00' },
     [B]: { uuid: B, active: 1, status: 'Quote', generated_job_id: '764', quote_sent: true, quote_sent_stamp: '0000-00-00 00:00:00' },
@@ -56,7 +56,7 @@ function harness({ action = 'approve', now = NOW, settings = {} } = {}) {
     if (p.startsWith('/jobcontact.json')) { const id = p.match(/job_uuid eq '([^']+)'/)[1]; return [{ type: 'JOB', first: id === A ? 'Shaireen' : 'Pat', email: `${id.slice(0, 4)}@example.com` }] }
     return []
   }
-  const sm8Request = async (biz, path) => ({ data: jobs[path.match(/\/job\/([^.]+)\.json/)[1]] })
+  const sm8Request = async (biz, path) => { const id = path.match(/\/job\/([^.]+)\.json/)[1]; jobReads.push(id); return { data: jobs[id] } }
   const email = { send: async (m) => { sent.push(m); return { via: 'servicem8' } } }
   const gate = async () => ({ action, reasons: action === 'approve' ? ['Draft Only mode'] : [] })
   const enqueueApproval = async (biz, item) => {
@@ -64,7 +64,7 @@ function harness({ action = 'approve', now = NOW, settings = {} } = {}) {
     db.items.push({ business_id: biz, status: 'pending', ...item }); return { id: `a${db.items.length}` }
   }
   const f = createQuoteFollowUps({ db, readList, sm8Request, email, gate, enqueueApproval, senderName: async () => 'Anton', log: async (b, e) => { logs.push(e) }, settings: async () => settings, now: () => now })
-  return { f, db, sent, logs }
+  return { f, db, sent, logs, jobReads }
 }
 
 test('steps: ServiceM8 wording for days 1, 3 and 7; day 14 stays off until it has wording', () => {
@@ -88,7 +88,7 @@ test('fromWall reads ServiceM8 Auckland wall time back to the same instant', () 
 })
 
 test('Draft mode: one follow-up per due quote parks for approval; replied, ServiceM8-followed, booked and young quotes are left alone', async () => {
-  const { f, db, sent } = harness()
+  const { f, db, sent, jobReads } = harness()
   const r = await f.scan('b')
   const by = Object.fromEntries(r.results.map((x) => [x.job, x.outcome]))
   assert.deepEqual(by, { [A]: 'approval', [B]: 'customer_replied', [C]: 'servicem8_automation', [D]: 'status_work_order', [E]: 'not_due' })
@@ -99,8 +99,11 @@ test('Draft mode: one follow-up per due quote parks for approval; replied, Servi
   assert.equal(it.payload.to, '1111@example.com'); assert.equal(it.payload.subject, 'Your Quote from Nova Exterior')
   assert.match(it.payload.bodyText, /^Hi Shaireen,\n\nJust following up on your quote/); assert.match(it.payload.bodyText, /Regards,\nAnton$/)
   assert.deepEqual(it.payload.servicem8, { jobUuid: A, jobNumber: '763', kind: 'quote_followup', step: 2 })
-  // A second sweep does not add another.
-  await f.scan('b'); assert.equal(db.items.length, 1)
+  // A second sweep does not add another, and does not re-read jobs already settled.
+  jobReads.length = 0
+  const again = await f.scan('b'); assert.equal(db.items.length, 1)
+  assert.equal(again.results.find((x) => x.job === C).outcome, 'servicem8_automation')
+  assert.deepEqual(jobReads.filter((x) => x === C || x === D), [])
 })
 
 test('a later step replaces an earlier draft nobody sent', async () => {
