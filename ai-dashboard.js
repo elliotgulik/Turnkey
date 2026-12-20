@@ -155,6 +155,7 @@
     }
     if (body.firstElementChild !== panel.node) body.replaceChildren(panel.node)
     el().querySelector('#ai-prompt').hidden = tab === 'chat'
+    el().querySelector('.ai-page').classList.toggle('ai-chat-mode', tab === 'chat')
     if (tab === 'chat') {
       // The chat keeps its own state and polling; the panel cache and 30-second redraws don't apply.
       if (root.TK_RADAR_CHAT) root.TK_RADAR_CHAT.mount(panel.node, { api: rawApi })
