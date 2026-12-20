@@ -77,7 +77,7 @@ test('scan (Draft mode): a decline marks the job Unsuccessful and drafts a thank
   const obj = approvals.find((a) => a.idempotency_key === 'sm8reply:e-obj')
   assert.equal(obj.payload.objection, 'too_expensive'); assert.match(obj.payload.bodyText, /which way you mean/)
   const q = approvals.find((a) => a.idempotency_key === 'sm8reply:e-q')
-  assert.match(q.title, /Customer question to answer/); assert.equal(q.kind, 'customer_reply'); assert.equal(q.payload.bodyText, undefined, 'no holding email for a question'); assert.match(q.payload.text, /back fence/)
+  assert.match(q.title, /Holding reply to #733/); assert.equal(q.kind, 'email_draft'); assert.match(q.payload.bodyText, /coming back to you shortly|come back to you shortly/, 'with paid AI off, a holding reply rather than silence'); assert.match(q.payload.customerText, /back fence/)
   // A second scan does nothing: every email is recorded.
   const again = await h.scan('biz')
   assert.equal(again.handled.length, 0)
@@ -98,8 +98,8 @@ test('scan: a hot-lead objection becomes a call prompt with no email; a job no l
 test('autonomous mode with live actions sends the reply itself and notes it on the job', async () => {
   const { h, sent, writes, approvals } = harness({ gateAction: 'execute' })
   await h.scan('biz')
-  assert.equal(approvals.length, 1, 'the question still goes to a person')
-  assert.equal(sent.length, 3)
+  assert.equal(approvals.length, 0, 'every reply goes out, the question with a holding reply')
+  assert.equal(sent.length, 4)
   assert.equal(sent[0].idempotencyKey, 'sm8reply:e-dec'); assert.equal(sent[0].kind, 'quote_reply')
   assert.ok(writes.filter((w) => w.path === '/note.json' && /Radar replied/.test(w.body.note)).length >= 3)
 })
@@ -108,16 +108,16 @@ test('templates: short, polite, Nova sign-off, nothing invented', () => {
   for (const [k, t] of Object.entries(QUOTE_REPLY_TEMPLATES)) { assert.match(t.body, /^Hi \{\{first_name\}\},/, k); assert.match(t.body, /\{\{sender\}\}$/, k); assert.ok(t.body.length < 400, k + ' is to the point'); assert.doesNotMatch(t.body, /\$\d/, k) }
 })
 
-test('with paid composing on, a question gets a drafted answer from the quote; an unanswerable one still goes to a person', async () => {
-  const answerer = { answer: async (b, { job, email }) => /back fence/.test(email.text) ? { body: 'Hi Dee,\n\nYes, the back fence is in the quote.\n\nCheers,\nElliot', subject: 'Re: q', needsHuman: false, model: 'test', facts: { quoted_lines: [], quote_total_incl_gst: 300, add_on_prices_incl_gst: 'none' } } : { body: '', needsHuman: true, needsHumanReason: 'availability is not in the facts', facts: {} } }
+test('with paid composing on, a question gets a drafted answer from the quote; an unsure one is still drafted, flagged for checking', async () => {
+  const answerer = { answer: async (b, { job, email }) => /back fence/.test(email.text) ? { body: 'Hi Dee,\n\nYes, the back fence is in the quote.\n\nCheers,\nElliot', subject: 'Re: q', needsHuman: false, model: 'test', facts: { quoted_lines: [], quote_total_incl_gst: 300, add_on_prices_incl_gst: 'none' } } : { body: 'Hi Wira,\n\nSaturday could work; I will confirm the time shortly.\n\nCheers,\nElliot', needsHuman: true, needsHumanReason: 'availability is not in the facts', model: 'test', facts: {} } }
   const { h, approvals } = harness({ answerer })
   const out = await h.scan('biz')
   const q = approvals.find((a) => a.idempotency_key === 'sm8reply:e-q')
   assert.equal(q.kind, 'email_draft'); assert.match(q.title, /^Answer to #733 Test/); assert.match(q.payload.bodyText, /back fence is in the quote/); assert.equal(q.payload.draftedBy, 'test')
   assert.equal(out.handled.find((x) => x.job === 733).action, 'answered:question')
   const r = await h.handle('biz', { uuid: 'e-when', from_email: 'w@example.com', subject: 'Re: quote', message_text: 'Can you do it this Saturday morning?' }, { uuid: 'job-8', generated_job_id: 738, status: 'Quote', company_name: 'Wira' })
-  assert.equal(r.action, 'question'); assert.equal(r.status, 'approval')
-  const item = approvals.at(-1); assert.equal(item.kind, 'customer_reply'); assert.match(item.reason, /could not answer from the quote: availability/)
+  assert.equal(r.action, 'answered:question'); assert.equal(r.status, 'approval')
+  const item = approvals.at(-1); assert.equal(item.kind, 'email_draft'); assert.match(item.title, /check: availability is not in the facts/); assert.match(item.payload.bodyText, /Saturday could work/)
 })
 
 test('an objection reply is adapted to the customer when Claude is on, and falls back to the template when it cannot be trusted', async () => {

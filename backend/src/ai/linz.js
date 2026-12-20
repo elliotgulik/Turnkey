@@ -81,18 +81,41 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     const F = { number: pick('address_number'), road: pick('full_road_name', 'road_name'), unit: pick('unit_value'), suburb: pick('suburb_locality'), town: pick('town_city') }
     const core = `${F.number}=${Number(parsed.number)} AND ${F.road} ILIKE '${esc(parsed.road)}%'`
     let filter = core
-    if (parsed.unit) filter = `${F.unit}='${esc(parsed.unit)}' AND ${filter}`
+    // Unit filter only when the layer has a unit field (NZ Addresses 123113 rejects "unit_value" with a 400).
+    const unitField = fields.includes(F.unit)
+    if (parsed.unit && unitField) filter = `${F.unit}='${esc(parsed.unit)}' AND ${filter}`
     if (parsed.suburb) filter += ` AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')`
     let fc = await wfs(layers.addresses, { cql_filter: filter, count: '10' })
     if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: core, count: '10' })
     // "184C" must not also match 184A/184B, and a bare "11" must not pull in 11A when 11 itself exists.
     let feats = fc.features || []
+    if (parsed.unit && !unitField) { const u = new RegExp(`^(?:unit|flat)?\\s*${String(parsed.unit).replace(/[^0-9A-Za-z]/g, '')}\\s*[/-]`, 'i'); const hit = feats.filter((f) => u.test(String(f.properties.full_address || ''))); if (hit.length) feats = hit }
     const startsWith = (f, prefix) => new RegExp(`^(?:[0-9A-Za-z]+\\s*[/-]\\s*)?${prefix}\\b`, 'i').test(String(f.properties.full_address || ''))
     if (parsed.suffix) feats = feats.filter((f) => startsWith(f, `${Number(parsed.number)}${parsed.suffix}`))
     else if (feats.some((f) => startsWith(f, `${Number(parsed.number)} `))) feats = feats.filter((f) => startsWith(f, `${Number(parsed.number)} `))
+    const unitOf = (f) => f.properties.unit_value || (String(f.properties.full_address || '').match(/^([0-9A-Za-z]+)\s*\/\s*\d/) || [])[1] || null
     const candidates = feats.map((f) => ({
-      addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: f.properties.unit_value || null,
+      addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: unitOf(f),
       suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
+      lng: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], parcelId: f.properties.parcel_id ? String(f.properties.parcel_id) : null,
+    }))
+    return { candidates, parsed }
+  }
+
+  /** Addresses on a street when no house number was given ("Royton Avenue", "Fredrica Crescent, Milldale"). */
+  async function findStreet(text) {
+    const parsed = parseStreetOnly(text)
+    if (!parsed) return { candidates: [], parsed: null }
+    const esc = (s) => String(s).replace(/'/g, "''")
+    const fields = await describe(layers.addresses).catch(() => [])
+    const pick = (...names) => names.find((n) => fields.includes(n)) || names[0]
+    const F = { road: pick('full_road_name', 'road_name'), suburb: pick('suburb_locality'), town: pick('town_city') }
+    const core = `${F.road} ILIKE '${esc(parsed.road)}'`
+    let fc = await wfs(layers.addresses, { cql_filter: parsed.suburb ? `${core} AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')` : core, count: '200' })
+    if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: core, count: '200' })
+    const candidates = (fc.features || []).map((f) => ({
+      addressId: String(f.properties.address_id ?? f.id), full: f.properties.full_address || f.properties.full_address_ascii, unit: f.properties.unit_value || (String(f.properties.full_address || '').match(/^([0-9A-Za-z]+)\s*\/\s*\d/) || [])[1] || null,
+      number: Number(f.properties.address_number) || null, suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
       lng: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], parcelId: f.properties.parcel_id ? String(f.properties.parcel_id) : null,
     }))
     return { candidates, parsed }
@@ -178,10 +201,32 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     } finally { clearTimeout(t) }
   }
 
-  return { configured, capabilities, describe, findAddress, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
+  return { configured, capabilities, describe, findAddress, findStreet, parcelAt, buildingsIn, elevation, heightProfile, aerialTile, layers, attribution: ATTRIBUTION }
 }
 
 // ---------------- pure helpers ----------------
+const ROAD_TYPES = { street: 'Street', st: 'Street', road: 'Road', rd: 'Road', avenue: 'Avenue', ave: 'Avenue', drive: 'Drive', dr: 'Drive', place: 'Place', pl: 'Place', crescent: 'Crescent', cres: 'Crescent', terrace: 'Terrace', tce: 'Terrace', highway: 'Highway', hwy: 'Highway', lane: 'Lane', ln: 'Lane', close: 'Close', cl: 'Close', way: 'Way', grove: 'Grove', gr: 'Grove', parade: 'Parade', court: 'Court', ct: 'Court', rise: 'Rise', glen: 'Glen', heights: 'Heights', boulevard: 'Boulevard', square: 'Square', mews: 'Mews', loop: 'Loop', view: 'View', quay: 'Quay', track: 'Track' }
+/**
+ * A street with no house number: "Royton Avenue", "Fredrica Crescent, Milldale". Needs a road type, so a suburb
+ * alone ("Manukau") or junk ("Ssss") is not a street. Returns { road, suburb } or null. Pure.
+ */
+export function parseStreetOnly(text) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!s || /\d/.test(s.split(',')[0])) return null
+  const [first, ...rest] = s.split(',').map((x) => x.trim())
+  const m = /^([A-Za-z' .-]+?)\s+([A-Za-z]+)\.?$/.exec(first)
+  if (!m || !ROAD_TYPES[m[2].toLowerCase()]) return null
+  const suburb = rest.join(', ').replace(/\b(auckland|new zealand|nz)\b/gi, '').replace(/\b\d{4}\b/g, '').replace(/^[, ]+|[, ]+$/g, '').split(',')[0].trim() || null
+  return { road: `${m[1].trim()} ${ROAD_TYPES[m[2].toLowerCase()]}`.replace(/\b\w/g, (c) => c.toUpperCase()), suburb }
+}
+
+/** The address to price when only the street is known: a house (not a unit) from the middle of the street. Pure. */
+export function typicalOnStreet(candidates = []) {
+  const houses = candidates.filter((c) => !c.unit && c.lat != null)
+  const pool = (houses.length ? houses : candidates.filter((c) => c.lat != null)).slice().sort((a, b) => (a.number || 0) - (b.number || 0))
+  return pool.length ? pool[Math.floor(pool.length / 2)] : null
+}
+
 export function parseNzAddress(text) {
   const s = String(text || '').replace(/\s+/g, ' ').trim()
   const m = /^(?:(?:unit|flat|apt|apartment)\s*([0-9A-Za-z]+)\s+|([0-9A-Za-z]+)\s*[\/-]\s*)?(\d+)\s*([A-Za-z]?)\s+([A-Za-z' .-]+?)\s*(?:,|$)\s*(.*)$/i.exec(s)

@@ -8,7 +8,8 @@
 //               told to book it (the status change to Work Order stays with staff)
 //   objection → Nova's reply for that objection (objections.js); "not happy with
 //               their current cleaner" is a hot lead to call, no email
-//   question / other → no email; the customer's words go to Approvals for a person to answer
+//   question / other → Claude drafts an answer from the quote (always: a draft it is unsure of is
+//               flagged for checking, never dropped); with paid AI off, a short holding reply
 // Replies go through the business's email assistant gate: Draft mode parks them as
 // approval items; only autonomous mode with live actions sends them unseen.
 // Nothing is invented: every reply is a template filled from the record.
@@ -28,6 +29,12 @@ export const QUOTE_REPLY_TEMPLATES = Object.freeze({
 No worries at all, and thanks for letting us know rather than leaving us guessing. If anything changes down the track, or you'd like a hand with something else at the property, we're here.
 
 All the best,
+{{sender}}` },
+  holding: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
+
+Thanks for getting back to us. I'm just checking the details and will come back to you shortly with an answer.
+
+Cheers,
 {{sender}}` },
   accept_ack: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
 
@@ -82,7 +89,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
   /** Send now or park for approval, by the email assistant's mode. Returns 'sent' | 'approval' | 'blocked'. */
-  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {} }) {
+  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null }) {
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
     if (d.action === 'execute' && !extra.quoteChange) {
@@ -92,7 +99,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       return 'sent'
     }
     if (d.action === 'blocked') return 'blocked'
-    await enqueueApproval(businessId, { kind: 'email_draft', automation: 'email_assistant', idempotency_key: `sm8reply:${m.emailUuid}`, priority: m.kind === 'accept' ? 'high' : 'normal', confidence, title: title.slice(0, 200), reason: d.reasons?.join(', ') || 'Draft mode', job_id: null, payload })
+    await enqueueApproval(businessId, { kind: 'email_draft', automation: 'email_assistant', idempotency_key: `sm8reply:${m.emailUuid}`, priority: priority || (m.kind === 'accept' ? 'high' : 'normal'), confidence, title: title.slice(0, 200), reason: d.reasons?.join(', ') || 'Draft mode', job_id: null, payload })
     return 'approval'
   }
 
@@ -131,12 +138,21 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       // With paid composing on, Claude answers from the quote's own facts; a draft the facts
       // cannot support (or any figure not in them) goes to a person instead.
       let drafted = null
-      if (answerer && !esc.length) {
+      // Elliot (20 Dec 2026): Radar answers every reply. Complaints and the like get a draft too (high priority,
+      // never sent unseen); only an email aimed at the assistant itself is left for a person.
+      const injected = esc.includes('prompt_injection')
+      if (answerer && !injected) {
         try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
       }
-      if (drafted && !drafted.needsHuman && drafted.body.trim()) {
-        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
+      if (drafted?.body?.trim()) {
+        const check = [drafted.needsHuman && (drafted.needsHumanReason || 'Claude was unsure'), esc.length && esc.join(', ')].filter(Boolean).join('; ')
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, escalations: esc, priority: esc.length ? 'high' : null, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}${check ? ` (check: ${check})` : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, check: check || null, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
         return { kind: c.kind, action: `answered:${c.kind}`, status }
+      }
+      if (!injected) {
+        // No Claude draft (paid AI off or the call failed): a short, true holding reply, so nobody waits unanswered.
+        status = await reply(businessId, fill('holding'), { category: 'general', confidence: 0.6, escalations: esc, priority: esc.length ? 'high' : null, title: `Holding reply to ${who}: answer their ${c.kind === 'question' ? 'question' : 'email'} properly from the job`, extra: { customerText, draftedBy: 'template' } })
+        return { kind: c.kind, action: `holding:${c.kind}`, status }
       }
       // Otherwise a person answers. No holding email: the customer's own words go to Approvals.
       await enqueueApproval(businessId, { kind: 'customer_reply', automation: 'email_assistant', idempotency_key: `sm8reply:${e.uuid}`, priority: esc.length ? 'high' : 'normal', confidence: 0.6, title: `${esc.length ? `Needs a person (${esc.join(', ')})` : c.kind === 'question' ? 'Customer question to answer' : 'Customer reply to answer'}: ${who}`, reason: drafted?.needsHumanReason ? `Radar could not answer from the quote: ${drafted.needsHumanReason}` : c.kind === 'question' ? 'They asked something Radar must not guess at (price, scope or timing). Reply from the ServiceM8 job.' : 'Not a clear yes, no or objection. Read it and reply from the ServiceM8 job.', job_id: null, payload: { approvalKind: 'customer_reply', from: e.from_email, subject: e.subject, text: customerText, servicem8: { jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: c.kind } } })

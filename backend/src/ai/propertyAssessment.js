@@ -24,6 +24,7 @@ export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 15, roof_treatm
 import { createLimiter } from './concurrency.js'
 import { assessmentPassViews } from './outlineProviders.js'
 import { evidenceHash } from './propertyCache.js'
+import { parseStreetOnly, typicalOnStreet } from './linz.js'
 
 // Nova works across Auckland: of several addresses with the same number and street, the likeliest is in Auckland,
 // and of several there, the one nearest the city centre. Exported for tests.
@@ -69,11 +70,25 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
     if (!linzOn && !geocoder && !p.hint?.lat) {
       propertyMatch = { ambiguous: false, confidence: 0, reason: 'LINZ_API_KEY not configured: no outline data' }
     } else if (p.address) {
-      let linzFound = linzOn ? await limit(() => linz.findAddress(p.address)).catch((e) => ({ candidates: [], parsed: null, error: String(e?.message || e).slice(0, 200) })) : null
+      // Elliot (20 Dec 2026): a street with no house number is quoted for a typical home on that street, with a
+      // line asking the customer to confirm the address, rather than held to ask for the number.
+      const streetOnly = linzOn && linz.findStreet && !/\d/.test(String(p.address).split(',')[0]) ? parseStreetOnly(p.address) : null
+      let linzFound = streetOnly ? null : linzOn ? await limit(() => linz.findAddress(p.address)).catch((e) => ({ candidates: [], parsed: null, error: String(e?.message || e).slice(0, 200) })) : null
+      if (streetOnly) {
+        const st = await limit(() => linz.findStreet(p.address)).catch((e) => ({ candidates: [], error: String(e?.message || e).slice(0, 200) }))
+        providersTried.push(st.error ? `linz_street:error (${st.error.slice(0, 120)})` : 'linz_street')
+        const auck = st.candidates.filter((c) => /\bauckland\b/i.test(c.full || ''))
+        const pick = typicalOnStreet(auck.length ? auck : st.candidates)
+        if (pick) {
+          addr = pick; lat = pick.lat; lng = pick.lng; sources.add('linz_addresses')
+          const suburbs = [...new Set(st.candidates.map((c) => c.suburb).filter(Boolean))]
+          propertyMatch = { ambiguous: false, confidence: 0.4, guessed: true, streetOnly: true, addressId: pick.addressId, full: pick.full, reason: `No house number given: priced on ${pick.full}, a typical home on ${streetOnly.road}${suburbs.length > 1 ? ` (the street is also in ${suburbs.filter((x) => x !== pick.suburb).join(', ')})` : ''}`, alternatives: [] }
+        } else propertyMatch = { ambiguous: true, confidence: 0, reason: `No address found on ${streetOnly.road}${streetOnly.suburb ? `, ${streetOnly.suburb}` : ''}` }
+      }
       // The geocoder only runs when LINZ is not the source: unset, or failing (a bad key, an outage). LINZ answers are authoritative when present.
       // ...or when LINZ answers but has no record of the address (new subdivisions, spelling), so a lead is not lost.
       const linzUsable = linzFound && !linzFound.error && linzFound.candidates.length > 0
-      const geoFound = !linzUsable && geocoder && p.hint?.lat == null ? await limit(() => geocoder.geocode(p.address)).catch(() => []) : null
+      const geoFound = !linzUsable && !(streetOnly && lat != null) && geocoder && p.hint?.lat == null ? await limit(() => geocoder.geocode(p.address)).catch(() => []) : null
       if (linzFound?.error) { providersTried.push(`linz_addresses:error (${linzFound.error.slice(0, 120)})`); console.warn('[assess] LINZ address lookup failed:', linzFound.error); linzFound = null }
       if (linzFound) {
         providersTried.push('linz_addresses')

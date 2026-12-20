@@ -23,14 +23,18 @@ import { assembleStoreys, evidenceFromAttributes, evidenceFromCustomerAnswer, st
 import { estimateUnknowns, quantityFor } from './propertyAssessment.js'
 import { personalObjectionReply } from './objections.js'
 import { contactReviewReason } from './handoffSync.js'
+import { parseStreetOnly } from './linz.js'
 
 export const SLOT_OFFER_COUNT = 3
 export const CUSTOMER_NUDGE_DAYS = 3
 export const CUSTOMER_GIVE_UP_DAYS = 14
 
 const REQUIRED_FOR_QUOTE = ['property_address', 'services']
-/** A quotable address has a street number: 'Drury' or 'Nelson Street' alone is asked about, never guessed around (rule from Elliot, 13 Dec 2026). */
-export function hasStreetAddress(a) { return /\d/.test(String(a || '')) }
+/**
+ * A quotable address has a street number, or at least a named street: Elliot (20 Dec 2026) wants "Royton Avenue"
+ * quoted for a typical home on the street with a "please confirm the address" line. A suburb alone ('Drury') is asked about.
+ */
+export function hasStreetAddress(a) { return /\d/.test(String(a || '')) || !!parseStreetOnly(a) }
 const STOREY_QUESTION = 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.'
 const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
 /**
@@ -225,10 +229,11 @@ export function createJourneyEngine(deps) {
    * Run an outward action through the gate. Returns true if performed now.
    * When approval is needed the action is parked on the journey.
    */
-  async function guarded(j, step, { confidence = 1, escalations = [], category, valueInclGst, uncertaintyPct, title, payload, perform }) {
+  async function guarded(j, step, { confidence = 1, escalations = [], category, valueInclGst, uncertaintyPct, title, payload, perform, mustApprove = null }) {
     const key = `${step}:${payload?.idempotencyKey || ''}`
     if (stepDone(j, key)) return true
-    const decision = await gate({ businessId: j.business_id, step, confidence, escalations, category, valueInclGst, uncertaintyPct, journey: j })
+    // mustApprove: always parked for an owner, whatever the mode (complaints, damage, refunds).
+    const decision = mustApprove ? { action: 'approve', reasons: [mustApprove], priority: 'high' } : await gate({ businessId: j.business_id, step, confidence, escalations, category, valueInclGst, uncertaintyPct, journey: j })
     if (decision.action === 'blocked') {
       await save(j, { waiting_on: 'system', blocked_reason: decision.reasons.join('; '), next_action_at: iso(now() + 15 * 60000) })
       // 'skipped' is the activity-log outcome for a blocked step (the log's check constraint has no 'blocked').
@@ -332,12 +337,34 @@ export function createJourneyEngine(deps) {
     if (j.waiting_on !== 'approval') await save(j, { waiting_on: 'customer' })
   }
 
+  /** A complaint, damage claim or refund request: Claude drafts the reply; an owner checks it before it goes. */
+  async function handleSensitive(j, email, t) {
+    const message = await deps.compose(j, 'answer', { question: email.body_text || email.snippet || '', quote: data(j).quote, sensitive: t.escalations }).catch(() => null)
+    if (!message?.body?.trim()) return false
+    mergeFacts(j, t)
+    await guarded(j, 'answer_question', {
+      confidence: t.confidence, category: t.category, escalations: t.escalations,
+      title: `Reply to ${data(j).facts.name || j.email_address} (${t.escalations.join(', ')}): check before sending`, mustApprove: `Customer ${t.escalations.join(', ')}: an owner checks the reply`,
+      payload: { approvalKind: 'email_draft', to: j.email_address, subject: message.subject, bodyText: message.body, threadId: j.thread_id, idempotencyKey: `sensitive:${email.id}`, inReplyTo: email.id, customerText: String(email.body_text || email.snippet || '').slice(0, 2000) },
+      perform: (p) => sendEmail(j, 'answer', p),
+    })
+    markStep(j, `sensitive:${email.id}`, { escalations: t.escalations })
+    if (j.waiting_on !== 'approval') await save(j, { waiting_on: 'customer' })
+    return true
+  }
+
   async function handleInbound(j, email) {
     const t = await deps.triage(j, email)
     data(j).lastTriage = { category: t.category, confidence: t.confidence, summary: t.summary, escalations: t.escalations, at: iso() }
     await activity(j, 'email_classified', 'success', `${t.category} (${Math.round(t.confidence * 100)}%): ${t.summary}`)
     if (t.category === 'spam') { await save(j, { waiting_on: null }); if (j.state === 'new') await setState(j, 'closed', { blocked_reason: 'spam' }); return }
     if (t.escalations.includes('needs_review')) return escalate(j, `Customer reply needs a person (automated reading is off): ${t.summary}`, { key: `review:${email.id}`, kind: 'customer_reply', priority: 'normal' })
+    // Elliot (20 Dec 2026): every customer email gets a drafted reply. A complaint, damage claim or refund request is
+    // drafted too and parked at high priority (the escalation keeps it from ever going out unseen).
+    if (!t.injectionSuspected && !t.escalations.includes('prompt_injection') && t.escalations.some((e) => ['complaint', 'damage', 'refund'].includes(e))) {
+      const drafted = await handleSensitive(j, email, t)
+      if (drafted) return
+    }
     if (t.injectionSuspected || t.escalations.some((e) => ['complaint', 'damage', 'refund', 'prompt_injection'].includes(e))) {
       return escalate(j, t.escalations.includes('prompt_injection') ? 'Email contains instructions aimed at the assistant' : `Customer message needs a person (${t.escalations.join(', ')})`, { kind: t.escalations.includes('complaint') ? 'complaint' : 'failed_automation', key: email.id, emailId: email.id, triage: t })
     }
@@ -577,11 +604,18 @@ export function createJourneyEngine(deps) {
     }
     data(j).assessment = { id: a.assessmentId || null, at: iso(), attributes: a.attributes, quantities: a.quantities, lat: a.lat, lng: a.lng, unknowns: a.unknowns, sources: a.sources, propertyMatch: a.propertyMatch, reused, storeys }
     data(j).timings = { ...(data(j).timings || {}), assess: { ms: now() - t0, reused, at: iso() } }
-    if (a.propertyMatch?.ambiguous) return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
+    // Nothing on the map matches what they typed: ask them for the address (no person needed), once per address given.
+    if (a.propertyMatch?.ambiguous) {
+      if (!stepDone(j, `address_asked:${f.property_address || ''}`)) {
+        markStep(j, `address_asked:${f.property_address || ''}`, { reason: a.propertyMatch.reason })
+        return askCustomer(j, [{ key: 'property_address', why: `we couldn't find "${f.property_address || ''}" on the map`, question: 'What is the full street address of the property (number, street and suburb)?' }])
+      }
+      return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
+    }
     const unknowns = [...(a.unknowns || [])]
     const assumptions = []
     if (a.propertyMatch?.guessed) {
-      assumptions.push(`Address not certain: quoted for ${a.propertyMatch.full}${a.propertyMatch.alternatives?.length ? ` (also matches ${a.propertyMatch.alternatives.join('; ')})` : ''}. The quote asks the customer to confirm it.`)
+      assumptions.push(a.propertyMatch.streetOnly ? `${a.propertyMatch.reason}. The quote asks the customer to confirm the address.` : `Address not certain: quoted for ${a.propertyMatch.full}${a.propertyMatch.alternatives?.length ? ` (also matches ${a.propertyMatch.alternatives.join('; ')})` : ''}. The quote asks the customer to confirm it.`)
       f.property_address = a.propertyMatch.full
       data(j).addressToConfirm = a.propertyMatch.full
     }
