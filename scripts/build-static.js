@@ -14,6 +14,7 @@ fs.rmSync(target, { recursive: true, force: true });
 fs.mkdirSync(target, { recursive: true });
 const assets = [
   "index.html",
+  "app-assets.js",
   "employee.html",
   "employee-portal.js",
   "employee-portal.css",
@@ -146,8 +147,13 @@ console.log("Prepared " + assets.length + " public assets in .netlify-dist");
 // in the freshly served HTML, not reuse yesterday's cached behaviour.
 const indexPath = path.join(target, 'index.html');
 let indexHtml = fs.readFileSync(indexPath, 'utf8');
-for (const name of ['sales-platform.js', 'quote-intake.js', 'door-knock-quote.js', 'nova-lead-manager.js']) {
-  const version = createHash('sha256').update(fs.readFileSync(path.join(target, name))).digest('hex').slice(0, 16);
-  indexHtml = indexHtml.replace(new RegExp('(src=")' + name.replace(/\./g, '\\.') + '(?:\\?[^"]*)?(")', 'g'), (_, prefix, suffix) => prefix + name + '?v=' + version + suffix);
-}
-fs.writeFileSync(indexPath, indexHtml);
+// Defer classic scripts in their existing dependency order. Extract only the
+// large application script; recovery redirects remain immediate and inline.
+const {prepareAppShell,versionLocalAssets}=require('./prepare-app-shell.js');
+const prepared=prepareAppShell(indexHtml,(name,code)=>{
+  const file=path.join(target,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,code);
+});
+fs.writeFileSync(indexPath,versionLocalAssets(prepared.html,name=>{
+ const file=path.resolve(target,name);if(!file.startsWith(target+path.sep)||!fs.existsSync(file))return null;
+ return fs.readFileSync(file);
+}));

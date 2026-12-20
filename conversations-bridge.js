@@ -103,6 +103,8 @@
     const safe = publicRecord(r);
     // Actual helper contract: buildDocPDF(mode, record, 'base64') returns raw
     // base64; its default returns a Blob and is intentionally not used here.
+    await global.TK_ASSETS?.load('pdf');
+    assertScope(start);
     const contentBase64 = buildDocPDF(mode, safe, 'base64');
     if (typeof contentBase64 !== 'string' || !contentBase64 || contentBase64.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(contentBase64)) throw Error('The PDF could not be generated. Nothing was sent.');
     if (contentBase64.length > 16 * 1024 * 1024) throw Error('The PDF exceeds the 12 MB attachment limit.');

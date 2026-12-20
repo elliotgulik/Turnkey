@@ -49,13 +49,13 @@ test('switch during a save prevents subsequent writes and rejects old records',a
 });
 test('startup waits for database load and no longer loads an unscoped cache',()=>{
  const auth=section('async function handleAuthedSession(session){','// Real "last active');
- assert.ok(auth.indexOf('await loadFromSupabase()')<auth.indexOf('showApp()'));
+ assert.ok(auth.indexOf('await Promise.all([loadFromSupabase(),loadBusinessProfile()])')>=0&&auth.indexOf('await Promise.all([loadFromSupabase(),loadBusinessProfile()])')<auth.indexOf('showApp()'));
  assert.ok(!html.includes('if(!goals.length)loadState()'));
  for(const script of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g))if(script[1].trim())new vm.Script(script[1]);
 });
 test('auth clears the old business before waiting and never reveals an obsolete session',async()=>{
  let finishLoad;let shown=0;let hidden=0;
- const ctx=context({records:[{name:'A customer'}],goals:[{label:'A goal'}],currentUserId:'user-A',supabaseSyncTimer:null,clearAccountConnections(){},clearTimeout(){},showWorkspaceLoading(){hidden++},showAuth(){hidden++},showApp(){shown++},resolveProfile:async()=>({businessId:'B',role:'owner'}),window:{TK_MFA:{reset(){},requireFor:async()=>true},TK_SALES_PLATFORM:{reset(){}}},loadState(){return false},applyRoleVisibility(){},loadFromSupabase:()=>new Promise(resolve=>finishLoad=resolve)});
+ const ctx=context({records:[{name:'A customer'}],goals:[{label:'A goal'}],currentUserId:'user-A',supabaseSyncTimer:null,clearAccountConnections(){},clearTimeout(){},showWorkspaceLoading(){hidden++},showAuth(){hidden++},showApp(){shown++},resolveProfile:async()=>({businessId:'B',role:'owner'}),window:{TK_MFA:{reset(){},requireFor:async()=>true},TK_SALES_PLATFORM:{reset(){}}},loadState(){return false},applyRoleVisibility(){},loadBusinessProfile:async()=>{},loadFromSupabase:()=>new Promise(resolve=>finishLoad=resolve)});
  vm.runInContext(section('async function handleAuthedSession(session){','// Real "last active'),ctx);
  const auth=ctx.handleAuthedSession({user:{id:'user-B'}});
  await new Promise(resolve=>setImmediate(resolve));
@@ -160,4 +160,13 @@ test('a saved salesperson is restored on another company member’s fresh sessio
  const reader=context({currentUserId:'luca',sb:db(),newRecord:d=>({...d})});
  vm.runInContext(section('async function loadFromSupabase(){','function scheduleSupabaseSync(){'),reader);
  assert.equal(await reader.loadFromSupabase(),true);assert.equal(reader.records[0].salespersonName,'Luca Anderson');assert.equal(reader.records[0].assignedSalespersonId,'servicem8:luca');
+});
+
+test('startup opens the workspace after account data and pricing, before optional integrations',async()=>{
+ let jobsReady,pricingReady,shown=0,scheduled=0,jobsStarted=false,pricingStarted=false;
+ const ctx=context({currentUserId:'owner',supabaseSyncTimer:null,clearTimeout(){},showWorkspaceLoading(){},showApp(){shown++},subscribeRealtime(){},resolveProfile:async()=>({businessId:'A',role:'owner'}),TK_MFA:{requireFor:async()=>true},loadState(){},applyRoleVisibility(){},loadFromSupabase(){jobsStarted=true;return new Promise(resolve=>jobsReady=resolve)},loadBusinessProfile(){pricingStarted=true;return new Promise(resolve=>pricingReady=resolve)},seedDocTemplateFromProfile(){},preloadLogoDataUrl(){},sessionStorage:{getItem:()=>null},switchView(){},location:{search:''},dispatchEvent(){},Event:class{},setTimeout(fn){scheduled++;return 1}});
+ vm.runInContext(section('async function handleAuthedSession(session){','// Real "last active'),ctx);
+ const start=ctx.handleAuthedSession({user:{id:'owner'}});await new Promise(resolve=>setImmediate(resolve));assert.equal(jobsStarted,true);assert.equal(pricingStarted,true);
+ jobsReady(true);await new Promise(resolve=>setImmediate(resolve));assert.equal(shown,0,'pricing must be loaded before quoting is available');pricingReady();await start;
+ assert.equal(shown,1);assert.equal(scheduled,1,'optional hydration is scheduled after the visible workspace');assert.equal(ctx.businessStateReady,true);
 });

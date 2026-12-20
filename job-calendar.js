@@ -1304,7 +1304,10 @@
   function tkRenderCalendar() {
     const host = ensureSkeleton();
     if (!host) return;
-    return load({ cached: true });
+    const data=load({ cached: true });
+    const owner=state;
+    if(root.TK_ASSETS)void root.TK_ASSETS.load('calendar').then(()=>{if(state===owner&&host.isConnected&&host.classList.contains('active'))renderMain();}).catch(error=>console.warn('Calendar grid unavailable; using agenda',error));
+    return data;
   }
 
   function patchDesktopNav() {

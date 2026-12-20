@@ -32,7 +32,8 @@
  let timer,cycle=0,warming=false;const scroll=new Map();
  const active=()=>document.querySelector('.view.active')?.id.replace('view-','');
  const draws={dashboard:()=>root.renderDashboard(),pipeline:()=>root.render(),leads:()=>root.TK_NOVA_LEAD_MANAGER?.render(),sales:()=>root.renderSales(),goals:()=>root.renderGoals(),customers:()=>root.renderCustomers(),pricing:()=>root.renderPricing(),operations:()=>root.TK_OPERATIONS?.refresh(),inbox:()=>root.renderInbox(),worklog:()=>root.TK_JOB_WORK?.openWorkLogPage()};
- function schedule(delay=250){clearTimeout(timer);timer=setTimeout(warm,delay);}
+ function schedule(delay=2500){clearTimeout(timer);timer=setTimeout(warm,delay);}
+ const idle=()=>new Promise(resolve=>{if(root.requestIdleCallback)root.requestIdleCallback(resolve,{timeout:2000});else setTimeout(resolve,120);});
  async function warm(){
   if(warming||!ready()||document.hidden)return;
   warming=true;const token=cycle,owner=scope();
@@ -40,6 +41,8 @@
    const manager=typeof currentUserRole!=='undefined'&&['owner','manager'].includes(currentUserRole);
    const names=manager?['dashboard','leads','customers','sales','goals','pricing','operations','inbox','worklog']:['operations','worklog','inbox'];
    for(const name of names){
+    await idle();
+    if(navigator.scheduling?.isInputPending?.())continue;
     if(token!==cycle||owner!==scope()||!ready()||document.hidden)break;
     const host=document.getElementById('view-'+name);
     if(!host||name===active()||host.contains(document.activeElement))continue;

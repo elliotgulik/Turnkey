@@ -71,3 +71,19 @@
   for = "/*"
   [headers.values]
     Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; frame-src 'self' https: blob:; worker-src 'self' blob:; media-src 'self' https: blob:; object-src 'none'; base-uri 'self'"
+
+
+# Content-addressed application code and pinned vendor versions never change
+# at the same URL. The HTML shell always revalidates to discover new versions.
+[[headers]]
+  for = "/assets/generated/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+[[headers]]
+  for = "/assets/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"

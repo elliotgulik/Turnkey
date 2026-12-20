@@ -16,10 +16,9 @@ window.TK_REDIRECTING_RECOVERY=true;
 location.replace('/reset-password.html'+location.search+location.hash);
 }}
 </script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" integrity="sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk" crossorigin="anonymous"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.110.6" integrity="sha384-GyhLKJoRcMXYwIJUTyx0/uSPYliVPdRYYXJm3G6zyMjKShNs8jLM7WaLpk8Vr4W/" crossorigin="anonymous"></script>
+<script src="assets/vendor/supabase-2.110.6.min.js" integrity="sha384-GyhLKJoRcMXYwIJUTyx0/uSPYliVPdRYYXJm3G6zyMjKShNs8jLM7WaLpk8Vr4W/" crossorigin="anonymous"></script>
+<script src="app-assets.js?v=20261221a"></script>
 <script src="auth-mfa.js?v=20261103accounts1"></script>
-<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" integrity="sha384-B1OFx8Gy9GjPu8UbUyXbGQpzll9ubAUQ9agInFJ8NnD7nYG1u/CLR+Sqr5yifl4q" crossorigin="anonymous"></script>
 <script src="config.js?v=20261017a"></script>
 <script src="session-flow.js?v=20261019a"></script>
 <script src="pricing-engine.js?v=20261109names1"></script>
@@ -32,7 +31,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
      case), so this stays a plain unconditional tag like every other CDN
      dependency above rather than something injected at runtime. -->
 <script>window.OneSignalDeferred=window.OneSignalDeferred||[];</script>
-<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer crossorigin="anonymous"></script>
+<script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" async crossorigin="anonymous"></script>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2e9486">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2148,44 +2147,32 @@ function applyWeather(days){
   WEATHER.length=0;
   days.forEach(d=>WEATHER.push(d));
   weatherLive=true;weatherFetchedAt=Date.now();
-  try{localStorage.setItem('turnkey-wx',JSON.stringify({at:weatherFetchedAt,days}));}catch(e){}
 }
-function fetchLiveWeather(){
-  // use a fresh-enough cache first (3h)
+let weatherFlight=null,weatherFlightOwner=null;
+async function fetchLiveWeather({force=false}={}){
+  const scope=captureAccountScope();
+  const lat=currentBusinessProfile?.region_lat??WX_LAT,lon=currentBusinessProfile?.region_lng??WX_LON;
+  const key='turnkey-wx:'+lat+':'+lon,owner=JSON.stringify([scope.businessId,scope.userId,businessSessionVersion,key]);
+  const refresh=()=>{if(!scope.isCurrent())return;if(document.getElementById('view-dashboard')?.classList.contains('active'))renderDashboard();if(document.getElementById('view-calendar')?.classList.contains('active'))renderCalendar();};
   try{
-    const c=JSON.parse(localStorage.getItem('turnkey-wx')||'null');
-    if(c&&(Date.now()-c.at)<3*60*60*1000){applyWeather(c.days);weatherFetchedAt=c.at;render();renderAll();}
-  }catch(e){}
+    const saved=JSON.parse(localStorage.getItem(key)||'null'),age=Date.now()-saved?.at;
+    if(!force&&Array.isArray(saved?.days)&&saved.days.length&&age>=0&&age<3*60*60*1000){if(!weatherLive||weatherFetchedAt!==saved.at){applyWeather(saved.days);weatherFetchedAt=saved.at;refresh();}return;}
+  }catch{}
+  if(weatherFlight&&weatherFlightOwner===owner)return weatherFlight;
   if(typeof fetch!=='function')return;
-  // Use the business's own geocoded region when set (saved via the Business
-  // profile card), falling back to the original Auckland default otherwise —
-  // timezone=auto resolves correctly for whichever coordinates are used.
-  const lat=(currentBusinessProfile&&currentBusinessProfile.region_lat)||WX_LAT;
-  const lon=(currentBusinessProfile&&currentBusinessProfile.region_lng)||WX_LON;
-  const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`+
-    `&daily=weather_code,temperature_2m_max,precipitation_probability_max,wind_speed_10m_max`+
-    `&timezone=auto&forecast_days=${WX_FORECAST_DAYS}`;
-  fetch(url).then(r=>r.json()).then(j=>{
-    if(!j.daily||!j.daily.time)return;
-    const days=j.daily.time.map((iso,i)=>{
-      const dt=new Date(iso+'T12:00:00');
-      const wx=wxFromCode(j.daily.weather_code[i]);
-      return {
-        day:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()],
-        date:dt.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][dt.getMonth()],
-        iso,
-        cond:wx.cond,
-        tempHi:Math.round(j.daily.temperature_2m_max[i]),
-        rainPct:Math.round(j.daily.precipitation_probability_max[i]||0),
-        windKmh:Math.round(j.daily.wind_speed_10m_max[i]||0)
-      };
-    });
-    applyWeather(days);
-    render();renderAll();
-    const v=document.querySelector('nav.tabs button.active');
-    if(v&&v.dataset.view==='calendar')renderCalendar();
-    toast('Live '+WX_FORECAST_DAYS+'-day forecast loaded ✓');
-  }).catch(()=>{/* offline: sample data stays */});
+  weatherFlightOwner=owner;
+  const flight=(async()=>{
+    try{
+      const url=`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=weather_code,temperature_2m_max,precipitation_probability_max,wind_speed_10m_max&timezone=auto&forecast_days=${WX_FORECAST_DAYS}`;
+      const response=await fetch(url,{signal:AbortSignal.timeout(15000)});
+      if(!response.ok)return;const j=await response.json();
+      if(!scope.isCurrent()||weatherFlightOwner!==owner||(currentBusinessProfile?.region_lat??WX_LAT)!==lat||(currentBusinessProfile?.region_lng??WX_LON)!==lon||!j.daily?.time)return;
+      const days=j.daily.time.map((iso,i)=>{const dt=new Date(iso+'T12:00:00'),wx=wxFromCode(j.daily.weather_code[i]);return {day:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()],date:dt.getDate()+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][dt.getMonth()],iso,cond:wx.cond,tempHi:Math.round(j.daily.temperature_2m_max[i]),rainPct:Math.round(j.daily.precipitation_probability_max[i]||0),windKmh:Math.round(j.daily.wind_speed_10m_max[i]||0)};});
+      applyWeather(days);try{localStorage.setItem(key,JSON.stringify({at:weatherFetchedAt,days}));}catch{}
+      refresh();
+    }catch{/* Keep the previous forecast visible when offline. */}
+  })();
+  weatherFlight=flight;try{return await flight;}finally{if(weatherFlight===flight)weatherFlight=null;}
 }
 function weatherScore(w){ // higher = better day to wash. Rain & wind hurt.
   return Math.max(0, 100 - w.rainPct*0.8 - Math.max(0,w.windKmh-15)*2);
@@ -2960,7 +2947,7 @@ function switchView(v){
   setAccent(v);
   if(typeof currentBusinessId!=='undefined'&&currentBusinessId)try{sessionStorage.setItem('turnkey-view:'+currentBusinessId,v);}catch(e){}
   const draw=()=>{
-    if(v==='calendar')return renderCalendar();
+    if(v==='calendar'){void fetchLiveWeather();void fetchClimateNormals();return renderCalendar();}
     if(v==='pipeline')return render();
     if(v==='worklog')return window.TK_JOB_WORK?.openWorkLogPage();
     if(v==='inbox')return renderInbox();
@@ -4664,6 +4651,8 @@ function openGmailCompose({to,subject,body}){
 }
 async function generateAndSendDoc(mode,r){
   const docBusiness=currentBusinessId,docUser=currentUserId,docSession=businessSessionVersion;
+  try{await window.TK_ASSETS?.load('pdf');}catch(error){toast(error.message);return;}
+  if(docBusiness!==currentBusinessId||docUser!==currentUserId||docSession!==businessSessionVersion)return;
   // The public quote-approval link (quote.html?t=...) only exists once the
   // quote row is synced to Supabase — public_token is server-generated, not
   // something we can invent client-side. Sync first (full sync for quotes,
@@ -4800,9 +4789,11 @@ async function confirmSendDocEmail(){
   const bodyHtml=renderEmailBodyHtml(bodyText);
   let attachment=null;
   try{
+    await window.TK_ASSETS?.load('pdf');
+    if(docBusiness!==currentBusinessId||docUser!==currentUserId||docSession!==businessSessionVersion){btn.disabled=false;btn.textContent='Send email';return;}
     const base64=buildDocPDF(mode,r,'base64');
     attachment={filename:(mode==='quote'?'Quote-':'Invoice-')+docNumber(mode,r)+'.pdf',contentBase64:base64,mimeType:'application/pdf'};
-  }catch(e){console.warn('PDF generation failed — sending without attachment',e);}
+  }catch(e){btn.disabled=false;btn.textContent='Send email';toast('Could not prepare the PDF. Nothing was sent. Please retry.');return;}
   const ok=await sendEmailViaBackend({to,subject,bodyText,bodyHtml,customerId:r.customerId,attachment,
     quoteId:r.quoteId||null,invoiceId:r.invoiceId||null,type:mode==='quote'?'quote_sent':'invoice_sent'});
   btn.disabled=false;btn.textContent='Send email';
@@ -9045,7 +9036,7 @@ async function syncEmail(){
     const res=await fetch(`${url}/api/email/sync`,{method:'POST',headers:{Authorization:'Bearer '+session.access_token}});
     const j=await res.json();
     if(res.ok&&j.imported){void loadNotificationCentre();}
-    if(res.ok&&j.imported)toast(j.imported+' new email'+(j.imported!==1?'s':'')+' synced');
+
     if(res.ok&&document.getElementById('view-inbox')?.classList.contains('active'))renderInbox();
   }catch(e){console.error('Email sync failed',e);}
 }
@@ -9318,18 +9309,12 @@ async function handleAuthedSession(session){
   currentUserRole=profile.role;
   loadState();
   applyRoleVisibility();
-  const loaded=await loadFromSupabase();
+  const [loaded]=await Promise.all([loadFromSupabase(),loadBusinessProfile()]);
   if(version!==businessSessionVersion)return;
   if(!loaded){document.getElementById('workspace-loading-message').textContent='Could not load your workspace. Check your connection and try again.';document.getElementById('workspace-retry').hidden=false;return;}
   businessStateReady=true;
   showApp();
   subscribeRealtime();
-  // These reads are independent once the business scope is resolved. Running
-  // them together removes one full backend round trip from every sign-in.
-  // Keep both best-effort: the main workspace is usable if either optional
-  // staff or profile data is temporarily unavailable.
-  await Promise.allSettled([loadStaffAndInvites(),loadBusinessProfile()]);
-  if(version!==businessSessionVersion)return;
   seedDocTemplateFromProfile();
   preloadLogoDataUrl();
   let resumeView=currentUserRole==='technician'?'operations':'dashboard';
@@ -9343,38 +9328,29 @@ async function handleAuthedSession(session){
     const openView=new URLSearchParams(location.search).get('open');
     if(openView&&document.getElementById('view-'+openView)){switchView(openView);const url=new URL(location.href);url.searchParams.delete('open');history.replaceState(null,'',url.pathname+url.search+url.hash);}
   }catch(e){}
-  fetchLiveWeather();
-  fetchClimateNormals();
-  loadChecklistTemplates();
-  pollBackendLeads();
-  await loadEmailAccountStatus();
-  if(version!==businessSessionVersion)return;
-  if(pendingEmailConnectSuccess){
-    pendingEmailConnectSuccess=false;
-    // emailAccount is now fresh (just loaded above) — open straight to
-    // Connections (same standalone modal Settings' own "Gmail" row opens)
-    // so "Connected as you@gmail.com" is the very next thing the user sees,
-    // instead of them having to go find it themselves after the redirect
-    // dropped them back on whatever the default view is.
-    openConnections();
-  }
-  syncEmail();
-  loadEmailTemplates();
-  loadLifecycleEmails();
-  loadCalendarConnections();
-  loadCalendarBusyBlocks();
-  loadNotificationPrefs();
-  loadStripeStatus();
-  loadWixStatus();
-  loadMetaStatus();
-  retryPendingPhotos();
-  if(window.TK_SALES_PLATFORM)await window.TK_SALES_PLATFORM.refresh();
-  if(version!==businessSessionVersion)return;
-  initOneSignal();
-  loadNotificationCentre();
-  startLastSeenHeartbeat();
   window.TK_READY_BUSINESS={id:currentBusinessId,version};
   window.dispatchEvent(new Event('turnkey:business-ready'));
+  // Let the resumed page paint before optional connections and integrations.
+  setTimeout(()=>{if(version===businessSessionVersion)void hydrateWorkspaceServices(version);},250);
+}
+async function hydrateWorkspaceServices(version){
+  const current=()=>version===businessSessionVersion&&businessStateReady;
+  const batch=async tasks=>{
+    if(!current())return;
+    await Promise.allSettled(tasks.map(task=>Promise.resolve().then(()=>current()?task():undefined)));
+    await new Promise(resolve=>setTimeout(resolve,100));
+  };
+  if(!current())return;
+  void initOneSignal();startLastSeenHeartbeat();
+  void loadNotificationCentre();void pollBackendLeads();
+  await batch([loadStaffAndInvites,()=>window.TK_SALES_PLATFORM?.refresh(),loadEmailAccountStatus]);
+  if(!current())return;
+  if(pendingEmailConnectSuccess){pendingEmailConnectSuccess=false;openConnections();}
+  await batch([fetchLiveWeather,loadNotificationPrefs]);
+  await batch([syncEmail,loadEmailTemplates,loadLifecycleEmails]);
+  await batch([loadCalendarConnections,loadCalendarBusyBlocks,loadChecklistTemplates]);
+  await batch([loadStripeStatus,loadWixStatus]);
+  await batch([loadMetaStatus,retryPendingPhotos]);
 }
 // Real "last active in the app" tracking for the Team page's Active now/
 // Recently active/Offline status — auth.users.last_sign_in_at exists but

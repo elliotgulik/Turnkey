@@ -9,7 +9,7 @@ test('production navigation opens the calendar and renders it', () => {
   const host = { classList: { add: v => active.add(v), remove: v => active.delete(v) } };
   const context = {
     document: { getElementById: id => id === 'view-calendar' ? host : null, querySelectorAll: selector => selector === '.view' ? [host] : [] },
-    setAccent() {}, renderCalendar() { rendered = true; }, window: { scrollTo() {} }
+    setAccent() {}, fetchLiveWeather() {}, fetchClimateNormals() {}, renderCalendar() { rendered = true; }, window: { scrollTo() {} }
   };
   vm.runInNewContext(source + ';switchView("calendar");', context);
   assert.equal(rendered, true);
