@@ -1,3 +1,4 @@
+import { planJob } from './jobPlan.js'
 // Deterministic slot finder and scorer for Nova Exterior bookings.
 // All constraint checks are code, not model output. Times are stored in UTC
 // and reasoned about in Pacific/Auckland, so NZST/NZDT changes are respected.
@@ -86,7 +87,9 @@ export const DEFAULT_SCHEDULING_RULES = Object.freeze({
 export async function findSlots(p) {
   const rules = { ...DEFAULT_SCHEDULING_RULES, ...(p.rules || {}) }
   const job = p.job
-  const crewNeeded = Math.max(job.crew || 1, job.services.includes('roof_treatment') ? rules.roofMinCrew : 1)
+  // Crew size comes from the job plan (roof, storeys, size); an explicit crew can only raise it.
+  const plan = planJob({ services: job.services, storeys: job.storeys, elapsedMin: job.elapsedMin, commercial: job.commercial, costExGst: job.costExGst }, rules.jobPlan || {})
+  const crewNeeded = Math.max(job.crew || 1, plan.crew, job.services.includes('roof_treatment') ? rules.roofMinCrew : 1)
   const out = []
   const rejected = { weather: 0, crew: 0, capacity: 0 }
   for (let i = 0; i < (p.horizonDays || 14); i++) {
@@ -125,7 +128,7 @@ export async function findSlots(p) {
     if (!best.has(key) || best.get(key).score < s.score) best.set(key, s)
   }
   const ranked = [...best.values()].sort((a, b) => b.score - a.score)
-  return { slots: ranked.slice(0, p.limit || 5), considered: out.length, rejected, crewNeeded }
+  return { slots: ranked.slice(0, p.limit || 5), considered: out.length, rejected, crewNeeded, plan }
 }
 
 function candidateCrews(staff, job, crewNeeded, date) {

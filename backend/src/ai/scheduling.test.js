@@ -20,6 +20,7 @@ test('normal jobs start at 10am or in the afternoon; only a large job starts ear
   const small = await findSlots({ job: { lat: -36.85, lng: 174.76, elapsedMin: 120, crew: 1, services: ['house_wash'], valueExGst: 400 }, staff, existing: [], fromDate: '2027-01-05', horizonDays: 1, limit: 10 })
   assert.ok(small.slots.length)
   for (const s of small.slots) assert.ok(['10:00', '13:30'].includes(hhmm(s.startUtc)), hhmm(s.startUtc))
-  const large = await findSlots({ job: { lat: -36.85, lng: 174.76, elapsedMin: 360, crew: 1, services: ['house_wash'], valueExGst: 1500 }, staff, existing: [], fromDate: '2027-01-05', horizonDays: 1 })
+  // A six-hour job is a two-person job under the job plan (Elliot 21 Dec 2026).
+  const large = await findSlots({ job: { lat: -36.85, lng: 174.76, elapsedMin: 360, crew: 1, services: ['house_wash'], valueExGst: 1500 }, staff: [...staff, { id: 'b', name: 'B', independent: true }], existing: [], fromDate: '2027-01-05', horizonDays: 1 })
   assert.ok(large.slots.length); assert.ok(hhmm(large.slots[0].startUtc) < '10:00')
 })
