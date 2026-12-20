@@ -56,7 +56,7 @@ export const TRIAGE_SCHEMA = {
       required: ['selected_option', 'acceptance', 'answers', 'additional_services', 'photos_attached'],
       properties: {
         selected_option: { type: ['integer', 'null'], description: 'Appointment option number the customer chose, if any were offered' },
-        acceptance: { type: ['string', 'null'], enum: ['accepted', 'declined', null], description: 'Only for a quote that was sent: an explicit go-ahead or a clear no' },
+        acceptance: { anyOf: [{ type: 'string', enum: ['accepted', 'declined'] }, { type: 'null' }], description: 'Only for a quote that was sent: an explicit go-ahead or a clear no' },
         answers: {
           type: 'object', additionalProperties: false,
           required: ['storeys', 'access', 'driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'roof_material', 'wall_material', 'roof_pitch', 'building_scope', 'unit', 'solar_panels'],
@@ -75,7 +75,7 @@ export const ELEVATION_SCHEMA = {
   properties: {
     house_visible: { type: 'boolean' }, levels_visible: { type: ['integer', 'null'], minimum: 1, maximum: 4 },
     garage_under: { type: 'boolean' }, exposed_basement: { type: 'boolean' },
-    slope: { type: ['string', 'null'], enum: ['flat', 'gentle', 'steep', null] },
+    slope: { anyOf: [{ type: 'string', enum: ['flat', 'gentle', 'steep'] }, { type: 'null' }] },
     confidence: { type: 'number', minimum: 0, maximum: 1 }, notes: { type: 'string' },
   },
 }
@@ -83,11 +83,11 @@ export const AERIAL_SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['roof_material', 'roof_complexity', 'driveway_area_m2', 'driveway_surface', 'deck_area_m2', 'fence_visible_m', 'tree_cover_pct', 'pool', 'slope', 'confidence', 'notes'],
   properties: {
-    roof_material: { type: ['string', 'null'], enum: ['tile', 'metal', 'membrane', 'shingle', null] },
-    roof_complexity: { type: ['string', 'null'], enum: ['simple', 'moderate', 'complex', null] },
-    driveway_area_m2: { type: ['number', 'null'] }, driveway_surface: { type: ['string', 'null'], enum: ['concrete', 'asphalt', 'pavers', 'gravel', 'other', null] },
+    roof_material: { anyOf: [{ type: 'string', enum: ['tile', 'metal', 'membrane', 'shingle'] }, { type: 'null' }] },
+    roof_complexity: { anyOf: [{ type: 'string', enum: ['simple', 'moderate', 'complex'] }, { type: 'null' }] },
+    driveway_area_m2: { type: ['number', 'null'] }, driveway_surface: { anyOf: [{ type: 'string', enum: ['concrete', 'asphalt', 'pavers', 'gravel', 'other'] }, { type: 'null' }] },
     deck_area_m2: { type: ['number', 'null'] }, fence_visible_m: { type: ['number', 'null'] },
-    tree_cover_pct: { type: ['number', 'null'] }, pool: { type: 'boolean' }, slope: { type: ['string', 'null'], enum: ['flat', 'moderate', 'steep', null] },
+    tree_cover_pct: { type: ['number', 'null'] }, pool: { type: 'boolean' }, slope: { anyOf: [{ type: 'string', enum: ['flat', 'moderate', 'steep'] }, { type: 'null' }] },
     confidence: { type: 'object', additionalProperties: false, required: ['roof_material', 'driveway'], properties: { roof_material: { type: ['number', 'null'] }, driveway: { type: ['number', 'null'] } } },
     notes: { type: 'string' },
   },
