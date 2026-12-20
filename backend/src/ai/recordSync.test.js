@@ -45,3 +45,16 @@ test('first sight of an old record stamps nothing: no backdated wins, losses or 
   assert.deepEqual(p.events, ['baseline']); assert.equal(p.details.lostAt, undefined); assert.equal(p.details.radarSeenSm8, 'Unsuccessful'); assert.equal(p.details.radarBookingLogged, 'x')
   assert.equal(planRecord({ status: 'cancelled', details: p.details }, { now: NOW, mapped: true }), null, 'nothing changes while ServiceM8 says the same')
 })
+
+test('the sweep writes from the record as it is now, not the minutes-old bulk read', async () => {
+  const { createRecordSync } = await import('./recordSync.js')
+  const stale = { id: 'j1', status: 'quoted', details: { serviceM8Status: 'Quote' } }
+  const now = { id: 'j1', status: 'quoted', details: { serviceM8Status: 'Quote', note: 'edited by staff meanwhile' } }
+  const writes = []
+  const q = (rows, single) => { const o = { select: () => o, eq: () => o, in: () => o, gte: () => o, limit: () => o, not: () => o, maybeSingle: () => Promise.resolve({ data: single, error: null }), update: (v) => { writes.push(v); return o }, then: (ok) => ok({ data: rows, error: null }) }; return o }
+  let jobsReads = 0
+  const db = { from: (t) => (t === 'jobs' ? (jobsReads++ === 0 ? q([stale]) : q([{ id: 'j1' }], now)) : q([])) }
+  await createRecordSync({ db, now: () => NOW }).sweep('b')
+  assert.equal(writes[0].details.note, 'edited by staff meanwhile')
+  assert.equal(writes[0].details.radarSeenSm8, 'Quote')
+})
