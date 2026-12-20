@@ -66,3 +66,10 @@ test('a person\'s follow-up after Radar is a lesson unless the customer wrote in
   const r = await createLearning({ db, ai }).sweep('biz', { feed: async () => ({ items }) })
   assert.equal(r.followUps, 1); assert.equal(db.saved[0].source_ref, 'sm8e:2'); assert.equal(db.saved[0].rule, 'Offer 10am starts')
 })
+
+test('a ServiceM8 line at the package-discounted price is not a price correction', async () => {
+  const db = fakeDb({ ai_approval_items: [], ai_lessons: [], ai_journeys: [{ id: 'j', data: { handoff: { quote: { url: 'https://go.servicem8.com/OpenJob/0123abcd-0000-4000-8000-000000000001' } }, quote: { packageDiscountRate: 0.1, lines: [{ service: 'gutter', priceInclGst: 235 }, { service: 'fence', priceInclGst: 150 }] } } }] })
+  const readList = async () => [{ name: 'Gutter clean', price: 211.5 / 1.15, quantity: 1 }, { name: 'Fence wash', price: 200 / 1.15, quantity: 1 }]
+  const r = await createLearning({ db, readList, classifyLine: (n) => (/gutter/i.test(n) ? 'gutter' : 'fence') }).sweep('biz')
+  assert.equal(r.prices, 1); assert.equal(db.saved[0].service, 'fence')
+})
