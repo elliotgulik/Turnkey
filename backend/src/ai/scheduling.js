@@ -66,6 +66,9 @@ export const DEFAULT_SCHEDULING_RULES = Object.freeze({
   hourlyRevenueTarget: 120,       // ex GST, used to rank the day's revenue efficiency
   homeBase: { lat: -36.8485, lng: 174.7633 },
   roofMinCrew: 2,                 // never roof work alone
+  maxJobsPerDay: 4,               // Elliot, 20 Dec 2026: two van setups x two jobs each
+  standardStarts: ['10:00', '13:30'], // Elliot, 20 Dec 2026: jobs start at 10am, with room for another in the afternoon
+  largeJobMin: 300,               // a job this long or longer may start at dayStart instead
 })
 
 /**
@@ -96,12 +99,19 @@ export async function findSlots(p) {
     if (!crews.length) { rejected.crew++; continue }
     const dayStart = nzToUtc(date, rules.dayStart).getTime()
     const dayEnd = nzToUtc(date, rules.dayEnd).getTime()
+    // Day full: count distinct jobs already on it (one job can have several staff entries).
+    const dayJobs = new Set((p.existing || []).filter((e) => { const s = Date.parse(e.startUtc); return s >= dayStart - 3 * 3600000 && s < dayEnd }).map((e) => e.jobId || `${e.startUtc}|${e.lat ?? ''}|${e.lng ?? ''}`))
+    if (rules.maxJobsPerDay && dayJobs.size >= rules.maxJobsPerDay) { rejected.capacity++; continue }
     for (const crew of crews) {
       const busy = (p.existing || []).filter((e) => e.staffIds.some((id) => crew.ids.includes(id)))
         .map((e) => ({ ...e, s: Date.parse(e.startUtc), e: Date.parse(e.endUtc) }))
         .filter((e) => e.e > dayStart && e.s < dayEnd)
         .sort((a, b) => a.s - b.s)
-      for (let t = dayStart; t + job.elapsedMin * 60000 <= dayEnd; t += rules.slotStepMin * 60000) {
+      const starts = job.elapsedMin >= rules.largeJobMin || !rules.standardStarts?.length
+        ? Array.from({ length: Math.max(0, Math.floor((dayEnd - dayStart - job.elapsedMin * 60000) / (rules.slotStepMin * 60000)) + 1) }, (_, k) => dayStart + k * rules.slotStepMin * 60000)
+        : rules.standardStarts.map((h) => nzToUtc(date, h).getTime())
+      for (const t of starts) {
+        if (t + job.elapsedMin * 60000 > dayEnd) continue
         const scored = scoreSlot({ t, busy, crew, job, rules, dayStart, date, wx, preferences: p.preferences })
         if (scored) out.push(scored)
       }

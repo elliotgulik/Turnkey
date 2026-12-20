@@ -259,7 +259,7 @@ export function createJourneyDeps(o) {
         unwrap(db.from('ai_bookings').select('staff_key,start_utc,end_utc').eq('business_id', p.businessId).in('status', ['reserved', 'written', 'confirmed']).gte('start_utc', new Date(now()).toISOString())),
       ])
       const existing = [
-        ...events.map((e) => ({ staffIds: e.details?.assignedStaffIds || staffRows.map((s) => s.staff_key), startUtc: e.start_time, endUtc: e.end_time, lat: e.details?.lat, lng: e.details?.lng })),
+        ...events.map((e) => ({ staffIds: e.details?.assignedStaffIds || staffRows.map((s) => s.staff_key), startUtc: e.start_time, endUtc: e.end_time, lat: e.details?.lat, lng: e.details?.lng, jobId: e.details?.jobUuid || e.details?.jobId || null })),
         ...reserved.map((b) => ({ staffIds: [b.staff_key], startUtc: b.start_utc, endUtc: b.end_utc })),
       ]
       const wx = await weatherFor(p.businessId)
