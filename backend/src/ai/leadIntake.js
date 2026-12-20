@@ -41,7 +41,9 @@ export function requestedServicesFromLead(details = {}) {
   const items = [...(Array.isArray(details.requestedServices) ? details.requestedServices : []), ...(Array.isArray(details.services) ? details.services : [])]
   for (const it of items) {
     const id = String(it?.service_id || it?.id || it?.key || '').toLowerCase().replace(/[^a-z_]/g, '')
-    if (ID_MAP[id]) { add(ID_MAP[id]); continue }
+    // The form's free-text box ("roof windows outside and in and house") arrives with one service_id taken
+    // from its first word, so the id alone dropped every other service asked for: read the text as well.
+    if (ID_MAP[id]) add(ID_MAP[id])
     for (const k of servicesInText(it?.name || it?.label || (typeof it === 'string' ? it : ''))) add(k)
   }
   if (details.windowsRequested === true) add('windows')
