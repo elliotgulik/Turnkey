@@ -59,3 +59,11 @@ test('a lead form answer naming several services counts every one of them', () =
   assert.deepEqual(servicesInText('All of the above'), [])
   assert.deepEqual(servicesInText('Outside'), [])
 })
+
+test('a free-text services answer tagged with one service_id still yields every service it names', () => {
+  // Real leads, 18-19 Dec 2026: each was quoted for its first service only.
+  assert.deepEqual(requestedServicesFromLead({ requestedServices: [{ name: 'roof windows outside and in and house', service_id: 'roof' }] }), ['roof_treatment', 'windows', 'house_wash'])
+  assert.deepEqual(requestedServicesFromLead({ requestedServices: [{ name: 'house canopy path driveway', service_id: 'driveway' }] }), ['driveway', 'house_wash'])
+  assert.deepEqual(requestedServicesFromLead({ requestedServices: [{ name: 'House wash and roof treatment', service_id: 'roof' }] }), ['roof_treatment', 'house_wash'])
+  assert.deepEqual(requestedServicesFromLead({ requestedServices: [{ name: 'House Cleaning', service_id: 'housewash' }] }), ['house_wash'])
+})
