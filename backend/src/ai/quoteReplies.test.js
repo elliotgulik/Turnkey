@@ -84,11 +84,17 @@ test('scan (Draft mode): a decline marks the job Unsuccessful and drafts a thank
   assert.equal(rows.get('e-dec').kind, 'decline')
 })
 
-test('scan: a hot-lead objection becomes a call prompt with no email; a job no longer at Quote is left alone', async () => {
-  const { h, approvals, sent } = harness({ jobStatus: 'Work Order' })
+test('scan: a hot-lead objection becomes a call prompt with no email; a reply on a booked job is drafted and always waits for a person', async () => {
+  const { h, approvals, sent, writes } = harness({ jobStatus: 'Work Order', gateAction: 'execute' })
   const out = await h.scan('biz')
-  assert.equal(out.handled.find((x) => x.job === 730).kind, 'not_quote')
-  assert.equal(approvals.some((a) => a.idempotency_key === 'sm8reply:e-dec'), false)
+  assert.equal(out.handled.find((x) => x.job === 730).kind, 'other', 'not read as a decline: the job is booked')
+  const held = approvals.find((a) => a.idempotency_key === 'sm8reply:e-dec')
+  assert.ok(held, 'the reply is not ignored'); assert.match(held.reason, /work order job: check it before sending/); assert.equal(held.priority, 'high')
+  assert.equal(sent.some((m) => m.idempotencyKey === 'sm8reply:e-dec'), false, 'never sent unseen, even in autonomous mode')
+  assert.equal(writes.some((w) => /job-1/.test(w.path) && w.body?.status === 'Unsuccessful'), false, 'a booked job is never marked Unsuccessful from an email')
+  const ack = await h.handle('biz', { uuid: 'e-ok', from_email: 'n@example.com', subject: 'Re: quote', message_text: 'Ok thanks\n\nOn Sun, 20 Dec 2026, 11:43 pm NZ Nova Exterior wrote:\n> see you then' }, { uuid: 'job-8', generated_job_id: 725, status: 'Work Order', company_name: 'Naomi' }, { booked: true })
+  assert.deepEqual(ack, { kind: 'ack', action: 'ignored' })
+  sent.length = 0
   const r = await h.handle('biz', { uuid: 'e-hot', from_email: 'h@example.com', subject: 'Re: quote', message_text: "We've got a guy but honestly not happy with him" }, { uuid: 'job-9', generated_job_id: 739, status: 'Quote', company_name: 'Hemi' })
   assert.equal(r.action, 'hot_lead')
   const a = approvals.at(-1); assert.equal(a.kind, 'customer_reply'); assert.equal(a.priority, 'high'); assert.match(a.title, /Hot lead: call #739 Hemi/)
@@ -175,4 +181,10 @@ test('an Unsuccessful job: a later acceptance reopens it and starts booking; a r
   const before = writes.length
   const d = await h.handle('biz', { uuid: 'e-no', from_email: 'm@example.com', subject: 'Re: quote', message_text: "Thanks but we've decided not to go ahead." }, { uuid: 'job-7', generated_job_id: 726, status: 'Unsuccessful', company_name: 'Manu Coe' })
   assert.equal(d.action, 'ignored'); assert.equal(writes.length, before)
+})
+
+test('classify: doing it themselves, or leaving it until they are back, is a decline', () => {
+  assert.equal(classifyQuoteReply({ text: "Hi there. Yes I've received the quote but my just do it myself. Thank you for your time" }).kind, 'decline')
+  assert.equal(classifyQuoteReply({ text: "I'm heading overseas for about two months, so I'll leave booking until I'm back." }).kind, 'decline')
+  assert.notEqual(classifyQuoteReply({ text: 'Can you do it this week?' }).kind, 'decline')
 })

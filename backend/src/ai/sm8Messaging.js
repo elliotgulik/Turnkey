@@ -16,7 +16,9 @@ import { stableUuid } from '../salesTransfer.js'
 const PLATFORM = 'https://api.servicem8.com'
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+// Element text only: quotes and apostrophes are left as typed. Escaping them put "&#39;" and "&quot;"
+// codes into the ServiceM8 job diary, which shows the HTML body's text without decoding them.
+const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
 /** The documents Nova's Send Quote template attaches, as ServiceM8 names them. */
