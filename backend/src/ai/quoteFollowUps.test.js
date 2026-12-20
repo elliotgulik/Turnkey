@@ -64,7 +64,7 @@ function harness({ action = 'approve', now = NOW, settings = {} } = {}) {
     db.items.push({ business_id: biz, status: 'pending', ...item }); return { id: `a${db.items.length}` }
   }
   const f = createQuoteFollowUps({ db, readList, sm8Request, email, gate, enqueueApproval, senderName: async () => 'Anton', log: async (b, e) => { logs.push(e) }, settings: async () => settings, now: () => now })
-  return { f, db, sent, logs, jobReads }
+  return { f, db, sent, logs, jobReads, outbound }
 }
 
 test('steps: wording for days 1, 3, 7 and 14 (day 14 drafted 21 Dec 2026)', () => {
@@ -133,4 +133,13 @@ test('dry run reports the message and changes nothing; switched off does nothing
   assert.equal(r.results.length, 1); assert.equal(r.results[0].outcome, 'would_send'); assert.match(r.results[0].bodyText, /Hi Shaireen/)
   assert.equal(h.db.items.length, 0)
   assert.equal((await harness({ settings: { enabled: false } }).f.scan('b')).off, true)
+})
+
+test('never two of our emails to one customer within 20 hours', async () => {
+  const h = harness({ action: 'execute' })
+  // We emailed job A two hours ago (a reply, or the previous follow-up sent late): step 2 waits.
+  h.outbound.push({ uuid: 'recent', related_object_uuid: A, subject: 'Your Quote from Nova Exterior', timestamp: wall(2 / 24) })
+  const r = await h.f.scan('b')
+  assert.equal(r.results.find((x) => x.job === A).outcome, 'too_soon')
+  assert.equal(h.sent.filter((m) => m.jobUuid === A).length, 0)
 })

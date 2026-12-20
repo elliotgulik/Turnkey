@@ -10597,6 +10597,7 @@ async function loadFromSupabase(){
     });
     if(typeof TK_LEAD_IDENTITY!=='undefined')records=TK_LEAD_IDENTITY.selectRepresentatives(records,biz);
     records.forEach(r=>recordBusinesses.set(r,biz));
+    markRecordsSynced(records);
     const wasReady=businessStateReady;
     businessStateReady=false;
     try{render();renderAll();}finally{businessStateReady=wasReady;}
@@ -10704,6 +10705,17 @@ async function handleActivityRealtimeEvent(payload){
   // instead of yanking the operator's in-progress work out from under them.
   if(!document.querySelector('.overlay.open,.qi-page'))await loadFromSupabase();
 }
+// What each record looked like when it last matched the database. The
+// background save skips records that have not changed since, instead of
+// rewriting every customer and job after each render.
+const recordSyncedPrint = new WeakMap();
+function recordPrint(r){
+  // Ids the save itself fills in are left out, so a save does not make the record look edited.
+  const {customerId,jobId,quoteId,invoiceId,quotePublicToken,legacyQuoteMissing,...rest}=r;
+  try{return JSON.stringify(rest);}catch(e){return null;}
+}
+function markRecordsSynced(list){for(const r of list||[]){const print=recordPrint(r);if(print)recordSyncedPrint.set(r,print);}}
+function recordNeedsSync(r){const print=recordPrint(r);return !print||!r.customerId||!r.jobId||recordSyncedPrint.get(r)!==print;}
 async function syncAllToSupabase(){
   const biz=currentBusinessId,version=businessSessionVersion;
   const failed=[];
@@ -10712,6 +10724,7 @@ async function syncAllToSupabase(){
     // Incomplete historical profiles need a contact repair, not repeated
     // automatic writes or a misleading connection-error toast.
     if(r._customerMissing||!String(r.name||'').trim())continue;
+    if(!recordNeedsSync(r))continue;
     try{await syncRecordToSupabase(r);}
     catch(e){console.error('Supabase sync failed for record',r.id,e);failed.push(r.name||'a record');}
   }
@@ -10728,7 +10741,9 @@ function syncRecordToSupabase(r){
   const previous=recordSaveQueue.get(r)||Promise.resolve();
   const pending=previous.catch(()=>{}).then(()=>{
     if(!biz||biz!==currentBusinessId||version!==businessSessionVersion||recordBusinesses.get(r)!==biz)throw new Error('Business session changed. Reload before saving.');
-    return persistRecordToSupabase(r);
+    // Taken before the save: an edit made while it is in flight still counts as unsaved.
+    const print=recordPrint(r);
+    return persistRecordToSupabase(r).then(result=>{if(print)recordSyncedPrint.set(r,print);return result;});
   });
   recordSaveQueue.set(r,pending);
   const cleanup=()=>{if(recordSaveQueue.get(r)===pending)recordSaveQueue.delete(r);};
@@ -10939,7 +10954,7 @@ function loadState(){
     if(!raw)return false;
     const d=JSON.parse(raw);
     if(d.businessId!==currentBusinessId)return false;
-    records=d.records||[];if(typeof TK_LEAD_IDENTITY!=='undefined')records=TK_LEAD_IDENTITY.selectRepresentatives(records,currentBusinessId);records.forEach(r=>recordBusinesses.set(r,currentBusinessId));seq=d.seq||1;
+    records=d.records||[];if(typeof TK_LEAD_IDENTITY!=='undefined')records=TK_LEAD_IDENTITY.selectRepresentatives(records,currentBusinessId);records.forEach(r=>recordBusinesses.set(r,currentBusinessId));markRecordsSynced(records);seq=d.seq||1;
     goals=d.goals||[];goalSeq=d.goalSeq||1;followSeq=d.followSeq||1;
     if(d.docTemplate)docTemplate=d.docTemplate;
     TK_COST.applyChemicalConfig(d);

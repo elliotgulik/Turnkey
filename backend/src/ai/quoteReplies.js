@@ -17,7 +17,7 @@ import { detectObjection, personalObjectionReply } from './objections.js'
 import { renderTemplate } from './templates.js'
 import { stripQuoted, deterministicSignals } from './emailAssistant.js'
 
-const DECLINE = /\b(no thanks?|not interested|no longer (interested|need|require)|don'?t need|won'?t (be )?(need|go|proceed|be going)|not (going|proceeding|go) ahead|(gone|went|going|go) with (someone|another|a different|somebody|other)|found (someone|another|somebody)|decided (not to|against|to go with|to hold)|chosen (another|someone)|cancel (the|my|our)? ?quote|withdraw|pass on (this|it)|not for us|too far (away|out)|sold the (house|property)|no need|we'?ll (leave|hold off)|hold off (for now|on this)|not (right )?now thanks|not this time)\b/i
+const DECLINE = /\b(no thanks?|not interested|no longer (interested|need|require)|don'?t need|won'?t (be )?(need|go|proceed|be going)|not (going|proceeding|go) ahead|(gone|went|going|go) with (someone|another|a different|somebody|other)|found (someone|another|somebody)|decided (not to|against|to go with|to hold)|chosen (another|someone)|cancel (the|my|our)? ?quote|withdraw|pass on (this|it)|not for us|too far (away|out)|sold the (house|property)|no need|we'?ll (leave|hold off)|hold off (for now|on this)|not (right )?now thanks|not this time|do(ing)? (it|this|the job|the work) (myself|ourselves|my ?self)|diy|leave (it|this|the booking|booking|things) (until|till|for now|for the moment))\b/i
 const ACCEPT = /\b(yes please|go ahead|let'?s (do|go|book) (it|this|ahead)|book (us|me|it) in|happy to (proceed|go ahead|book)|accept(ed)?( the| your)? quote|we'?d like to (go ahead|proceed|book)|please (book|proceed|schedule)|that works,? (let'?s|book)|confirm(ed)? (the )?(quote|booking)|sounds good,? (go ahead|book)|keen to (go ahead|book|proceed)|when can you (come|do it|start|fit us in)|what dates? (do you have|are available|suit)|approve(d)?)\b/i
 // "If we go ahead", "I'll contact you again if...", "might go ahead": a maybe, never an acceptance (#726, 17 Dec 2026).
 const CONDITIONAL = /\b(if|whether|when|once|should|might|may|could|thinking (about|of)|considering)\b[^.!?]{0,40}\b(go(ing)? ahead|proceed|book|accept)|\b(contact|get back to|let) you (know|again)?\b[^.!?]{0,20}\b(if|when|once)\b/i
@@ -89,11 +89,11 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
   /** Send now or park for approval, by the email assistant's mode. Returns 'sent' | 'approval' | 'blocked'. */
-  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null }) {
+  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null, hold = null }) {
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
     // A reply that changes the quote goes out on its own only when the change can be applied to the ServiceM8 job first.
-    if (d.action === 'execute' && (!extra.quoteChange || applyQuoteChange)) {
+    if (!hold && d.action === 'execute' && (!extra.quoteChange || applyQuoteChange)) {
       let attachments = [], files = []
       if (extra.quoteChange) {
         await applyQuoteChange(businessId, m.jobUuid, extra.quoteChange)
@@ -108,12 +108,12 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       return 'sent'
     }
     if (d.action === 'blocked') return 'blocked'
-    await enqueueApproval(businessId, { kind: 'email_draft', automation: 'email_assistant', idempotency_key: `sm8reply:${m.emailUuid}`, priority: priority || (m.kind === 'accept' ? 'high' : 'normal'), confidence, title: title.slice(0, 200), reason: d.reasons?.join(', ') || 'Draft mode', job_id: null, payload })
+    await enqueueApproval(businessId, { kind: 'email_draft', automation: 'email_assistant', idempotency_key: `sm8reply:${m.emailUuid}`, priority: priority || (m.kind === 'accept' ? 'high' : 'normal'), confidence, title: title.slice(0, 200), reason: hold || d.reasons?.join(', ') || 'Draft mode', job_id: null, payload })
     return 'approval'
   }
 
   /** One inbound email on a Quote job. Returns what was done. */
-  async function handle(businessId, e, job) {
+  async function handle(businessId, e, job, { booked = false } = {}) {
     const sender = await senderName(businessId)
     const c = classifyQuoteReply({ subject: e.subject, text: e.message_text || '' })
     const name = first(job.contactFirst || job.company_name)
@@ -123,8 +123,17 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     const who = `#${job.generated_job_id} ${job.contactFirst || job.company_name || e.from_email}`
     let action = null, status = null
     if (c.kind === 'auto_reply') return { kind: c.kind, action: 'ignored' }
+    // A job already booked or done (Work Order, Completed): the reply is no longer about accepting or declining a
+    // quote. A bare "ok thanks" needs nothing; anything else is drafted and always waits for a person, because it
+    // may be confirming or moving a booking (Oliver #683 confirmed a day and heard nothing, 21 Dec 2026).
+    const hold = booked ? `Reply on a ${String(job.status || 'booked').toLowerCase()} job: check it before sending` : null
+    if (booked) {
+      const said = stripQuoted(plainText(e.message_text || '')).replace(/\s+/g, ' ').trim()
+      if (said.length <= 40 && /^(ok(ay)?|thanks?( you)?|thank you|cheers|great|perfect|awesome|sounds good|will do|no worries|see you then|👍)[\s,.!a-z👍]*$/i.test(said)) return { kind: 'ack', action: 'ignored' }
+    }
     const reopened = job.status === 'Unsuccessful'
     if (c.kind === 'decline' && reopened) return { kind: c.kind, action: 'ignored' }
+    if (booked) c.kind = /\?/.test(e.message_text || '') ? 'question' : 'other'
     if (c.kind === 'decline') {
       await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Unsuccessful' } })
       await note(businessId, job.uuid, `Customer declined the quote by email on ${sm8Wall(now())}; marked Unsuccessful by Radar.`)
@@ -160,12 +169,13 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       }
       if (drafted?.body?.trim()) {
         const check = [drafted.needsHuman && (drafted.needsHumanReason || 'Claude was unsure'), esc.length && esc.join(', ')].filter(Boolean).join('; ')
-        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: drafted.needsHuman ? 0.5 : 0.9, escalations: esc, priority: esc.length ? 'high' : null, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}${check ? ` (check: ${check})` : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, check: check || null, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
+        if (booked) drafted.quoteChange = null
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', hold, confidence: drafted.needsHuman ? 0.5 : 0.9, escalations: esc, priority: esc.length || booked ? 'high' : null, title: `${booked ? 'Booked job: answer' : 'Answer'} to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}${check ? ` (check: ${check})` : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, check: check || null, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
         return { kind: c.kind, action: `answered:${c.kind}`, status }
       }
       if (!injected) {
         // No Claude draft (paid AI off or the call failed): a short, true holding reply, so nobody waits unanswered.
-        status = await reply(businessId, fill('holding'), { category: 'general', confidence: 0.6, escalations: esc, priority: esc.length ? 'high' : null, title: `Holding reply to ${who}: answer their ${c.kind === 'question' ? 'question' : 'email'} properly from the job`, extra: { customerText, draftedBy: 'template' } })
+        status = await reply(businessId, fill('holding'), { category: 'general', hold, confidence: 0.6, escalations: esc, priority: esc.length || booked ? 'high' : null, title: `Holding reply to ${who}: answer their ${c.kind === 'question' ? 'question' : 'email'} properly from the job`, extra: { customerText, draftedBy: 'template' } })
         return { kind: c.kind, action: `holding:${c.kind}`, status }
       }
       // Otherwise a person answers. No holding email: the customer's own words go to Approvals.
@@ -218,7 +228,8 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       try { job = (await sm8Request(businessId, `/job/${e.related_object_uuid}.json`)).data } catch { continue }
       if (!job?.uuid) continue
       const row = { business_id: businessId, email_uuid: e.uuid, job_uuid: job.uuid, from_email: e.from_email, received_at: e.timestamp, job_status: job.status }
-      if (!['Quote', 'Unsuccessful'].includes(job.status)) { if (!dryRun) await db.from('ai_quote_replies').upsert({ ...row, kind: 'not_quote', action: 'ignored' }, { onConflict: 'business_id,email_uuid' }); handled.push({ email: e.uuid, job: job.generated_job_id, kind: 'not_quote' }); continue }
+      const booked = ['Work Order', 'Completed'].includes(job.status)
+      if (!booked && !['Quote', 'Unsuccessful'].includes(job.status)) { if (!dryRun) await db.from('ai_quote_replies').upsert({ ...row, kind: 'not_quote', action: 'ignored' }, { onConflict: 'business_id,email_uuid' }); handled.push({ email: e.uuid, job: job.generated_job_id, kind: 'not_quote' }); continue }
       if (dryRun) { handled.push({ email: e.uuid, job: job.generated_job_id, from: e.from_email, ...classifyQuoteReply({ subject: e.subject, text: e.message_text }) }); continue }
       // Claim first so a second worker never answers the same email.
       const claimed = await db.from('ai_quote_replies').insert({ ...row, kind: 'pending', action: 'pending' }).select('email_uuid')
@@ -226,7 +237,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       try {
         const contacts = await readList(businessId, `/companycontact.json?$filter=${encodeURIComponent(`company_uuid eq '${job.company_uuid}' and active eq 1`)}`).catch(() => [])
         const contact = contacts.find((x) => String(x.email || '').toLowerCase() === String(e.from_email).toLowerCase()) || contacts.find((x) => ['1', 1, true].includes(x.is_primary_contact)) || contacts[0]
-        const r = await handle(businessId, e, { ...job, contactFirst: contact?.first || '' })
+        const r = await handle(businessId, e, { ...job, contactFirst: contact?.first || '' }, { booked })
         await db.from('ai_quote_replies').update({ kind: r.kind, action: r.action, status: r.status || null, handled_at: new Date(now()).toISOString() }).eq('business_id', businessId).eq('email_uuid', e.uuid)
         await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: r.action === 'marked_unsuccessful' ? 'success' : r.kind === 'other' || r.kind === 'question' ? 'escalated' : 'success', summary: `Reply to quote #${job.generated_job_id} read as ${r.kind}${r.action && r.action !== r.kind ? ` (${r.action})` : ''}; answer ${r.status === 'sent' ? 'sent' : r.status === 'approval' ? 'waiting for approval' : r.status || 'none'}`, detail: { jobUuid: job.uuid, emailUuid: e.uuid } }).catch(() => {})
         handled.push({ email: e.uuid, job: job.generated_job_id, ...r })

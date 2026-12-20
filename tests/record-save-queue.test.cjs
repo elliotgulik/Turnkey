@@ -3,7 +3,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),'utf8');
-const code=html.slice(html.indexOf('const recordSaveQueue = new WeakMap();'),html.indexOf('async function persistRecordToSupabase(r){'));
+const helpers=html.slice(html.indexOf('const recordSyncedPrint = new WeakMap();'),html.indexOf('async function syncAllToSupabase(){'));
+const code=helpers+html.slice(html.indexOf('const recordSaveQueue = new WeakMap();'),html.indexOf('async function persistRecordToSupabase(r){'));
 function setup(write){const scope={currentBusinessId:'a',businessSessionVersion:1,recordBusinesses:new WeakMap(),persistRecordToSupabase:write};vm.createContext(scope);vm.runInContext(code,scope);return scope;}
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('overlapping first saves create one job and preserve a later edit',async()=>{let release,calls=0,insertions=0;const gate=new Promise(r=>release=r),stored=[];const c=setup(async r=>{calls++;if(!r.jobId){await gate;r.jobId='job-'+(++insertions);}stored.push({jobId:r.jobId,note:r.note});});const r={note:'first'};c.recordBusinesses.set(r,'a');const first=c.syncRecordToSupabase(r);await tick();r.note='edited';const second=c.syncRecordToSupabase(r);await tick();assert.equal(calls,1);release();await Promise.all([first,second]);assert.equal(insertions,1);assert.equal(stored.at(-1).note,'edited');assert.equal(calls,2);});

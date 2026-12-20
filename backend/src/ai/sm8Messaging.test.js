@@ -186,3 +186,12 @@ test('a best-guess address is put to the customer to confirm, right after the pa
   assert.equal(out[3], 'Thanks')
   assert.equal(withAddressCheck(body, null), body)
 })
+
+test('email text reaches the job diary as typed: no &#39; or &quot; codes', async () => {
+  const { m, calls } = harness()
+  const q = await m.sendEmail('b', { to: 'jo@example.com', subject: 'Re: quote', bodyText: `It's "smart" to compare & check`, jobUuid: JOB, idempotencyKey: 'k-quotes' })
+  assert.equal(q.via, 'servicem8')
+  const qb = calls.filter((x) => x.path === '/platform_service_email').at(-1).opts.body.htmlBody
+  assert.match(qb, /It's "smart" to compare &amp; check/, 'apostrophes and quotes stay as typed, so the job diary shows no &#39; codes')
+  assert.doesNotMatch(qb, /&#39;|&quot;/)
+})

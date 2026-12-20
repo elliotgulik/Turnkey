@@ -79,6 +79,8 @@ export function dueStep(steps, sentMs, nowMs) {
   return due.length ? due[due.length - 1] : null
 }
 
+// A customer never gets two of our emails within this long (Jason #745 got steps 1 and 2 fourteen hours apart, 21 Dec 2026).
+const MIN_GAP_MS = 20 * 60 * 60 * 1000
 /**
  * @param {object} d
  * @param {object} d.db
@@ -108,6 +110,11 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
     for (const e of inbound) {
       const j = jobs.get(e.related_object_uuid)
       if (j && String(e.timestamp || '') > j.sentAt) j.repliedAt = String(e.timestamp)
+    }
+    // The latest email of any kind we sent on the job, so a catch-up never lands hours after the last one.
+    for (const e of out) {
+      const j = jobs.get(e.related_object_uuid), ts = String(e.timestamp || '')
+      if (j && ts > (j.lastOutAt || '')) j.lastOutAt = ts
     }
     return [...jobs.values()]
   }
@@ -156,6 +163,7 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       const step = dueStep(steps, sentMs, t)
       if (!step) { r.outcome = 'not_due'; return }
       r.step = step.step
+      if (q.lastOutAt && t - fromWall(q.lastOutAt) < MIN_GAP_MS) { r.outcome = 'too_soon'; return }
       if (await alreadyDone(businessId, q.jobUuid, step.step)) { r.outcome = 'done'; return }
       const known = settled.get(q.jobUuid)
       if (known && known.until > t) { r.outcome = known.outcome; r.jobNumber = known.jobNumber; return }
