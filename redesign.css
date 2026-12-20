@@ -71,7 +71,6 @@ h1, .hero h1, .mc-head h1, .sale-head h2, .view-head h2,
 }
 h2 { font-size: 28px; }
 h3 { font-size: 22px; }
-.sidebar-brand h1 { font-size: 17px; }
 .sale-head p, .view-head p, .nlm-header p, .cv-head p,
 .sale-muted, .tkj-sub, .tkm-panel p, .pl-card p, .pl-dialog p {
   color: var(--tk-muted);
@@ -79,7 +78,7 @@ h3 { font-size: 22px; }
 
 /* Exhaustive existing uppercase selectors, including inline policy labels.
    Literal uppercase strings remain untouched. */
-.sidebar-label, .req-svc-title, .panel h4, .sales-table th, .demo-tag,
+.req-svc-title, .panel h4, .sales-table th, .demo-tag,
 .cp-stat-l, .cp-photo-tag, .cp-outstanding .l, .booked-tag, .booked-item .l,
 .fc-wx-badge, .est-h, .contact-table th, .more-group-label, .dd-h,
 .jf-next-label, .assume-h, .dp-label, .doc-table th, .dt-h,
@@ -96,19 +95,7 @@ h3 { font-size: 22px; }
 }
 
 /* Shell: keep the workspace and all navigation items in their original order. */
-.app { max-width: none; margin: 0; }
-.app main { max-width: 1280px; padding: 32px 40px 96px; margin: 0; }
-nav.tabs { width: 232px; background: var(--tk-surface); border-right: 1px solid var(--tk-line); }
-nav.tabs button, .sidebar-settings { border-radius: var(--tk-r-control); }
-nav.tabs button.active, .sidebar-nav button.lead-manager-nav.active {
-  background: var(--tk-tint); color: var(--tk-signal-deep); box-shadow: none;
-}
-nav.tabs button:not(.active), .sidebar-nav button.lead-manager-nav:not(.active) {
-  color: var(--tk-muted); background: transparent; box-shadow: none;
-}
-nav.tabs button:hover, .sidebar-settings:hover { background: var(--tk-ground); }
-nav.tabs button.active:hover { background: var(--tk-tint); }
-.ux-workspace-bar { background: var(--tk-ground); border-color: var(--tk-line); backdrop-filter: none; }
+
 .sale-head, .view-head, .nlm-header { margin-bottom: 24px; gap: 16px; }
 .nlm-shell { max-width: none; margin: 0; padding: 0 0 32px; }
 
@@ -289,7 +276,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--tk-signal); }
 .tkjc-weather-bad, .tkjc-weather-warn, .sale-followup.sale-overdue, .attn-tag.bad {
   background: transparent !important; color: var(--tk-alert) !important; box-shadow: none;
 }
-nav.tabs .count, .nlm-heading-count, .nlm-alert-count, .nlm-nav-count,
+.nlm-heading-count, .nlm-alert-count, .nlm-nav-count,
 .cv-folders span, .sx-count { border-radius: 999px; background: var(--tk-ground); color: var(--tk-muted); }
 .goal-celebrate, .goal-reward, .perk.hit, .conn-keyrow,
 .cv-notice, .qf-workflow, .qw-pricing-controls, .qw-transfer-status,
@@ -396,11 +383,10 @@ body > main:not(.reset-card) {
 
 @media (max-width: 760px) {
   /* The sidebar is the sole visibility override in this stylesheet. */
-  nav.tabs { display: none; }
-  .app main { max-width: 100%; padding: 16px 16px calc(100px + env(safe-area-inset-bottom, 0px)); }
+  
+  
   h1, .hero h1, .mc-head h1, .sale-head h2, .view-head h2,
   .nlm-header h2, .cv-head h2, .tko-workspace h2 { font-size: 28px; text-align: left; }
-  .sidebar-brand h1 { font-size: 17px; }
   .sale-head, .view-head, .nlm-header { gap: 12px; margin-bottom: 16px; }
   .sale-head > *, .view-head > *, .nlm-header > * { min-width: 0; max-width: 100%; }
   .nlm-header-actions { flex-wrap: wrap; }

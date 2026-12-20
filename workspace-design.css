@@ -1,21 +1,10 @@
 /* Compact working layouts. TurnKey's existing palette, type and icons remain. */
 [hidden]{display:none!important}
-.app main{max-width:none;padding:0 24px 80px}
-.ux-workspace-bar{padding:12px 0;margin-bottom:22px;backdrop-filter:none}
-nav.tabs{width:216px;padding:12px}
-nav.tabs .sidebar-brand{padding:8px 8px 16px}
-nav.tabs button{min-height:38px;padding:8px 10px;border-radius:6px}
-nav.tabs .lead-manager-nav:not(.active){background:transparent;color:var(--ink-soft);box-shadow:none;font-weight:500}
-nav.tabs button.active{box-shadow:none}
-.sidebar-label{padding:16px 10px 6px}
-.sale-head h2,.view-head h2,.nlm-header h2{font-size:24px;line-height:1.25;letter-spacing:-.6px}
 .sale-head,.view-head{margin-bottom:16px}
-.app .btn,.overlay .btn,dialog .btn{border-radius:7px;min-height:36px;padding:8px 12px;box-shadow:none}
-.app .btn.primary,.app .btn.accent{box-shadow:none}
-.panel,.sale-panel,.sale-kpi,.conn-card,.rate-card,.settings-card,.dash-card,.stat{border-radius:9px;box-shadow:none}
+.app .btn.accent{box-shadow:none}
+.conn-card,.rate-card,.settings-card,.dash-card,.stat{border-radius:9px;box-shadow:none}
 .nlm-shell{max-width:none;padding:0 0 32px}
 .nlm-header{align-items:center;margin-bottom:22px;gap:20px}
-.nlm-header h2{display:flex;align-items:center;gap:10px;margin:0 0 5px}
 .nlm-heading-count{font-size:13px;line-height:1;background:#e9efef;color:var(--ink-soft);border-radius:6px;padding:5px 8px;letter-spacing:0;font-weight:600;font-variant-numeric:tabular-nums}
 .nlm-header p{font-size:13px;margin:0}
 .nlm-header-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
@@ -137,10 +126,7 @@ nav.tabs button.active{box-shadow:none}
  .nlm-received-cell,.nlm-list-heading>span:nth-child(4){display:none}
 }
 @media(max-width:760px){
- .app main{padding:0 14px calc(90px + env(safe-area-inset-bottom,0px))}
- .ux-workspace-bar{padding:10px 0;margin-bottom:18px}
  .nlm-header{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px}
- .nlm-header h2{font-size:21px;margin:0}
  .nlm-header p{display:none}
  .nlm-header-actions{display:flex!important;width:auto!important;gap:6px;margin:0 0 0 auto}
  .nlm-header-actions .btn,.nlm-tools>summary{min-height:44px;padding:10px;font-size:12px}
@@ -216,13 +202,10 @@ nav.tabs button.active{box-shadow:none}
 
 /* Working surfaces: one hierarchy and control language across every workspace. */
 :root{--control-radius:10px;--panel-radius:12px;--control-height:40px}
-.app{width:100%;max-width:1680px}
-.app main{min-width:0;padding-inline:28px}
-.view,.sale-detail-layout>*,.sale-panel,.panel,.conn-card,.settings-group-body,.cv-head>div,.tkjc-main{min-width:0}
+.view,.sale-detail-layout>*,.conn-card,.settings-group-body,.cv-head>div,.tkjc-main{min-width:0}
 .app :is(h2,h3,h4){text-wrap:balance}
 .app :is(.sale-head,.view-head,.nlm-header){align-items:center;gap:16px}
 :is(.app,.overlay,dialog) :is(button,.btn,summary){box-sizing:border-box;line-height:1.35}
-:is(.app,.overlay,dialog) .btn{height:auto;min-height:var(--control-height);max-width:100%;padding:10px 14px;border-radius:var(--control-radius);white-space:normal;text-align:center;overflow-wrap:break-word;flex-shrink:1}
 :is(.app,.overlay,dialog) .btn svg{flex-shrink:0}
 :is(.app,.overlay,dialog) :is(input,select,textarea){min-width:0;max-width:100%;box-sizing:border-box;line-height:1.5}
 :is(.field,.sale-field)>:is(input,select,textarea){width:100%;padding:10px 12px;border-radius:var(--control-radius);border:1px solid var(--line);background:var(--surface,#fff)}
@@ -278,7 +261,6 @@ nav.tabs button.active{box-shadow:none}
 ::selection{background:#c8e8e2;color:#123c35}
 :focus-visible{outline:2px solid var(--teal);outline-offset:3px}
 @media(min-width:761px) and (max-width:1200px){
- .app main{padding-inline:20px}
  .nlm-list-heading,.nlm-card{grid-template-columns:minmax(0,1.45fr) minmax(0,1.1fr) minmax(0,1fr) 90px 130px;gap:12px}
  .nlm-source-cell,.nlm-list-heading>span:nth-child(3){display:none}
 }
@@ -288,13 +270,7 @@ nav.tabs button.active{box-shadow:none}
 }
 @media(max-width:760px){
  :root{--control-height:44px}
- .app main{padding:0 14px calc(88px + env(safe-area-inset-bottom,0px))}
- .ux-workspace-bar{margin-bottom:16px;padding:10px 0;gap:8px}
- .ux-workspace-business{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
- .ux-workspace-tools{gap:6px}
- .ux-create-launch{font-size:13px!important;padding-inline:12px!important}
  .sale-head,.view-head{display:flex;flex-direction:column;align-items:stretch!important;margin-bottom:16px}
- .sale-head h2,.view-head h2,.nlm-header h2{font-size:23px;line-height:1.25;margin:0}
  .sale-head p,.view-head p{font-size:13px;line-height:1.5;margin:6px 0 0}
  .sale-head>.sale-actions{display:flex;flex-wrap:wrap;gap:8px;width:100%}
  .sale-head>.sale-actions .btn{flex:1 1 140px;width:auto}
