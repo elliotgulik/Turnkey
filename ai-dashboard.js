@@ -39,7 +39,7 @@
     journeys: ['Enquiries', 'Follow each enquiry from first contact to booking.'],
     approvals: ['Approvals', 'Review quotes, replies and bookings before they go out.'],
     quote: ['Quote check', 'Try your measurements without creating or sending a quote.'],
-    activity: ['Activity', 'See what happened and when.'],
+    activity: ['Activity', 'Every quote, email, text, follow-up and booking, from Radar, the team and customers.'],
     ml: ['Learning', 'Improve estimates with your completed jobs and reviewed prices.'],
     activation: ['Settings', 'Manage your team, accuracy checks and live actions.'],
     operations: ['System health', 'Check background processing and manage message templates.'],
@@ -58,7 +58,7 @@
   function reset() {
     reads.clear(); panels.clear(); automationsCache = null
     clearInterval(refreshTimer); clearTimeout(warmTimer)
-    state.tab = 'overview'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null
+    state.tab = 'overview'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null; state.activityType = null; state.activityDays = '7'; state.activityQ = ''
     if (el()) el().replaceChildren()
     panelScope = scope()
   }
@@ -79,8 +79,8 @@
           <div class="ai-prompt-row"><input id="ai-prompt-text" type="text" maxlength="300" placeholder="e.g. see if the Thursday bookings can move to Friday · weather this week · follow ups · review requests · payment reminders"><button class="btn btn-primary" type="submit">Go</button><button class="btn ghost" type="button" id="ai-prompt-help" aria-label="What can I ask?">?</button></div>
           <div class="ai-prompt-result" id="ai-prompt-result" hidden></div>
         </form>
-        <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','quote'].map(tabButton).join('')}
-          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['activity','ml','jobtime','activation','operations'].map(tabButton).join('')}</div></details>
+        <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','activity','quote'].map(tabButton).join('')}
+          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['ml','jobtime','activation','operations'].map(tabButton).join('')}</div></details>
         </nav><span class="ai-freshness" id="ai-freshness" role="status"></span></div>
         <div class="ai-section-head"><h2 id="ai-section-title"></h2><p id="ai-section-help"></p></div>
         <section id="ai-body"></section>
@@ -102,7 +102,7 @@
     const more = el()?.querySelector('.ai-more'); if (more) more.open = false
     return render()
   }
-  function variant() { return JSON.stringify(state.tab === 'overview' ? state.range : state.tab === 'approvals' ? state.approvalStatus : state.tab === 'journeys' ? state.journeyFilter : state.tab === 'activity' ? state.activityFilter : null) }
+  function variant() { return JSON.stringify(state.tab === 'overview' ? state.range : state.tab === 'approvals' ? state.approvalStatus : state.tab === 'journeys' ? state.journeyFilter : state.tab === 'activity' ? [state.activityFilter, state.activityType, state.activityDays, state.activityQ] : null) }
   function changeFilter(event, key, previous, value = event.target.value) {
     const panel = panels.get(state.tab)
     if (panel?.dirty) {
@@ -131,9 +131,9 @@
     const tab = state.tab, key = variant(), owner = scope()
     el().querySelectorAll('[data-ai-tab]').forEach(b => {
       b.setAttribute('aria-selected', String(b.dataset.aiTab === tab))
-      b.tabIndex = b.dataset.aiTab === tab || ['activity','ml','jobtime','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
+      b.tabIndex = b.dataset.aiTab === tab || ['ml','jobtime','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
     })
-    const secondary = ['activity','ml','activation','operations'].includes(tab)
+    const secondary = ['ml','activation','operations'].includes(tab)
     el().querySelector('#ai-more-label').textContent = secondary ? TAB_INFO[tab][0] : 'More'
     el().querySelector('.ai-more').classList.toggle('ai-more-current', secondary)
     el().querySelector('#ai-section-title').textContent = TAB_INFO[tab][0]
@@ -675,15 +675,49 @@ ${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now
     body.querySelector('#ai-track')?.addEventListener('change', async (e) => { try { await post('/api/ai/job-time/settings', { trackCrewLocation: e.target.checked }, 'PUT'); notify(e.target.checked ? 'Crew positions will be saved every 5 minutes' : 'Position tracking off') } catch (err) { e.target.checked = !e.target.checked; notify(err.message) } })
   }
 
+  const FEED_LABELS = { quote: 'Quotes', email: 'Emails', text: 'Texts', followup: 'Follow-ups', booking: 'Bookings', radar: 'Radar' }
+  const FEED_ONE = { quote: 'Quote', email: 'Email', text: 'Text', followup: 'Follow-up', booking: 'Booking', radar: 'Radar' }
   async function renderActivity(body) {
-    const f = state.activityFilter ? `&automation=${encodeURIComponent(state.activityFilter)}` : ''
-    const { items } = await api(`/api/ai/activity?limit=100${f}`)
+    const params = new URLSearchParams({ days: state.activityDays || '7', limit: '400' })
+    if (state.activityType) params.set('type', state.activityType)
+    if (state.activityFilter) params.set('automation', state.activityFilter)
+    if (state.activityQ) params.set('q', state.activityQ)
+    const { items, counts, total, sources } = await api(`/api/ai/activity/feed?${params}`)
     const names = Object.fromEntries((automationsCache?.automations || []).map((a) => [a.key, a.label]))
+    const chip = (k, label, n) => `<button type="button" class="ai-feed-chip" data-type="${esc(k)}" aria-pressed="${(state.activityType || '') === k}">${esc(label)}${n != null ? ` <span>${esc(n)}</span>` : ''}</button>`
+    const day = (iso) => new Date(iso).toLocaleDateString('en-NZ', { timeZone: 'Pacific/Auckland', weekday: 'long', day: 'numeric', month: 'long' })
+    const time = (iso) => new Date(iso).toLocaleTimeString('en-NZ', { timeZone: 'Pacific/Auckland', hour: 'numeric', minute: '2-digit' })
+    const groups = []
+    for (const it of items) { const d = day(it.at); if (!groups.length || groups[groups.length - 1][0] !== d) groups.push([d, []]); groups[groups.length - 1][1].push(it) }
+    const who = (it) => it.direction === 'inbound' ? `From ${it.actor}` : it.actor === 'Radar' ? 'Radar' : esc(it.actor)
+    const jobBit = (j) => j && (j.customer || j.number) ? `${j.customer ? esc(j.customer) : ''}${j.number ? ` · #${esc(j.number)}` : ''}${j.address ? ` · ${esc(j.address)}` : ''}` : ''
+    const row = (it) => `<div class="ai-row ai-feed-row" data-kind="${esc(it.type)}">
+        <div class="ai-feed-time">${esc(time(it.at))}</div>
+        <div class="ai-row-main">
+          <div class="ai-feed-meta"><span class="ai-feed-kind ai-feed-${esc(it.type)}">${esc(FEED_ONE[it.type] || it.type)}</span>${it.direction ? `<span class="ai-muted">${it.direction === 'inbound' ? 'received' : 'sent'}</span>` : ''}<span class="ai-muted">${who(it)}${it.to ? ` to ${esc(it.to)}` : ''}</span>${it.outcome === 'failed' ? '<span class="ai-alert">failed</span>' : it.outcome === 'escalated' ? '<span class="ai-muted">needs review</span>' : ''}</div>
+          <div class="ai-row-title">${esc(it.title)}</div>
+          ${it.text ? `<div class="ai-feed-text">${esc(it.text)}</div>` : ''}
+          ${jobBit(it.job) ? `<div class="ai-muted">${jobBit(it.job)}</div>` : ''}
+        </div>
+        ${it.job?.uuid ? `<div class="ai-row-controls"><a class="btn" target="_blank" rel="noopener" href="https://go.servicem8.com/OpenJob/${encodeURIComponent(it.job.uuid)}">Open job</a></div>` : ''}
+      </div>`
+    const notes = []
+    if (sources?.text && sources.text !== 'ok') notes.push(`Texts: ${sources.text}. Texts sent from the ServiceM8 app still show on each job's diary.`)
+    if (sources?.email && sources.email !== 'ok') notes.push(`ServiceM8 emails: ${sources.email}.`)
     body.innerHTML = `
-      <div class="ai-toolbar"><label>Automation <select id="ai-act-filter"><option value="">All</option>${Object.entries(names).map(([k, l]) => `<option value="${esc(k)}" ${k === state.activityFilter ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label></div>
-      ${items.length ? `<div class="ai-list">${items.map((a) => `<div class="ai-row"><div class="ai-row-main"><div>${esc(a.summary)}</div><div class="ai-muted">${esc(names[a.automation] || a.automation)}, ${esc(a.stage.replace(/_/g, ' '))}${a.outcome === 'failed' ? ', <span class="ai-alert">failed</span>' : a.outcome === 'escalated' ? ', needs review' : ''}. ${esc(when(a.created_at))}</div></div></div>`).join('')}</div>`
-        : '<div class="ai-empty"><p>No activity yet.</p><p class="ai-muted">Every step of the customer journey (email received, classified, quoted, approved, booked, completed) is recorded here.</p></div>'}`
-    body.querySelector('#ai-act-filter').addEventListener('change', e => changeFilter(e,'activityFilter',state.activityFilter || '',e.target.value || null))
+      <div class="ai-toolbar ai-feed-toolbar">
+        <div class="ai-feed-chips" role="group" aria-label="Show">${chip('', 'All', total)}${Object.keys(FEED_LABELS).map((k) => chip(k, FEED_LABELS[k], counts?.[k] ?? 0)).join('')}</div>
+        <label>Period <select id="ai-act-days">${[['1', 'Today and yesterday'], ['7', 'Last 7 days'], ['14', 'Last 14 days'], ['30', 'Last 30 days'], ['60', 'Last 60 days']].map(([v, l]) => `<option value="${v}" ${v === (state.activityDays || '7') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <form id="ai-act-search" class="ai-feed-search" role="search"><input type="search" id="ai-act-q" placeholder="Search name, address, job # or text" value="${esc(state.activityQ || '')}" aria-label="Search activity"><button class="btn" type="submit">Search</button></form>
+        ${state.activityFilter ? `<button type="button" class="btn" id="ai-act-clear">${esc(names[state.activityFilter] || state.activityFilter)} only · show everything</button>` : ''}
+      </div>
+      ${notes.map((n) => `<p class="ai-muted ai-feed-note">${esc(n)}</p>`).join('')}
+      ${items.length ? groups.map(([d, list]) => `<h3 class="ai-h2 ai-feed-day">${esc(d)}</h3><div class="ai-list">${list.map(row).join('')}</div>`).join('')
+        : '<div class="ai-empty"><p>Nothing here for this period.</p><p class="ai-muted">Quotes, emails, texts, follow-ups and bookings show up here as they happen, from Radar, the team and customers.</p></div>'}`
+    body.querySelectorAll('.ai-feed-chip').forEach((b) => b.addEventListener('click', (e) => changeFilter(e, 'activityType', state.activityType || '', b.dataset.type || null)))
+    body.querySelector('#ai-act-days').addEventListener('change', (e) => changeFilter(e, 'activityDays', state.activityDays || '7', e.target.value))
+    body.querySelector('#ai-act-search').addEventListener('submit', (e) => { e.preventDefault(); changeFilter(e, 'activityQ', state.activityQ || '', body.querySelector('#ai-act-q').value.trim()) })
+    body.querySelector('#ai-act-clear')?.addEventListener('click', (e) => changeFilter(e, 'activityFilter', state.activityFilter || '', null))
   }
 
   // ---------- machine learning ----------
