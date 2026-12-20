@@ -1951,7 +1951,7 @@ function isCancelled(r){return r.stage==='cancelled'}
 // and the ServiceM8 importer's lost→cancelled mapping stay as they are),
 // told apart from a cancelled JOB by never having been won.
 function isSalesStage(r){return r.stage==='new'||r.stage==='quoted'||r.stage==='followup'}
-function isLost(r){return r.stage==='cancelled'&&!r.serviceM8Cancelled&&(!!r.lostAt||!(r.wonAt||r.approvedAt))}
+function isLost(r){return r.stage==='cancelled'&&(!!r.lostAt||(!r.serviceM8Cancelled&&!(r.wonAt||r.approvedAt)))}
 const LOST_REASONS=[
   {key:'price',label:'Price too high'},
   {key:'competitor',label:'Went with a competitor'},

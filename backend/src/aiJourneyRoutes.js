@@ -24,6 +24,7 @@ import { applyQuoteChange } from './ai/quoteChanges.js'
 import { createActivityFeed } from './ai/activityFeed.js'
 import { createLeadProgress } from './ai/leadProgress.js'
 import { createLearning } from './ai/learning.js'
+import { createRecordSync } from './ai/recordSync.js'
 import { createEmailRecaps } from './ai/emailRecaps.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
@@ -580,7 +581,12 @@ export function installJourneyRoutes(app, h) {
   // ---------- replies to ServiceM8 quotes ----------
   // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
   // objections get Nova's reply, the rest a short acknowledgement. Gated by the email assistant's mode.
-  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, applyQuoteChange: h.salesPlatform?.request ? (b, jobUuid, plan) => applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(b, path, opts), jobUuid, plan, actor: 'Radar (automatic reply)' }) : null, quotePdf: deps.sm8Messaging?.quoteDocument ? (b, jobUuid, jobNumber) => deps.sm8Messaging.quoteDocument(b, jobUuid, jobNumber) : null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null, slots: deps.slots || null, assessor: deps.assessor || null, now }) : null }) : null
+  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, onAccepted: async (b, jobUuid) => {
+      // The Radar journey that quoted this ServiceM8 job, if any.
+      const { data } = await db.from('ai_journeys').select('id,data').eq('business_id', b).order('created_at', { ascending: false }).limit(1000)
+      const j = (data || []).find((x) => ['quote', 'approved'].some((k) => String(x.data?.handoff?.[k]?.url || '').toLowerCase().includes(String(jobUuid).toLowerCase())))
+      return j ? engine.onAcceptedByReply(j.id) : { started: false }
+    }, applyQuoteChange: h.salesPlatform?.request ? (b, jobUuid, plan) => applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(b, path, opts), jobUuid, plan, actor: 'Radar (automatic reply)' }) : null, quotePdf: deps.sm8Messaging?.quoteDocument ? (b, jobUuid, jobNumber) => deps.sm8Messaging.quoteDocument(b, jobUuid, jobNumber) : null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null, slots: deps.slots || null, assessor: deps.assessor || null, now }) : null }) : null
   app.post(`${base}/quote-replies/scan`, ...guard, route(async (req) => {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })
@@ -602,10 +608,12 @@ export function installJourneyRoutes(app, h) {
   const followUpConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.quoteFollowUps || {}
   // Answered leads leave "New": quotes and questions Radar sent move the TurnKey lead on.
   const leadProgress = createLeadProgress({ db, sm8Request: h.salesPlatform?.request ? (b, path, opts) => h.salesPlatform.request(b, path, opts) : null, log, now })
+  const recordSync = createRecordSync({ db, log, now, notify: h.sendNotification ? (n) => h.sendNotification(db, n) : null })
+  app.post(`${base}/records/sync`, ...guard, route(async (req) => recordSync.sweep(req.businessId, { dryRun: req.body?.dryRun === true })))
   app.post(`${base}/leads/progress`, ...guard, route(async (req) => leadProgress.sync(req.businessId, { dryRun: req.body?.dryRun === true })))
 
   // A notification for every customer email sent: what they asked and what went out.
-  const emailRecaps = h.readServiceM8List && h.sendNotification ? createEmailRecaps({ db, readList: h.readServiceM8List, notify: h.sendNotification, log, now }) : null
+  const emailRecaps = h.readServiceM8List && h.sendNotification ? createEmailRecaps({ db, readList: h.readServiceM8List, notify: h.sendNotification, log, now, summarise: deps.ai?.summariseExchange ? (p) => (deps.ai.enabled?.('triage') ? deps.ai.summariseExchange(p) : null) : null }) : null
   app.post(`${base}/email-recaps/scan`, ...guard, route(async (req) => { if (!emailRecaps) throw fail('ServiceM8 or notifications are not available on this server', 501); return emailRecaps.scan(req.businessId, { dryRun: req.body?.dryRun === true }) }))
 
   // One timeline: Radar's actions, ServiceM8 job emails both ways and (where ServiceM8 allows) texts.
@@ -755,6 +763,7 @@ export function installJourneyRoutes(app, h) {
         if (quoteReplies) await quoteReplies.scan(businessId).catch((e) => console.warn('[AI quote replies]', businessId, e.code || e.message))
         if (emailRecaps && Math.floor(now() / 60000) % 4 < 2) await emailRecaps.scan(businessId).catch((e) => console.warn('[AI email recaps]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 30 < 2) await learning.sweep(businessId, { feed: activityFeed.feed }).catch((e) => console.warn('[AI learning]', businessId, e.code || e.message))
+        if (Math.floor(now() / 60000) % 10 >= 5 && Math.floor(now() / 60000) % 10 < 7) await recordSync.sweep(businessId).catch((e) => console.warn('[AI record sync]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 10 < 2) await leadProgress.sync(businessId).catch((e) => console.warn('[AI lead progress]', businessId, e.code || e.message))
         // Every ~30 minutes: two email-list reads per sweep is plenty for a day-scale sequence.
         if (quoteFollowUps && Math.floor(now() / 60000) % 30 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))

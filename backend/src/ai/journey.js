@@ -24,6 +24,7 @@ import { estimateUnknowns, quantityFor } from './propertyAssessment.js'
 import { personalObjectionReply } from './objections.js'
 import { contactReviewReason } from './handoffSync.js'
 import { parseStreetOnly } from './linz.js'
+import { isVagueRequest } from './leadIntake.js'
 
 export const SLOT_OFFER_COUNT = 3
 export const CUSTOMER_NUDGE_DAYS = 3
@@ -37,6 +38,9 @@ const REQUIRED_FOR_QUOTE = ['property_address', 'services']
 export function hasStreetAddress(a) { return /\d/.test(String(a || '')) || !!parseStreetOnly(a) }
 const STOREY_QUESTION = 'Is your house one or two storeys on every side, or does it have a lower level at the back? A photo of the rear and any elevated sides will help us quote accurately.'
 const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
+// Measured on a vague "full exterior" request; kept only when the property shows them.
+const SCOPE_WORDS = { roof_treatment: 'roof treatment', gutter: 'gutter clean', windows: 'exterior windows', driveway: 'driveway and paths', deck: 'deck', fence: 'fence' }
+const VAGUE_EXTRAS = ['roof_treatment', 'gutter', 'windows', 'driveway', 'deck', 'fence']
 /**
  * The storey answer from a lead form's notes, e.g. Meta's "how_many_storeys_is_your_property?: two".
  * Returns a propertyDetails-style value ('one' | 'two' | 'three_plus' | 'split') or null.
@@ -101,6 +105,16 @@ export function createJourneyEngine(deps) {
     await store.saveJourney(j)
     return j
   }
+  /** What the vague-request paragraph needs: the house wash alone, and the extras added (as the customer would say them). */
+  function scopeNoteFor(j) {
+    const added = data(j).vagueExpanded?.added || []
+    const lines = data(j).quote?.lines || []
+    const extras = added.filter((k) => lines.some((l) => l.service === k)).map((k) => SCOPE_WORDS[k] || k.replace(/_/g, ' '))
+    if (!extras.length) return null
+    const hw = lines.find((l) => l.service === 'house_wash')
+    return { houseWash: hw ? (hw.listInclGst ?? hw.priceInclGst) : null, extras }
+  }
+
   async function activity(j, stage, outcome, summary, detail) {
     await log(j.business_id, { automation: j.data?.automation || 'email_assistant', stage, outcome, summary: String(summary).slice(0, 300), journey_id: j.id, customer_id: j.customer_id, job_id: j.job_id, detail: detail || {} })
   }
@@ -151,7 +165,7 @@ export function createJourneyEngine(deps) {
     pend.state = 'sending'; await save(j)
     try {
       const sender = pend.sender || (deps.senderName ? await deps.senderName(j.business_id).catch(() => null) : null)
-      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, confirmAddress: !!data(j).addressToConfirm, estimateNote: Number(data(j).quote?.uncertaintyPct) > 15 || data(j).quote?.uncertaintyPct == null || data(j).quote?.reliable === false, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
+      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, confirmAddress: !!data(j).addressToConfirm, estimateNote: Number(data(j).quote?.uncertaintyPct) > 15 || data(j).quote?.uncertaintyPct == null || data(j).quote?.reliable === false, scopeNote: scopeNoteFor(j), idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
       Object.assign(pend, { state: 'sent', at: iso(), messageId: r.id || null, documents: r.documents, quoteFlagged: r.quoteFlagged })
       if (deps.records?.markQuoteSent && j.job_id) await deps.records.markQuoteSent({ businessId: j.business_id, jobId: j.job_id }).catch(() => {})
       data(j).emails ||= []; data(j).emails.push({ id: r.id || null, at: iso(), direction: 'sent', kind: 'quote' })
@@ -301,6 +315,7 @@ export function createJourneyEngine(deps) {
     if (lead.address && !f.property_address) f.property_address = lead.address
     if (lead.notes && !f.special_instructions) f.special_instructions = lead.notes
     if (lead.requested?.length) data(j).requested = uniq([...(data(j).requested || []), ...lead.requested])
+    if (lead.vague) { data(j).vagueScope = true; data(j).requested = uniq(['house_wash', ...(data(j).requested || [])]) }
     for (const [k, v] of Object.entries(factsFromPropertyDetails(lead.propertyDetails))) if (f[k] == null) f[k] = v
     if (f.storeys == null) { const st = storeysFromNotes(lead.notes || f.special_instructions); if (st) Object.assign(f, factsFromPropertyDetails({ storeys: st })) }
     data(j).lead = { ...(data(j).lead || {}), jobId: lead.id || null, eventId: lead.leadEventId || null, source: lead.source || null }
@@ -341,7 +356,7 @@ export function createJourneyEngine(deps) {
   async function handleSensitive(j, email, t) {
     const message = await deps.compose(j, 'answer', { question: email.body_text || email.snippet || '', quote: data(j).quote, sensitive: t.escalations }).catch(() => null)
     if (!message?.body?.trim()) return false
-    mergeFacts(j, t)
+    mergeFacts(j, t, email)
     await guarded(j, 'answer_question', {
       confidence: t.confidence, category: t.category, escalations: t.escalations,
       title: `Reply to ${data(j).facts.name || j.email_address} (${t.escalations.join(', ')}): check before sending`, mustApprove: `Customer ${t.escalations.join(', ')}: an owner checks the reply`,
@@ -368,7 +383,7 @@ export function createJourneyEngine(deps) {
     if (t.injectionSuspected || t.escalations.some((e) => ['complaint', 'damage', 'refund', 'prompt_injection'].includes(e))) {
       return escalate(j, t.escalations.includes('prompt_injection') ? 'Email contains instructions aimed at the assistant' : `Customer message needs a person (${t.escalations.join(', ')})`, { kind: t.escalations.includes('complaint') ? 'complaint' : 'failed_automation', key: email.id, emailId: email.id, triage: t })
     }
-    mergeFacts(j, t)
+    mergeFacts(j, t, email)
     const st = j.state
     if (t.category === 'objection' && t.objection?.key) return handleObjection(j, email, t)
     if (t.category === 'cancellation' && ['confirmed', 'booking', 'slots_offered', 'accepted'].includes(st)) return handleCancellation(j, email, t)
@@ -400,7 +415,7 @@ export function createJourneyEngine(deps) {
     await advance(j)
   }
 
-  function mergeFacts(j, t) {
+  function mergeFacts(j, t, email = null) {
     const f = data(j).facts
     const x = t.extracted || {}
     if (x.property_address && !f.property_address) f.property_address = x.property_address
@@ -410,6 +425,7 @@ export function createJourneyEngine(deps) {
     if (x.access_requirements) f.access_requirements = x.access_requirements
     if (x.special_instructions) f.special_instructions = x.special_instructions
     if (x.services?.length) data(j).requested = uniq([...(data(j).requested || []), ...x.services.filter((s) => s !== 'other')])
+    if (!data(j).quote && isVagueRequest([t.summary, x.special_instructions, email?.body_text, email?.snippet, email?.subject].filter(Boolean).join(' '))) { data(j).vagueScope = true; data(j).requested = uniq(['house_wash', ...(data(j).requested || [])]) }
     for (const [k, v] of Object.entries(t.answers || {})) if (v != null && v !== '') f[k] = v
     if (t.photos?.length) { f.photos = [...(f.photos || []), ...t.photos] }
   }
@@ -468,6 +484,24 @@ export function createJourneyEngine(deps) {
     await activity(j, pending.step, 'success', `Approved by ${actor || 'staff'}`)
     await advance(j)
     return j
+  }
+
+  /**
+   * A customer accepted by replying to the ServiceM8 quote email (also on a job already marked
+   * Unsuccessful: Elliot, 21 Dec 2026, "book the unsuccessful jobs if they then respond they want to book").
+   * Records the acceptance and runs the normal booking flow (times offered, booked on their reply).
+   */
+  async function onAcceptedByReply(journeyId, via = 'servicem8_reply') {
+    const j = await store.getJourney(journeyId)
+    if (!j || !['quote_sent', 'quoting', 'declined', 'closed', 'escalated', 'failed'].includes(j.state)) return { journey: j, started: false }
+    const wasClosed = ['declined', 'closed', 'escalated', 'failed'].includes(j.state)
+    data(j).acceptance = { via, at: iso(), reopened: wasClosed }
+    if (j.quote_id) await recordAcceptance(j, 'email').catch(() => {})
+    await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
+    await activity(j, 'quote_accepted', 'success', wasClosed ? 'Customer came back and accepted the quote by email (job reopened)' : 'Customer accepted the quote by email')
+    await queueHandoff(j, 'approved')
+    await advance(j)
+    return { journey: j, started: true }
   }
 
   /** The public quote page recorded an acceptance (polled by the worker). */
@@ -580,7 +614,9 @@ export function createJourneyEngine(deps) {
 
   async function stepAssess(j) {
     const f = data(j).facts
-    const requested = data(j).requested || []
+    // A vague request is measured for every service we could offer; the ones the property doesn't show are dropped after.
+    const asked = data(j).requested || []
+    let requested = data(j).vagueScope && !data(j).vagueExpanded ? uniq([...asked, ...VAGUE_EXTRAS]) : asked
     const answers = data(j).questions.pendingAnswers || {}
     data(j).questions.pendingAnswers = null
     const t0 = now()
@@ -611,6 +647,19 @@ export function createJourneyEngine(deps) {
         return askCustomer(j, [{ key: 'property_address', why: `we couldn't find "${f.property_address || ''}" on the map`, question: 'What is the full street address of the property (number, street and suburb)?' }])
       }
       return escalate(j, `Property could not be identified with confidence: ${a.propertyMatch.reason}`, { key: 'property' })
+    }
+    // Vague request: keep only the extras the property itself shows (measured from outlines), before any estimating
+    // fills gaps, so a deck or fence that isn't there never gets a made-up size.
+    if (data(j).vagueScope && !data(j).vagueExpanded) {
+      const seen = VAGUE_EXTRAS.filter((k) => !asked.includes(k) && Number(a.quantities?.[k]?.quantity) > 0 && !['unknown', 'inferred'].includes(a.quantities[k].status))
+      const dropped = new Set(VAGUE_EXTRAS.filter((k) => !asked.includes(k) && !seen.includes(k)))
+      const ATTR = { driveway: ['driveway_m2'], deck: ['deck_m2'], fence: ['fence_m', 'fence_sides'] }
+      const droppedAttrs = new Set([...dropped].flatMap((k) => ATTR[k] || []))
+      requested = uniq([...asked, ...seen])
+      a.quantities = Object.fromEntries(Object.entries(a.quantities || {}).filter(([k]) => requested.includes(k)))
+      a.unknowns = (a.unknowns || []).filter((u) => !droppedAttrs.has(u.attribute) && !dropped.has(u.service))
+      data(j).requested = requested; data(j).vagueExpanded = { added: seen, at: iso() }
+      await activity(j, 'scope_expanded', 'success', `Vague request ("full exterior" or similar): quoting house wash plus ${seen.join(', ') || 'nothing else visible'}`)
     }
     const unknowns = [...(a.unknowns || [])]
     const assumptions = []
@@ -953,7 +1002,7 @@ export function createJourneyEngine(deps) {
   /** The lead's own job, when the journey started from one, so the quote lands on it rather than on a new job. */
   function leadJobId(j) { return j.channel === 'web_lead' ? (data(j).lead?.jobId || j.job_id || null) : null }
 
-  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, onStructuredAnswers, advance, tick, tickOne, STATES }
+  return { onInboundEmail, onInboundLead, onApprovalDecision, onQuoteAccepted, onAcceptedByReply, onStructuredAnswers, advance, tick, tickOne, STATES }
 }
 
 // ---------- small pure helpers ----------

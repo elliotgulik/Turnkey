@@ -84,7 +84,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
  * @param {() => number} [d.now]
  * @param {number} [d.lookbackDays]
  */
-export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null, applyQuoteChange = null, quotePdf = null }) {
+export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null, applyQuoteChange = null, quotePdf = null, onAccepted = null }) {
   const sm8Wall = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` }
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
@@ -123,6 +123,8 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     const who = `#${job.generated_job_id} ${job.contactFirst || job.company_name || e.from_email}`
     let action = null, status = null
     if (c.kind === 'auto_reply') return { kind: c.kind, action: 'ignored' }
+    const reopened = job.status === 'Unsuccessful'
+    if (c.kind === 'decline' && reopened) return { kind: c.kind, action: 'ignored' }
     if (c.kind === 'decline') {
       await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Unsuccessful' } })
       await note(businessId, job.uuid, `Customer declined the quote by email on ${sm8Wall(now())}; marked Unsuccessful by Radar.`)
@@ -138,9 +140,12 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
         action = `objection:${c.objection.key}`
       }
     } else if (c.kind === 'accept') {
-      status = await reply(businessId, fill('accept_ack'), { category: 'quote_acceptance', title: `Quote accepted: reply to ${who} and book it`, extra: { nextStep: 'Book the job in ServiceM8 (Work Order) and send times.' } })
-      await note(businessId, job.uuid, `Customer accepted the quote by email on ${sm8Wall(now())}. Book it and change the status to Work Order.`)
-      action = 'accepted'
+      // A job marked Unsuccessful comes back to Quote first so it can be booked.
+      if (reopened) await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Quote' } })
+      const flow = onAccepted ? await onAccepted(businessId, job.uuid).catch((err) => ({ started: false, error: err.message })) : { started: false }
+      status = await reply(businessId, fill('accept_ack'), { category: 'quote_acceptance', title: flow.started ? `Quote accepted: ${who} (Radar is offering times)` : `Quote accepted: reply to ${who} and book it`, extra: { nextStep: flow.started ? 'Radar offers times and books it when they choose.' : 'Book the job in ServiceM8 (Work Order) and send times.' } })
+      await note(businessId, job.uuid, `Customer accepted the quote by email on ${sm8Wall(now())}${reopened ? ' (job was Unsuccessful; reopened by Radar)' : ''}. ${flow.started ? 'Radar is offering booking times and will book it when they choose.' : 'Book it and change the status to Work Order.'}`)
+      action = reopened ? 'reopened_accepted' : 'accepted'
     } else {
       const esc = c.escalations || []
       const customerText = stripQuoted(plainText(e.message_text || '')).slice(0, 2000)
@@ -213,7 +218,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       try { job = (await sm8Request(businessId, `/job/${e.related_object_uuid}.json`)).data } catch { continue }
       if (!job?.uuid) continue
       const row = { business_id: businessId, email_uuid: e.uuid, job_uuid: job.uuid, from_email: e.from_email, received_at: e.timestamp, job_status: job.status }
-      if (job.status !== 'Quote') { if (!dryRun) await db.from('ai_quote_replies').upsert({ ...row, kind: 'not_quote', action: 'ignored' }, { onConflict: 'business_id,email_uuid' }); handled.push({ email: e.uuid, job: job.generated_job_id, kind: 'not_quote' }); continue }
+      if (!['Quote', 'Unsuccessful'].includes(job.status)) { if (!dryRun) await db.from('ai_quote_replies').upsert({ ...row, kind: 'not_quote', action: 'ignored' }, { onConflict: 'business_id,email_uuid' }); handled.push({ email: e.uuid, job: job.generated_job_id, kind: 'not_quote' }); continue }
       if (dryRun) { handled.push({ email: e.uuid, job: job.generated_job_id, from: e.from_email, ...classifyQuoteReply({ subject: e.subject, text: e.message_text }) }); continue }
       // Claim first so a second worker never answers the same email.
       const claimed = await db.from('ai_quote_replies').insert({ ...row, kind: 'pending', action: 'pending' }).select('email_uuid')
