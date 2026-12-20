@@ -364,7 +364,7 @@
           : approvalPreview(p, i.kind === 'quote' && i.status === 'pending')}
       </div>
       ${i.status === 'pending' ? `<div class="ai-row-controls">
-        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? (p.delivery === 'email' ? 'Send quote' : 'Send via ServiceM8') : i.kind === 'customer_reply' ? "Done, I've replied" : 'Approve'}</button>
+        <button class="btn btn-primary" data-d="approve">${isEmail ? 'Approve and send' : i.kind === 'quote' ? (p.delivery === 'email' ? 'Send quote' : 'Send via ServiceM8') : i.kind === 'customer_reply' ? (p.servicem8?.kind === 'hot_lead' ? "Done, I've called them" : "Done, I've replied") : 'Approve'}</button>
         <button class="btn" data-d="reject">Reject</button>
         ${i.email_id ? '<button class="btn" data-d="regenerate">Regenerate</button>' : ''}
       </div>` : ''}

@@ -161,8 +161,38 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     return { kind: c.kind, action, status }
   }
 
+  /**
+   * Replies parked under the old rule as "a person answers" (the "Done, I've replied" items): draft the answer now and
+   * turn each into an email draft in place. Hot leads (call them) and emails aimed at the assistant stay as they are.
+   */
+  async function redraftPending(businessId, { limit = 5 } = {}) {
+    const rows = await unwrap(db.from('ai_approval_items').select('*').eq('business_id', businessId).eq('status', 'pending').eq('kind', 'customer_reply').order('created_at', { ascending: true }).limit(25))
+    const out = []
+    for (const it of rows.filter((r) => r.payload?.servicem8?.emailUuid && !['hot_lead'].includes(r.payload?.servicem8?.kind) && !/prompt_injection|instructions aimed/i.test(`${r.title} ${r.reason}`)).slice(0, limit)) {
+      const p = it.payload, jobUuid = p.servicem8.jobUuid
+      let job
+      try { job = (await sm8Request(businessId, `/job/${jobUuid}.json`)).data } catch { continue }
+      if (!job?.uuid) continue
+      const contacts = await readList(businessId, `/companycontact.json?$filter=${encodeURIComponent(`company_uuid eq '${job.company_uuid}' and active eq 1`)}`).catch(() => [])
+      const contact = contacts.find((x) => String(x.email || '').toLowerCase() === String(p.from).toLowerCase()) || contacts[0]
+      const sender = await senderName(businessId)
+      const name = first(contact?.first || job.company_name)
+      const subject = /^re:/i.test(p.subject || '') ? p.subject : `Re: ${p.subject || `Your quote #${job.generated_job_id}`}`
+      let drafted = null
+      if (answerer) drafted = await answerer.answer(businessId, { job, email: { subject: p.subject, text: p.text || '' }, firstName: name, senderName: sender }).catch(() => null)
+      const body = drafted?.body?.trim() ? drafted.body : renderTemplate(QUOTE_REPLY_TEMPLATES.holding.body, { first_name: name, sender })
+      const check = drafted?.body?.trim() ? [drafted.needsHuman && (drafted.needsHumanReason || 'Claude was unsure')].filter(Boolean).join('; ') : 'holding reply: answer properly from the job'
+      const who = `#${job.generated_job_id} ${contact?.first || job.company_name || p.from}`
+      const payload = { approvalKind: 'email_draft', to: p.from, subject, bodyText: body, inReplyTo: null, servicem8: { ...p.servicem8 }, customerText: p.text || '', draftedBy: drafted?.body?.trim() ? drafted.model || 'claude' : 'template', check: check || null, quoteChange: drafted?.quoteChange || null, freeTimes: drafted?.freeTimes?.length ? drafted.freeTimes : null }
+      await db.from('ai_approval_items').update({ kind: 'email_draft', title: `Answer to ${who}${check ? ` (check: ${check})` : ''}`.slice(0, 200), reason: 'Drafted by Radar', payload, updated_at: new Date(now()).toISOString() }).eq('id', it.id).eq('business_id', businessId).eq('status', 'pending')
+      out.push({ id: it.id, job: job.generated_job_id, draftedBy: payload.draftedBy })
+    }
+    return out
+  }
+
   /** Read recent inbound job emails and handle the unseen ones on Quote jobs. */
   async function scan(businessId, { dryRun = false } = {}) {
+    if (!dryRun) await redraftPending(businessId).catch((e) => log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not redraft waiting replies: ${e.message}` }).catch(() => {}))
     const since = sm8Wall(now() - lookbackDays * 86400000)
     const emails = (await readList(businessId, '/email.json?$filter=' + encodeURIComponent('direction eq inbound and related_object eq job') + '&limit=500&cursor=-1')) || []
     const recent = emails.filter((e) => e.related_object_uuid && String(e.timestamp || '') >= since && e.from_email)
@@ -195,5 +225,5 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     return { seen: recent.length, handled }
   }
 
-  return { scan, handle, classify: classifyQuoteReply }
+  return { scan, handle, redraftPending, classify: classifyQuoteReply }
 }
