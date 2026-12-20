@@ -61,12 +61,26 @@
     }
     if (root.TK_RADAR_CHAT_OPEN) { const o = root.TK_RADAR_CHAT_OPEN; root.TK_RADAR_CHAT_OPEN = null; if (o.conversationId) openConversation(o.conversationId); else newConversation(); if (o.context) setContext(o.context) }
     loadList(); loadStatus()
+    requestAnimationFrame(fit)
     if (s.current) loadConversation()
     else paint()
     schedule()
   }
 
   function $(sel) { return s.host?.querySelector(sel) }
+
+  /** Size the chat to the space actually left on screen: below the page header, above the phone's bottom bar or keyboard. */
+  function fit() {
+    const rc = $('.rc'); if (!rc) return
+    const vv = root.visualViewport, height = vv ? vv.height : root.innerHeight
+    let bottom = height
+    for (const e of document.elementsFromPoint(root.innerWidth / 2, Math.max(0, Math.min(root.innerHeight, height) - 4))) {
+      if (s.host.contains(e) || e.contains(s.host)) continue
+      for (let n = e; n && n !== document.body; n = n.parentElement) if (getComputedStyle(n).position === 'fixed') { bottom = Math.min(bottom, n.getBoundingClientRect().top); break }
+      break
+    }
+    rc.style.height = Math.max(300, bottom - rc.getBoundingClientRect().top - 10) + 'px'
+  }
 
   function wire() {
     const input = $('#rc-input')
@@ -91,6 +105,8 @@
         s.recognition = r; mic.classList.add('rc-live'); r.start()
       })
     }
+    root.visualViewport?.addEventListener('resize', fit, { passive: true }); root.addEventListener('resize', fit, { passive: true })
+    input.addEventListener('focus', () => setTimeout(fit, 300))
     document.addEventListener('visibilitychange', () => { if (!document.hidden && s.host?.isConnected) { loadList(); if (s.current) loadConversation() } })
   }
 

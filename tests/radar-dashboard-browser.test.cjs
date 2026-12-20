@@ -197,5 +197,8 @@ test('Ask Radar is the first tab; Enquiries and Quote check sit under More; chat
   assert.match(await page.locator('.rc-state').first().innerText(),/Completed/)
   const width=await page.evaluate(()=>document.documentElement.scrollWidth)
   assert.ok(width<=390,'no sideways scrolling at 390px')
+  await page.waitForTimeout(100)
+  const send=await page.locator('#rc-send').boundingBox()
+  assert.ok(send.y+send.height<=800,'the message box and Send stay on screen on a phone')
  }finally{await browser.close()}
 })
