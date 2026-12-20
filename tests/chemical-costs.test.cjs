@@ -12,6 +12,7 @@ function crm(e,storage=new Map()){
   records:[],seq:1,goals:[],goalSeq:1,followSeq:1,docTemplate:{},salesSourceSpend:{},recordBusinesses:new WeakMap(),
   localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},
   currentBusinessProfile:null,captureAccountScope:()=>({businessId:'A',isCurrent:()=>true}),businessStoreKey:()=> 'A',preserveLegacyState(){},scheduleSupabaseSync(){},renderPricing(){},toast(){},console});
+ {const from=html.indexOf('const recordSyncedPrint = new WeakMap();');vm.runInContext(html.slice(from,html.indexOf('async function syncAllToSupabase(){',from)),c);}
  for(const name of ['saveState','loadState','savePricingConfig','applyPricingConfig','setSvcChemical','setSvcChemicalUsage','setChemPrice'])vm.runInContext(functionSource(name),c);
  return c;
 }

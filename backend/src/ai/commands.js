@@ -197,7 +197,6 @@ export function createCommandRunner({ db, now = () => Date.now(), weatherFor, re
   async function canMove(businessId, b, toDate, { bookingsThatDay, staff, wx, home }) {
     const reasons = []
     const wd = nzWeekday(toDate)
-    if (wd === 'Sun') reasons.push('Sunday is not a work day')
     if (toDate < today()) reasons.push('that day has passed')
     const durMs = new Date(b.endUtc) - new Date(b.startUtc)
     const startUtc = nzToUtc(toDate, new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).format(new Date(b.startUtc)))

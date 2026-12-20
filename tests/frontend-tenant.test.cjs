@@ -6,7 +6,7 @@ const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),
 function section(from,to){const start=html.indexOf(from);assert.ok(start>=0);return html.slice(start,html.indexOf(to,start));}
 function context(extra={}){
  const storage=new Map();
- const ctx=vm.createContext({currentBusinessId:'A',businessSessionVersion:1,businessStateReady:true,records:[],goals:[],seq:1,goalSeq:1,followSeq:1,docTemplate:{},TK_COST:{chemicalConfig:()=>({}),applyChemicalConfig(){}},CHEMICALS:{},SERVICES:{},COST_INPUTS:{},recordBusinesses:new WeakMap(),localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},scheduleSupabaseSync(){},render(){},renderAll(){},toast(){},console,...extra});if(!ctx.window)ctx.window=ctx;return ctx;
+ const ctx=vm.createContext({currentBusinessId:'A',businessSessionVersion:1,businessStateReady:true,records:[],goals:[],seq:1,goalSeq:1,followSeq:1,docTemplate:{},TK_COST:{chemicalConfig:()=>({}),applyChemicalConfig(){}},CHEMICALS:{},SERVICES:{},COST_INPUTS:{},recordBusinesses:new WeakMap(),localStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},scheduleSupabaseSync(){},render(){},renderAll(){},toast(){},console,...extra});if(!ctx.window)ctx.window=ctx;vm.runInContext(section('const recordSyncedPrint = new WeakMap();','async function syncAllToSupabase(){'),ctx);return ctx;
 }
 test('legacy state is preserved but never assigned; business caches stay isolated',()=>{
  const ctx=context();
@@ -169,4 +169,14 @@ test('startup opens the workspace after account data and pricing, before optiona
  const start=ctx.handleAuthedSession({user:{id:'owner'}});await new Promise(resolve=>setImmediate(resolve));assert.equal(jobsStarted,true);assert.equal(pricingStarted,true);
  jobsReady(true);await new Promise(resolve=>setImmediate(resolve));assert.equal(shown,0,'pricing must be loaded before quoting is available');pricingReady();await start;
  assert.equal(shown,1);assert.equal(scheduled,1,'optional hydration is scheduled after the visible workspace');assert.equal(ctx.businessStateReady,true);
+});
+
+test('background save skips records that have not changed since they were loaded or saved',async()=>{
+ const calls=[];const a={id:1,name:'Unchanged',customerId:'c1',jobId:'j1'},b={id:2,name:'Edited',customerId:'c2',jobId:'j2'},c={id:3,name:'New lead'};
+ const ctx=context({records:[a,b,c],syncRecordToSupabase:async r=>{calls.push(r.id);},console:{error(){}}});
+ vm.runInContext(section('async function syncAllToSupabase(){','// Serialize saves'),ctx);
+ vm.runInContext('markRecordsSynced(records)',ctx);
+ b.notes='Call back Friday';
+ await ctx.syncAllToSupabase();
+ assert.deepEqual(calls,[2,3],'only the edited record and the one without database ids are saved');
 });

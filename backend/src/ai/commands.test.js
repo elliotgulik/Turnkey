@@ -100,10 +100,10 @@ test('move_booking: checks the crew, the other day\'s bookings and the forecast;
   assert.equal(approvals[0].payload.to, 'anna@example.com'); assert.equal(approvals[0].payload.command.move.activityUuid, 'act-1')
 })
 
-test('move_booking: a Sunday or a past day is refused with the reason, and an empty day says so', async () => {
+test('move_booking: Sunday is a working day, and an empty day says so', async () => {
   const { r } = runner({ events: [booking({ id: 'e1', activity: 'a', name: 'Anna Smith', date: '2026-12-19' })], staff: crew })
   const out = await r.run('biz', 'move saturday bookings to sunday')
-  assert.equal(out.findings[0].ok, false); assert.match(out.findings[0].detail, /Sunday is not a work day/)
+  assert.doesNotMatch(String(out.findings[0].detail || ''), /Sunday is not a work day/)
   const none = await r.run('biz', "move monday's jobs to tuesday")
   assert.match(none.summary, /Nothing is booked on Monday 21 December/)
 })
@@ -129,7 +129,7 @@ test('weather: a week of verdicts with the bookings on each day; the reschedulin
   const pr = re.proposals[0]
   assert.equal(pr.template, 'weather_move'); assert.equal(pr.to, 'anna@example.com')
   assert.match(pr.bodyText, /forecast for Thursday 17 December is looking wet \(80% chance of rain\)/)
-  assert.match(pr.bodyText, /next clear day we have free is Wednesday 23 December/, 'Fri marginal, Sat windy, Sun not a work day, Mon has Ben with the same crew, Tue wet')
+  assert.match(pr.bodyText, /next clear day we have free is Sunday 20 December/, 'Fri marginal, Sat windy, Sunday is clear and a working day')
   assert.equal(pr.move.activityUuid, 'act-1')
 })
 

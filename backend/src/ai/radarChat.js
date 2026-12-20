@@ -31,7 +31,7 @@ export const TOOLS = [
   { name: 'get_email_thread', description: 'The whole email thread for one email (oldest first), with the customer and their jobs. Always read this before drafting or sending a reply.', input_schema: { type: 'object', additionalProperties: false, required: ['email_id'], properties: { email_id: { type: 'string' } } } },
   { name: 'get_customer', description: "A customer's saved details, their jobs and quotes (status, price, services, booking) and recent emails.", input_schema: { type: 'object', additionalProperties: false, required: ['customer_id'], properties: { customer_id: { type: 'string' } } } },
   { name: 'list_bookings', description: 'Bookings in the calendar between two dates (YYYY-MM-DD, Auckland time), with crew, address and services.', input_schema: { type: 'object', additionalProperties: false, required: ['from_date', 'to_date'], properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } } },
-  { name: 'check_availability', description: 'Days with room for another job between two dates: jobs already booked against the daily limit, crew days off, Sundays. Use before offering or agreeing a day.', input_schema: { type: 'object', additionalProperties: false, required: ['from_date', 'to_date'], properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } } },
+  { name: 'check_availability', description: 'Days with room for another job between two dates: jobs already booked against the daily limit, crew days off. Sundays are working days. Use before offering or agreeing a day.', input_schema: { type: 'object', additionalProperties: false, required: ['from_date', 'to_date'], properties: { from_date: { type: 'string' }, to_date: { type: 'string' } } } },
   { name: 'prepare_quote', description: "Measure a property from imagery and price services with Nova's live pricing engine. A dry run: nothing is saved or sent. services use these keys: house_wash, roof_treatment, gutter, windows, driveway, deck, fence, spider, solar.", input_schema: { type: 'object', additionalProperties: false, required: ['address', 'services'], properties: { address: { type: 'string' }, services: { type: 'array', items: { type: 'string' } }, storeys: { type: 'integer' }, notes: { type: 'string' } } } },
   { name: 'draft_reply', description: 'Prepare a reply to an email without sending it. It waits in Approvals for the owner. Use when the owner says draft, or is unsure.', input_schema: { type: 'object', additionalProperties: false, required: ['email_id', 'body'], properties: { email_id: { type: 'string' }, body: { type: 'string' }, subject: { type: 'string' } } } },
   { name: 'send_reply', description: 'Send a reply on an email thread to that thread\'s customer. Only when the owner clearly asked to send/respond/reply (not draft). Settings may hold it for approval instead; the result says which.', input_schema: { type: 'object', additionalProperties: false, required: ['email_id', 'body'], properties: { email_id: { type: 'string' }, body: { type: 'string' }, subject: { type: 'string' } } } },
@@ -184,9 +184,9 @@ export function createRadarChat(d) {
         const booked = bookings.filter((b) => b.date === date).length
         const off = staff.filter((s) => (s.unavailable_days || []).some((u) => String(u?.date || u).slice(0, 10) === date)).map((s) => s.display_name)
         const crew = staff.length - off.length
-        const sunday = day === 'Sunday'
-        const room = sunday || crew <= 0 ? 0 : Math.max(0, Math.min(maxPerDay, crew * 2) - booked)
-        out.push({ date, day, booked, room, crew_off: off, note: sunday ? 'Sunday: no bookings' : crew <= 0 ? 'No crew available' : null })
+        // Sundays are ordinary working days for Nova (Elliot, 21 Dec 2026).
+        const room = crew <= 0 ? 0 : Math.max(0, Math.min(maxPerDay, crew * 2) - booked)
+        out.push({ date, day, booked, room, crew_off: off, note: crew <= 0 ? 'No crew available' : null })
       }
       return { days: out, standard_starts: ['10:00am', '1:30pm (smaller jobs)'], rule: `Up to ${maxPerDay} jobs a day (two crews, two jobs each)` }
     },

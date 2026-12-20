@@ -12,7 +12,7 @@ they continue on any device, and a task keeps running with the phone locked or t
 | "Draft a response" | Writes the reply and parks it in Approvals. Never sends |
 | "Prepare a quote for 12 Example St, house wash and gutters" | Measures the property and prices it with the live engines (the same code as Quote check). A dry run: nothing is saved or sent |
 | "Check tomorrow's bookings", "what's on this week" | Reads the calendar |
-| "Which days next week have room?" | Counts bookings against the daily limit, crew days off and Sundays |
+| "Which days next week have room?" | Counts bookings against the daily limit, crew days off (Sundays are working days) |
 | "Find Casey", "job 726" | Searches customers, emails and ServiceM8 job numbers |
 
 Photos, screenshots, PDFs and text files can be attached (up to 4, 5 MB each).
