@@ -392,13 +392,18 @@ export function createJourneyEngine(deps) {
       data(j).questions.pendingAnswers = t.answers || {}
       await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() })
     } else if (st === 'quote_sent') {
-      if (t.category === 'quote_acceptance' || t.acceptance === 'accepted') {
+      // A reply filed under quote_acceptance can still be a no: the acceptance field decides.
+      if (t.acceptance === 'accepted' || (t.category === 'quote_acceptance' && !t.acceptance)) {
         data(j).acceptance = { via: 'email', emailId: email.id, at: iso() }
         if (!(await recordAcceptance(j, 'email'))) return escalate(j, `Customer accepted by email but the quote could not be marked accepted (${data(j).acceptance.recorded?.reason || 'unknown'})`, { key: 'acceptance' })
         await setState(j, 'accepted', { waiting_on: null, next_action_at: iso() })
         await queueHandoff(j, 'approved')
       }
-      else if (t.acceptance === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); await activity(j, 'quote_declined', 'info', 'Customer declined by email') }
+      else if (t.acceptance === 'declined') {
+        await setState(j, 'declined', { waiting_on: null, next_action_at: null }); await activity(j, 'quote_declined', 'info', 'Customer declined by email')
+        // Elliot (21 Dec 2026): a declined quote is marked Unsuccessful in ServiceM8 too.
+        if (deps.markJobUnsuccessful) await deps.markJobUnsuccessful(j).then((r) => r && activity(j, 'quote_marked_unsuccessful', 'success', `ServiceM8 job marked Unsuccessful (${r})`), (e) => activity(j, 'quote_marked_unsuccessful', 'failed', `Could not mark the ServiceM8 job Unsuccessful: ${e.message}`))
+      }
       else if (t.scopeChange?.length) { data(j).requested = uniq([...(data(j).requested || []), ...t.scopeChange]); data(j).scopeChangedAt = iso(); await setState(j, 'assessing', { waiting_on: null, next_action_at: iso() }) }
       else { data(j).openQuestion = { emailId: email.id, text: t.summary }; await save(j, { waiting_on: null, next_action_at: iso() }) }
     } else if (st === 'slots_offered') {
