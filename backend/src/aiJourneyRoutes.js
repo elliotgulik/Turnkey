@@ -608,6 +608,19 @@ export function installJourneyRoutes(app, h) {
   const followUpConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.quoteFollowUps || {}
   // Answered leads leave "New": quotes and questions Radar sent move the TurnKey lead on.
   const leadProgress = createLeadProgress({ db, sm8Request: h.salesPlatform?.request ? (b, path, opts) => h.salesPlatform.request(b, path, opts) : null, log, now })
+  // A decline by email marks the linked ServiceM8 job Unsuccessful (only while it is still a quote).
+  if (h.salesPlatform?.request && !deps.markJobUnsuccessful) deps.markJobUnsuccessful = async (j) => {
+    const urls = Object.values(j.data?.handoff || {}).map((x) => String(x?.url || '')).join(' ')
+    let uuid = (urls.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i) || [])[0] || null
+    if (!uuid && j.job_id) uuid = (await db.from('external_object_mappings').select('external_uuid').eq('business_id', j.business_id).eq('object_type', 'job').eq('local_id', String(j.job_id)).limit(1)).data?.[0]?.external_uuid || null
+    if (!uuid) return null
+    const job = await h.salesPlatform.request(j.business_id, `/job/${uuid}.json`)
+    const status = (job?.data || job)?.status
+    if (status !== 'Quote') return `left as ${status || 'unknown'}`
+    await h.salesPlatform.request(j.business_id, `/job/${uuid}.json`, { method: 'POST', body: { status: 'Unsuccessful' } })
+    await h.salesPlatform.request(j.business_id, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: uuid, note: 'Customer declined the quote by email; marked Unsuccessful by Radar.' } }).catch(() => {})
+    return 'was Quote'
+  }
   const recordSync = createRecordSync({ db, log, now, notify: h.sendNotification ? (n) => h.sendNotification(db, n) : null })
   app.post(`${base}/records/sync`, ...guard, route(async (req) => recordSync.sweep(req.businessId, { dryRun: req.body?.dryRun === true })))
   app.post(`${base}/leads/progress`, ...guard, route(async (req) => leadProgress.sync(req.businessId, { dryRun: req.body?.dryRun === true })))

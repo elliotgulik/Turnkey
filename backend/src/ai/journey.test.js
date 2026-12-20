@@ -649,3 +649,15 @@ test('no paid AI: a customer unhappy with their current cleaner is a hot lead fo
   assert.equal(a.kind, 'customer_reply'); assert.equal(a.priority, 'high')
   assert.equal(h.sent.some((m) => m.kind === 'answer'), false)
 })
+
+test('a decline by email closes the journey and marks the ServiceM8 job Unsuccessful (Elliot, 21 Dec 2026)', async () => {
+  const h = harness()
+  const marked = []
+  h.deps.markJobUnsuccessful = async (j) => { marked.push(j.id); return 'was Quote' }
+  const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
+  h.deps.triage = async () => ({ category: 'quote_acceptance', confidence: 0.95, summary: 'No thanks, going elsewhere', escalations: [], extracted: {}, acceptance: 'declined' })
+  await h.engine.onInboundEmail('biz', h.email('e2'))
+  assert.equal(journey.state, 'declined')
+  assert.deepEqual(marked, [journey.id])
+  assert.ok(h.logs.some((l) => l.stage === 'quote_marked_unsuccessful' && l.outcome === 'success'))
+})
