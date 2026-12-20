@@ -219,7 +219,7 @@
   function handleInput(e){if(e.target.matches('[data-nlm-filter="query"]')){query=e.target.value;rerender();}}
   const baseRender=render, baseSwitch=switchView;
   render=function(){baseRender();updateMobileNav();expose();if(document.getElementById('view-leads')?.classList.contains('active'))drawManager();};
-  switchView=function(v){baseSwitch(v);updateMobileNav();if(v==='leads')drawManager();};
+  switchView=function(v){baseSwitch(v);updateMobileNav();if(v==='leads'){if(window.TK_VIEW_STATE)window.TK_VIEW_STATE.visit('leads',drawManager);else drawManager();}};
   document.addEventListener('click',handleClick);
   document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches?.('[data-nlm-record]')){e.preventDefault();e.target.click();}});
   document.addEventListener('change',handleChange);

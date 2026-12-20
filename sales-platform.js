@@ -582,7 +582,7 @@
         return `<section class="${pipelineLayout==='board'?'sale-column':'ref-pipeline-group'}" id="pipeline-${esc(s.key)}" ${s.key === 'completed' ? '' : `data-drop-stage="${esc(s.key)}"`}><header><h3>${esc(s.label)} <span>${allSectionRecords.length}</span></h3><small>${esc(money(allSectionRecords.reduce((n, r) => n + (window.TK_SM8_PRICING?.amount(r) ?? window.TK_LEADS.value(r) ?? 0), 0)))}</small><p>${esc(s.description || defaults.find(d => d.key === s.key)?.description || '')}</p></header>${pipelineLayout==='board' ? rs.map(card).join('') || empty('No opportunities in this stage') : `<div class="ref-rows">${rs.map(r=>referenceRow(r)).join('')||empty('No opportunities in this stage')}</div>`}</section>`;
       }).join('')}</div>${pipelineLayout==='list'?`<div class="pipeline-pagination"><span>${sectionRecords.length?pipelinePage*pageSize+1:0}–${Math.min((pipelinePage+1)*pageSize,sectionRecords.length)} of ${sectionRecords.length} in this section</span><div>${button('Previous','pipeline-page',pipelinePage-1,pipelinePage===0?'disabled':'')}${button('Next','pipeline-page',pipelinePage+1,pipelinePage>=pageCount-1?'disabled':'')}</div></div>`:''}</div>`;
     refreshCustomerSummary();
-    renderLeads();
+    if(!window.TK_NOVA_LEAD_MANAGER)renderLeads();
   };
   function leadsTable(rs) {
     return `<div class="sale-table-wrap sale-leads-table-wrap"><table class="sale-table sale-leads-table"><caption class="sale-sr-only">Sales opportunities and next actions</caption><thead><tr>${['Customer / property', 'Stage / source', 'Value', 'Next step', 'Actions'].map(t => `<th scope="col">${t}</th>`).join('')}</tr></thead><tbody>${rs.map(r => `<tr data-record="${esc(r.id)}"><td data-label="Customer / property">${recordHeading(r)}<p>${esc(r.address || 'Property address needed')}</p><small>${esc(servicesLabel(r))}</small>${window.TK_LEAD_REQUEST?.render(r)||''}</td><td data-label="Stage / source"><div class="sale-state-row">${stageBadge(r)}</div><p>${esc(r.source || 'Manual')} · ${esc(r.salespersonName || 'Unassigned')}</p>${stageControl(r)}</td><td data-label="Value"><strong>${esc(window.TK_SM8_PRICING?.total(r,window.TK_LEADS.value(r)==null?'Not estimated':money(window.TK_LEADS.value(r)))||(window.TK_LEADS.value(r)==null?'Not estimated':money(window.TK_LEADS.value(r))))}</strong><p>${esc(window.TK_SM8_PRICING?.label(r,r.total>0?'Saved quote':'Estimate')||(r.total>0?'Saved quote':'Estimate'))}</p>${window.TK_SM8_PRICING?.render(r,{compact:true})||''}</td><td data-label="Next step">${followupLabel(r)}${nextButton(r)}</td><td data-label="Actions">${recordActions(r)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -944,7 +944,7 @@
   async function loadSales() {
     void loadPeople();
     if (!sb || !currentBusinessId) return;
-    const biz = currentBusinessId;
+    const biz = currentBusinessId, user=currentUserId, version=businessSessionVersion;
     const results = await Promise.all([
       sb
         .from("sales_settings")
@@ -958,7 +958,7 @@
         .order("ends_at"),
       sb.from("sales_spend").select("*").eq("business_id", biz),
     ]);
-    if (biz !== currentBusinessId) return;
+    if (biz !== currentBusinessId || user !== currentUserId || version !== businessSessionVersion) return;
     if (results.some((x) => x.error)) {
       migrationError = "The sales database upgrade has not been applied yet";
     } else {
@@ -976,8 +976,10 @@
     }
     try {
       const s = await api("/api/sales/servicem8/status");
+      if(biz!==currentBusinessId||user!==currentUserId||version!==businessSessionVersion)return;
       mappings = s.mappings || [];
     } catch {}
+    if(biz!==currentBusinessId||user!==currentUserId||version!==businessSessionVersion)return;
     render();
     renderActive();
     refreshMetrics();
@@ -1004,26 +1006,7 @@
     if (document.getElementById("view-goals").classList.contains("active"))
       renderGoals();
   }
-  openMoreSheet = function () {
-    document.getElementById("more-body").innerHTML =
-      [
-        ["Dashboard", "dashboard"],
-        ["Leads", "leads"],
-        ["Pipeline", "pipeline"],
-        ["Customers", "customers"],
-        ["Jobs & invoices", "operations"],
-        ["Analytics", "sales"],
-        ["Goals", "goals"],
-        ["Conversations", "inbox"],
-      ]
-        .map(
-          ([t, v]) =>
-            `<button class="more-row" data-sale-action="nav" data-id="${v}">${t}</button>`,
-        )
-        .join("") +
-      `<button class="more-row" data-sale-action="connections">Connections</button><button class="more-row" data-sale-action="import">Import records</button><button class="more-row" onclick="closeModal('more-overlay');openSettings()">Settings</button><button class="more-row" onclick="handleLogout()">Log out</button>`;
-    openModal("more-overlay");
-  };
+  // Mobile More uses the same grouped navigation as the main application.
   let connectionOpenSerial=0, connectionDirty=false, connectionSourcesAt=0;
   let connectionCache=null, connectionFlight=null, connectionSourcesFlight=null;
   const connectionScope=()=>String(currentBusinessId)+':'+String(currentUserId)+':'+String(businessSessionVersion);

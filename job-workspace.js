@@ -43,7 +43,9 @@
     const client = typeof sb !== 'undefined' ? sb : null;
     const base = (typeof backendUrl === 'function' ? backendUrl() : (root.TURNKEY_CONFIG && root.TURNKEY_CONFIG.backendUrl)) || '';
     if (!client || !base) throw Error('Connect the TurnKey backend and sign in to use job records.');
-    const { data, error } = await client.auth.getSession();
+    const saved=root.TK_CURRENT_SESSION,user=scope?.user||tenantUser();
+    const reusable=saved?.user?.id===user&&typeof saved.access_token==='string'&&saved.access_token&&Number.isFinite(saved.expires_at)&&saved.expires_at*1000>Date.now()+60000;
+    const { data, error } = reusable?{data:{session:saved},error:null}:await client.auth.getSession();
     if (scope && scope.isStale()) throw staleError();
     if (error || !data.session) throw Error('Please sign in again.');
     const res = await fetch(base.replace(/\/$/, '') + '/api/job-work' + path, {
@@ -367,14 +369,17 @@
       })
       .subscribe();
   }
-  function openWorkLogPage() { renderWorkLogPage(); }
-  async function renderWorkLogPage() {
+  function openWorkLogPage() { return renderWorkLogPage(); }
+  async function renderWorkLogPage({keepForm=true}={}) {
     const page = document.getElementById('view-worklog');
     if (!page) return;
     const scope = makeScope(), seq = ++workPageLoadSeq;
     const selectedDate = page.querySelector('[name="workDate"]')?.value || localDateStr(new Date());
+    const owner=JSON.stringify([scope.biz,scope.user,scope.version]);
+    const preserve=keepForm&&page.dataset.workOwner===owner&&!!page.querySelector('[data-work="form"]');
+    page.dataset.workOwner=owner;
     ensureWorkRealtime(scope);
-    page.innerHTML = `<div class="tkj-work-page">
+    if(!preserve)page.innerHTML = `<div class="tkj-work-page">
       <header class="tkj-work-heading"><div><span>TEAM</span><h1>${config.employeePortal?'My work hours':'Staff work log'}</h1><p>Log one shift against its job. Paid hours stay on the timesheet; travel is excluded from equipment runtime.</p></div><button type="button" class="btn ghost" data-work="refresh">Refresh</button></header>
       <div class="tkj-work-stats" aria-live="polite"><div><span>Shift hours</span><strong data-work-stat="shift">…</strong></div><div><span>Travel</span><strong data-work-stat="travel">…</strong></div><div><span>On-site time</span><strong data-work-stat="onsite">…</strong></div></div>
       <div class="tkj-work-columns"><section class="tkj-work-card"><h2>Submit today’s hours</h2><p class="tkj-sub">Choose the job, enter the full shift and today’s travel. TurnKey calculates equipment runtime automatically.</p>
@@ -404,8 +409,8 @@
       form.travelMinutes.max = String(minutes);
       return { minutes, travel, usable };
     };
-    form.addEventListener('input', calcRuntime);
-    form.workDate.addEventListener('change', () => renderWorkLogPage());
+    if(!preserve)form.addEventListener('input', calcRuntime);
+    form.workDate.onchange = () => renderWorkLogPage({keepForm:false});
     page.querySelector('[data-work="refresh"]').onclick = () => renderWorkLogPage();
     page.querySelector('[data-work="calendar"]').onclick = () => root.TK_JOB_WORK.openCalendar();
 
@@ -422,8 +427,8 @@
       ]);
       if (scope.isStale() || seq !== workPageLoadSeq || !page.isConnected) return;
       const jobs = jobsData.jobs || [], equipment = equipmentData.equipment || [], logs = logsData.logs || [], usage = logsData.usage || [];
-      form.jobId.innerHTML = '<option value="">Select a job</option>' + jobs.map(job => `<option value="${esc(job.id)}">${esc(job.name)}${job.address ? ' · ' + esc(job.address) : ''}${job.services?.length ? ' · ' + esc(job.services.join(', ')) : ''}</option>`).join('');
-      page.querySelector('[data-work="assets"]').innerHTML = equipment.length ? equipment.map(asset => `<label class="tkj-work-asset"><input type="checkbox" name="assetId" value="${esc(asset.id)}"><span><b>${esc(asset.name)}</b><small>${asset.due ? 'Service due' : Number(asset.remainingHours).toFixed(1) + 'h until service'}</small></span></label>`).join('') : '<p>No equipment set up yet.</p>';
+      if(!preserve)form.jobId.innerHTML = '<option value="">Select a job</option>' + jobs.map(job => `<option value="${esc(job.id)}">${esc(job.name)}${job.address ? ' · ' + esc(job.address) : ''}${job.services?.length ? ' · ' + esc(job.services.join(', ')) : ''}</option>`).join('');
+      if(!preserve)page.querySelector('[data-work="assets"]').innerHTML = equipment.length ? equipment.map(asset => `<label class="tkj-work-asset"><input type="checkbox" name="assetId" value="${esc(asset.id)}"><span><b>${esc(asset.name)}</b><small>${asset.due ? 'Service due' : Number(asset.remainingHours).toFixed(1) + 'h until service'}</small></span></label>`).join('') : '<p>No equipment set up yet.</p>';
       page.querySelector('[data-work="equipment-summary"]').innerHTML = equipment.length ? `<div class="tkj-work-eq-list">${equipment.map(asset => `<div><span>${esc(asset.name)}</span><b class="${asset.due ? 'due' : ''}">${asset.due ? 'Service due' : Number(asset.remainingHours).toFixed(1) + 'h remaining'}</b></div>`).join('')}</div>` : '<p>Add equipment in Settings to start service-hour tracking.</p>';
       const grossMinutes = logs.reduce((sum, log) => sum + Number(log.minutes || 0), 0);
       const travelMinutes = logs.reduce((sum, log) => sum + Number((/\[Travel: (\d+) min\]/.exec(log.notes || '') || [])[1] || 0), 0);
@@ -460,7 +465,7 @@
           if (scope.isStale()) return;
           notify('Shift saved to the timesheet; equipment runtime updated.');
           root.dispatchEvent(new Event('turnkey:equipment-changed'));
-          renderWorkLogPage();
+          renderWorkLogPage({keepForm:false});
         } catch (error) { if (!error.stale) setMessage(error.message, true); if (submit.isConnected) submit.disabled = false; }
       };
     } catch (error) {

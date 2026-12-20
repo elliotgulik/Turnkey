@@ -36,6 +36,7 @@ const assets = [
   "reset-password.js",
   "reset-password.css",
   "workspace-cache.js",
+  "workspace-view-state.js",
   "mobile-experience.css",
   "workspace-design.css",
   "onboarding.js",
