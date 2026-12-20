@@ -7,6 +7,7 @@ import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
 import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
 import { createQuoteReplyHandler } from './ai/quoteReplies.js'
+import { createQuoteFollowUps, followUpSteps } from './ai/quoteFollowUps.js'
 import { createQuoteAnswerer } from './ai/quoteAnswers.js'
 import { classifyLine } from './ai/serviceTaxonomy.js'
 import { createLeadConverter } from './ai/leadConversion.js'
@@ -590,6 +591,37 @@ export function installJourneyRoutes(app, h) {
   }))
   app.get(`${base}/quote-replies`, ...guard, route(async (req) => ({ items: await unwrap(db.from('ai_quote_replies').select('*').eq('business_id', req.businessId).order('created_at', { ascending: false }).limit(100)) })))
 
+  // ---------- quote follow-ups (quotes TurnKey emailed by API; ServiceM8's own automation skips them) ----------
+  const followUpConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.quoteFollowUps || {}
+  const quoteFollowUps = h.readServiceM8List && h.salesPlatform?.request ? createQuoteFollowUps({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, settings: followUpConfig }) : null
+  app.post(`${base}/quote-followups/scan`, ...guard, route(async (req) => {
+    if (!quoteFollowUps) throw fail('ServiceM8 is not available on this server', 501)
+    const jobUuids = Array.isArray(req.body?.jobUuids) ? req.body.jobUuids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50) : null
+    return quoteFollowUps.scan(req.businessId, { dryRun: req.body?.dryRun === true, jobUuids })
+  }))
+  app.get(`${base}/quote-followups/settings`, ...guard, route(async (req) => {
+    const cfg = await followUpConfig(req.businessId)
+    return { enabled: cfg.enabled !== false, steps: followUpSteps(cfg) }
+  }))
+  // Owner-only: switch the sequence off, or set a step's wording and timing (day 14 stays off until it has wording).
+  app.put(`${base}/quote-followups/settings`, ...guard, route(async (req) => {
+    owner(req)
+    const steps = (Array.isArray(req.body?.steps) ? req.body.steps : []).filter((x) => [1, 2, 3, 4].includes(Number(x?.step))).map((x) => ({
+      step: Number(x.step),
+      ...(Number(x.days) > 0 && Number(x.days) <= 60 ? { days: Number(x.days) } : {}),
+      ...(typeof x.subject === 'string' ? { subject: x.subject.slice(0, 200) } : {}),
+      ...(typeof x.body === 'string' ? { body: x.body.slice(0, 4000) } : {}),
+      ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
+    }))
+    const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', req.businessId).maybeSingle())
+    const pc = biz?.pricing_config || {}
+    const cur = pc.quoteFollowUps || {}
+    const merged = { ...cur, ...(typeof req.body?.enabled === 'boolean' ? { enabled: req.body.enabled } : {}), steps: [1, 2, 3, 4].map((n) => ({ ...((cur.steps || []).find((x) => Number(x.step) === n) || {}), ...(steps.find((x) => x.step === n) || {}), step: n })) }
+    await unwrap(db.from('businesses').update({ pricing_config: { ...pc, quoteFollowUps: merged } }).eq('id', req.businessId))
+    await log(req.businessId, { automation: 'quote_followups', stage: 'settings', outcome: 'success', actor: req.userId, summary: 'Quote follow-up wording or timing changed' })
+    return { enabled: merged.enabled !== false, steps: followUpSteps(merged) }
+  }))
+
   // ---------- time on jobs (ServiceM8 check-ins and crew positions) ----------
   const geocodeCache = new Map()
   async function coordsFor(address) {
@@ -675,6 +707,8 @@ export function installJourneyRoutes(app, h) {
         await engine.tick(businessId).catch((e) => console.warn('[AI journeys]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 5 === 0) await pollCrewLocations().catch((e) => console.warn('[AI job time]', e.code || e.message))
         if (quoteReplies) await quoteReplies.scan(businessId).catch((e) => console.warn('[AI quote replies]', businessId, e.code || e.message))
+        // Every ~30 minutes: two email-list reads per sweep is plenty for a day-scale sequence.
+        if (quoteFollowUps && Math.floor(now() / 60000) % 30 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent
       }
     } catch (e) { console.warn('[AI journey worker]', e.code || e.message) } finally { running = false }

@@ -111,7 +111,9 @@ export function createJourneyDeps(o) {
   // ---------- gate ----------
   async function gate(p) {
     const [g, settings] = await Promise.all([globalControls(p.businessId), settingsMap(p.businessId)])
-    const key = ['create_booking', 'offer_slots', 'cancel_booking', 'release_booking'].includes(p.step) ? 'auto_booking' : p.step === 'send_quote' ? 'quote_generation' : 'email_assistant'
+    // Quote follow-ups use their own automation once an owner switches it on (so they can go autonomous
+    // alone); until then they follow the email assistant, whose Draft mode parks them for approval.
+    const key = ['create_booking', 'offer_slots', 'cancel_booking', 'release_booking'].includes(p.step) ? 'auto_booking' : p.step === 'send_quote' ? 'quote_generation' : p.step === 'quote_followup' && settings.quote_followups?.enabled ? 'quote_followups' : 'email_assistant'
     const setting = settings[key]
     const measurement = p.step === 'send_quote' || p.step === 'create_booking' ? { validationBacked: !!p.journey?.data?.assessment?.validationBacked, reliable: p.journey?.data?.quote?.reliable !== false } : null
     return gateAction({ global: g, setting, confidence: p.confidence, escalations: p.escalations, category: p.category, valueInclGst: p.valueInclGst, kind: p.kind || (key === 'auto_booking' ? 'booking' : 'email'), step: p.step, uncertaintyPct: p.uncertaintyPct, measurement, spend: { monthNzd: await monthSpend(p.businessId) }, env: { liveLock: process.env.AI_LIVE_ACTIONS_LOCK === '1' } })
