@@ -27,3 +27,19 @@ The user explicitly requires grade-coloured leads. This overrides the earlier
 neutral-only badge rule: A uses green, B blue, C purple, review amber, with readable
 tints and written grade labels. No coloured accent stripes are needed. Changes are
 kept local for review; publishing requires fresh approval.
+
+## Approved All Pages visual package, 21 December 2026
+
+The user supplied `TurnKey-All-Pages.zip` and its HTML preview, and explicitly
+requested its styling without feature changes. `turnkey-interface.css` adapts
+that visual language to the live components: native system typography, the
+unchanged logo and navy/green palette, cool grey ground, white 14px grouped
+surfaces, 8px controls, thin separators and aligned tabular amounts. Selected
+navigation uses a mint fill with deep green text. On phones, retain existing
+navigation and touch controls, 16px editable fields and safe-area spacing.
+Do not fade loaded views on navigation. All lead grades, statuses, actions,
+pricing, customer content, permissions and separate workspaces retain their
+existing meanings. The reference's example data and demo scripts never ship.
+This package supersedes the older Barlow type preference for the CRM, employee,
+measurement and account-recovery interfaces; the Post Office and customer-facing
+business branding remain specific to their existing workspaces.

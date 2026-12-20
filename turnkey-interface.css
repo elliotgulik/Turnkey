@@ -1,0 +1,150 @@
+/* TurnKey All Pages design, adapted to the existing production components.
+   This stylesheet changes presentation only. No demo routes or records. */
+body.tk-ui{
+ --tk-font:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;
+ --tk-font-display:var(--tk-font);--tk-r-control:8px;--tk-r-surface:14px;--tk-r-sheet:18px;
+ --ux-ink:var(--tk-ink);--ux-muted:var(--tk-muted);--ux-border:var(--tk-rule);--ux-wash:var(--tk-ground);
+ --logo-green:#2b9088;--accent:var(--tk-signal);--accent-wash:var(--tk-tint);
+ background:var(--tk-ground);color:var(--tk-ink);font:14px/1.5 var(--tk-font);
+ font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;
+}
+.tk-ui :is(button,input,textarea,select){font-family:var(--tk-font)}
+.tk-ui :is(h1,h2,h3,h4){font-family:var(--tk-font-display);letter-spacing:-.025em}
+.tk-ui :is(input,textarea,select){color:var(--tk-ink);accent-color:var(--tk-signal);caret-color:var(--tk-signal)}
+.tk-ui :is(input,textarea)::placeholder{color:var(--tk-muted);opacity:1}
+.tk-ui :is(button,a,input,textarea,select,summary,[tabindex]):focus-visible{outline:2px solid var(--logo-green);outline-offset:3px}
+.tk-ui ::selection{color:var(--tk-ink);background:var(--tk-tint)}
+.tk-ui .app{background:var(--tk-ground)}
+.tk-ui .app main{max-width:1510px;padding:28px 36px 96px}
+.tk-ui nav.tabs{width:222px;padding:22px 12px 16px;background:var(--tk-surface);border-right:1px solid var(--tk-rule)}
+.tk-ui nav.tabs .sidebar-brand{padding:4px 10px 24px}
+.tk-ui .sidebar-brand h1{font:650 24px/1.2 var(--tk-font);letter-spacing:-.04em}
+.tk-ui .sidebar-brand .phase{font-size:11px;margin-top:5px;color:var(--tk-muted)}
+.tk-ui nav.tabs .sidebar-nav button,.tk-ui .sidebar-settings{min-height:44px;border-radius:8px;padding:10px 12px;gap:10px;font-size:13px;font-weight:500;color:var(--tk-muted)}
+.tk-ui nav.tabs button .nav-ico{width:18px;height:18px}
+.tk-ui nav.tabs .sidebar-nav button.active{background:var(--tk-tint);color:var(--tk-signal-deep);font-weight:600;box-shadow:none}
+.tk-ui nav.tabs .sidebar-nav button:hover,.tk-ui .sidebar-settings:hover{background:var(--tk-ground)}
+.tk-ui nav.tabs .sidebar-nav button.active:hover{background:var(--tk-tint)}
+.tk-ui .sidebar-label{padding:22px 12px 8px;font-size:11px;font-weight:600;color:var(--tk-muted);text-transform:none;letter-spacing:0}
+.tk-ui .sidebar-foot{padding-top:12px;border-color:var(--tk-rule)}
+.tk-ui .ux-workspace-bar{margin-bottom:24px;background:transparent;border:0;min-height:44px}
+.tk-ui .ux-workspace-business{font-size:13px;color:var(--tk-muted)}
+.tk-ui .ux-search-launch{min-height:42px;border:1px solid var(--tk-line);border-radius:8px;background:#fff;font-size:13px}
+.tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head){gap:20px;margin-bottom:24px;align-items:center}
+.tk-ui :is(.sale-head h2,.view-head h2,.nlm-header h2,.ai-head h1,.tkj-work-heading h1){font:650 30px/1.2 var(--tk-font);letter-spacing:-.035em;margin:0 0 6px}
+.tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head) p{font-size:14px;line-height:1.5;color:var(--tk-muted);max-width:70ch}
+.tk-ui :is(.sale-actions,.ai-head-actions,.nlm-header-actions){gap:8px;flex-wrap:wrap}
+.tk-ui .btn{min-height:42px;padding:10px 14px;border-radius:8px;border-color:var(--tk-line);background:var(--tk-surface);color:var(--tk-ink);font:500 13px/1.35 var(--tk-font);box-shadow:none;text-decoration:none}
+.tk-ui .btn:hover{background:var(--tk-ground);box-shadow:none}
+.tk-ui :is(.btn.primary,.btn.accent,.btn.btn-primary,.cv-primary,.qi-primary){background:var(--tk-signal);border-color:var(--tk-signal);color:#fff;box-shadow:none}
+.tk-ui :is(.btn.primary,.btn.accent,.btn.btn-primary,.cv-primary,.qi-primary):hover{background:var(--tk-signal-deep)}
+.tk-ui .btn:disabled{cursor:not-allowed;opacity:.55}
+.tk-ui :is(.btn.danger,.btn.ai-danger){color:var(--tk-alert);background:var(--tk-surface);border-color:var(--tk-line)}
+.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.dash-card,.ai-list,.ai-callout,.ai-review-summary,.ai-quote-panel,.ai-qform,.ai-prompt,.ops-card,.tkj-work-card,.tko-pane,.cv-panel){border:1px solid var(--tk-rule);border-radius:14px;box-shadow:none;background:var(--tk-surface)}
+.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.ai-callout,.ai-quote-panel,.ai-qform,.ops-card){padding:22px 24px}
+.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card) :is(h3,h4){font-size:17px;font-weight:600;line-height:1.4}
+.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card) p{font-size:14px;line-height:1.6}
+.tk-ui :is(.sale-kpis,.ref-kpi-band,.ai-key-metrics){gap:0;border:1px solid var(--tk-rule);border-radius:14px;background:#fff;margin-bottom:22px}
+.tk-ui :is(.sale-kpis,.ref-kpi-band)>:is(.sale-kpi,.ref-kpi){border:0;border-right:1px solid var(--tk-rule);border-bottom:1px solid var(--tk-rule);border-radius:0;background:transparent;box-shadow:none;padding:20px}
+.tk-ui .sale-kpi>span,.tk-ui .ai-metric-label{font-size:12px;font-weight:500;color:var(--tk-muted)}
+.tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font:650 28px/1.25 var(--tk-font);letter-spacing:-.035em;margin-top:7px}
+.tk-ui :is(.sale-kpi small,.ai-change){font-size:12px;line-height:1.5}
+.tk-ui :is(.sale-filters,.ai-toolbar,.sales-list-tools){gap:12px;margin-bottom:20px}
+.tk-ui :is(.sale-field,.ai-field,.nlm-filters label,.settings-field){font-size:13px;color:var(--tk-muted);letter-spacing:0;text-transform:none}
+.tk-ui :is(.sale-field input,.sale-field textarea,.sale-field select,.ai-field input,.ai-field textarea,.nlm-search input,.conn-card input,.rate-card input,.modal input:not([type=checkbox]):not([type=radio]),.modal textarea,.modal select,.tkj-work-page input:not([type=checkbox]),.tkj-work-page select,.tkj-work-page textarea){border:1px solid var(--tk-line);border-radius:8px;background:var(--tk-surface);padding:10px 12px;font-size:14px;line-height:1.4;min-height:42px;box-shadow:none}
+.tk-ui :is(.ux-select-trigger,.nlm-tools>summary,.nlm-filter-disclosure>summary){border:1px solid var(--tk-line);border-radius:8px;background:var(--tk-surface);min-height:42px;font:500 13px/1.4 var(--tk-font)}
+.tk-ui :is(.sale-table,.ai-table table,.ai-qtable,.ops-kv,.tko-table){font-size:13px;line-height:1.5}
+.tk-ui :is(.sale-table,.ai-table table,.tko-table) :is(td,th){padding:13px 16px;border-bottom-color:var(--tk-rule)}
+.tk-ui :is(.sale-table,.tko-table) th{font-size:12px;font-weight:500;color:var(--tk-muted);text-transform:none;letter-spacing:0;background:var(--tk-ground)}
+.tk-ui :is(.sale-table-wrap,.ai-table,.tko-table-wrap){border-radius:12px}
+/* Leads keeps its own scopes, grades, read markers and customer preview. */
+.tk-ui .nlm-shell{padding:0 0 32px;max-width:none}
+.tk-ui .nlm-master-detail{gap:20px;align-items:start}
+.tk-ui .nlm-list{gap:0;border:1px solid var(--tk-rule);border-radius:14px;background:#fff}
+.tk-ui .nlm-card{border:0;border-bottom:1px solid var(--tk-rule);border-radius:0;box-shadow:none;padding:18px 20px;background:transparent;gap:18px}
+.tk-ui .nlm-card:first-child{border-radius:14px 14px 0 0}.tk-ui .nlm-card:last-child{border-bottom:0;border-radius:0 0 14px 14px}
+.tk-ui .nlm-card:hover{background:#f6f9f8;box-shadow:none}
+.tk-ui .nlm-card.selected{background:var(--tk-tint)}
+.tk-ui .nlm-card .nlm-name{font-size:15px;font-weight:600;letter-spacing:-.015em}
+.tk-ui .nlm-card-side{border-color:var(--tk-rule)}
+.tk-ui .nlm-preview{border:1px solid var(--tk-rule);border-radius:14px;background:#fff;box-shadow:none}
+.tk-ui .nlm-command-row{gap:14px;padding-bottom:16px;border-color:var(--tk-rule)}
+.tk-ui :is(.nlm-scopes,.sale-scope-tabs,.tko-tabs){padding:4px;background:var(--tk-ground);border-radius:10px;border:1px solid var(--tk-rule)}
+.tk-ui :is(.nlm-scopes,.sale-scope-tabs,.tko-tabs) button{min-height:40px;border-radius:7px;font-size:13px}
+.tk-ui :is(.nlm-scopes,.sale-scope-tabs,.tko-tabs) button[aria-pressed=true]{background:#fff;color:var(--tk-signal-deep);border-color:transparent;box-shadow:0 1px 3px #0a1c2b0a}
+.tk-ui .nlm-heading-count{background:var(--tk-tint);color:var(--tk-signal-deep);font-size:12px;border-radius:7px;padding:5px 8px}
+.tk-ui .nlm-result-line{font-size:12px;margin:16px 2px 10px}
+.tk-ui :is(.ref-opportunity,.sale-card,.ai-row,.customer-card,.cch-thread){border-color:var(--tk-rule);box-shadow:none}
+.tk-ui .ref-opportunity{padding:18px 20px;gap:18px}
+.tk-ui .ref-row-customer :is(strong,button){font-size:14px;font-weight:600}
+.tk-ui .ref-row-value strong{font-size:17px;letter-spacing:-.025em}
+.tk-ui .customer-card{border-radius:14px;background:#fff;padding:20px}
+/* Radar, messages, calendar and work records share the same component language. */
+.tk-ui .ai-mark{color:var(--logo-green)}
+.tk-ui .ai-head h1 span{font-size:14px;font-weight:600;color:var(--tk-muted)}
+.tk-ui .ai-navigation{border-color:var(--tk-rule)}
+.tk-ui .ai-section-head{border:0;margin-bottom:20px;padding:0}
+.tk-ui .ai-section-head h2{font-size:20px;font-weight:600}
+.tk-ui :is(.ai-row,.ai-feed-row){padding:18px 22px;border-color:var(--tk-rule)}
+.tk-ui .ai-row-title{font-size:14px;font-weight:600}
+.tk-ui .ai-feed-toolbar{border-color:var(--tk-rule);border-radius:14px;background:#fff;padding:16px}
+.tk-ui .ai-feed-kind{color:var(--tk-signal-deep);font-weight:500}
+.tk-ui .ai-approval-total{font-family:var(--tk-font);font-size:28px;letter-spacing:-.035em}
+.tk-ui .ai-price{border-radius:8px;border-color:var(--tk-line);min-height:42px;padding:9px}
+.tk-ui :is(.cv-shell,.cv-list,.cv-thread,.cch-shell,.tkjc-page,.tkj-work-page,.tko-workspace){font-family:var(--tk-font)}
+.tk-ui :is(.cv-toolbar,.cv-head,.tkjc-toolbar,.tkj-work-heading,.tko-head){gap:12px;border-color:var(--tk-rule)}
+.tk-ui :is(.cv-thread-row,.cv-message,.tkjc-job,.tkj-work-entry-list article){border-color:var(--tk-rule);box-shadow:none}
+.tk-ui :is(.cv-thread-row,.cv-message,.tkjc-job){border-radius:10px}
+.tk-ui :is(.tkjc-main,.tkjc-sidebar,.tkj-work-card,.tko-panel){border-radius:14px;box-shadow:none;border-color:var(--tk-rule)}
+.tk-ui .fc{font-family:var(--tk-font);--fc-border-color:var(--tk-rule);--fc-button-bg-color:var(--tk-signal);--fc-button-border-color:var(--tk-signal);--fc-button-hover-bg-color:var(--tk-signal-deep);--fc-button-hover-border-color:var(--tk-signal-deep);--fc-button-active-bg-color:var(--tk-signal-deep);--fc-today-bg-color:#f2f8f6}
+.tk-ui .fc .fc-button{font-size:13px;border-radius:8px;min-height:40px;box-shadow:none}
+.tk-ui :is(.settings-group,.settings-card,.conn-card,.rate-card){border-color:var(--tk-rule)}
+.tk-ui :is(.settings-group>summary,.conn-card h3,.rate-card .rc-name){font-size:15px;font-weight:600}
+.tk-ui :is(.more-row,.settings-row){min-height:48px;font-size:14px;border-color:var(--tk-rule)}
+.tk-ui .more-group-label{font-size:12px;text-transform:none;letter-spacing:0;color:var(--tk-muted);font-weight:500}
+.tk-ui :is(.overlay,.tkj-overlay,.nlm-detail-backdrop){background:rgba(10,28,43,.28);backdrop-filter:none}
+.tk-ui :is(.modal,.nlm-detail,dialog,.tkj-dialog,.ux-sheet,.qi-dialog){border-radius:18px;border-color:var(--tk-rule);background:#fff;box-shadow:0 18px 56px rgba(10,28,43,.18)}
+.tk-ui :is(.modal-head,.nlm-detail>header,.tkj-dialog-head,.ux-sheet>header){padding-bottom:18px;border-color:var(--tk-rule)}
+.tk-ui :is(.modal h2,.nlm-detail h3,dialog h2){font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-.025em}
+.tk-ui :is(.modal label,.nlm-detail label,dialog label){font-family:var(--tk-font)}
+.tk-ui :is(.modal .x,.nlm-close,dialog .x){min-width:44px;min-height:44px;border-radius:8px}
+.tk-ui dialog::backdrop{background:rgba(10,28,43,.28);backdrop-filter:none}
+.tk-ui .qi-page{font-family:var(--tk-font);background:var(--tk-ground);color:var(--tk-ink)}
+.tk-ui :is(.qi-card,.qi-panel,.qe-section,.quote-workspace){border-color:var(--tk-rule);border-radius:14px;box-shadow:none}
+.tk-ui :is(.auth-card,.employee-login,.reset-card){font-family:var(--tk-font);border-radius:18px;box-shadow:0 12px 40px rgba(10,28,43,.08)}
+@media(max-width:1100px) and (min-width:761px){
+ .tk-ui .app main{padding:24px 24px 80px}
+ .tk-ui :is(.sale-head,.nlm-header){align-items:flex-start;flex-wrap:wrap}
+ .tk-ui .nlm-header-actions{flex-wrap:wrap}
+}
+@media(max-width:760px){
+ .tk-ui nav.tabs{width:auto}
+ .tk-ui .app main{padding:18px 16px calc(104px + env(safe-area-inset-bottom,0px))}
+ .tk-ui .ux-workspace-bar{margin-bottom:20px;gap:8px}
+ .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head){gap:14px;margin-bottom:20px;align-items:stretch}
+ .tk-ui :is(.sale-head h2,.view-head h2,.nlm-header h2,.ai-head h1,.tkj-work-heading h1){font-size:26px;line-height:1.2;letter-spacing:-.03em}
+ .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head) p{font-size:13px;line-height:1.5}
+ .tk-ui .btn{min-height:44px;padding:11px 13px;font-size:13px;white-space:normal}
+ .tk-ui :is(.sale-head>.sale-actions,.nlm-header-actions){width:100%;flex-wrap:wrap;gap:8px}
+ .tk-ui .nlm-header-actions>.btn:not(.nlm-alert-button){flex:1}
+ .tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.ai-callout,.ai-quote-panel,.ai-qform,.ops-card){padding:18px 16px;border-radius:14px}
+ .tk-ui :is(.sale-kpis,.ref-kpi-band){grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tk-ui :is(.sale-kpis,.ref-kpi-band)>.sale-kpi{padding:16px 14px}
+ .tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font-size:25px}
+ .tk-ui :is(.nlm-card,.ref-opportunity,.ai-row,.ai-feed-row){padding:16px;gap:12px}
+ .tk-ui .nlm-command-row{flex-wrap:wrap;gap:12px}
+ .tk-ui .nlm-search{min-width:0;flex:1}
+ .tk-ui :is(.nlm-tools>summary,.nlm-filter-disclosure>summary,.ux-select-trigger){min-height:44px}
+ .tk-ui :is(.sale-field input,.sale-field textarea,.sale-field select,.ai-field input,.ai-field textarea,.nlm-search input,.conn-card input,.rate-card input,.modal input:not([type=checkbox]):not([type=radio]),.modal textarea,.modal select,.tkj-work-page input:not([type=checkbox]),.tkj-work-page select,.tkj-work-page textarea,.ai-price){font-size:16px;min-height:44px}
+ .tk-ui :is(.modal,.nlm-detail,dialog,.tkj-dialog,.ux-sheet){border-radius:18px;max-width:calc(100vw - 24px)}
+ .tk-ui :is(.sale-table,.tko-table){font-size:13px}
+ .tk-ui .bottom-nav{background:#fff;border-top:1px solid var(--tk-rule);box-shadow:0 -4px 20px #0a1c2b05}
+ .tk-ui .bottom-nav button{font-family:var(--tk-font);font-size:10px;color:var(--tk-muted)}
+ .tk-ui .bottom-nav button.active{color:var(--tk-signal-deep);background:var(--tk-tint);border-radius:10px}
+ .tk-ui .fc .fc-button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){.tk-ui *, .tk-ui *::before,.tk-ui *::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
+/* Navigation paints immediately; do not fade an already-loaded page back in. */
+.tk-ui .app .view.active{animation:none;opacity:1;transform:none}
+.tk-ui #view-leads .nlm-reference .nlm-owner-tabs button{border-radius:8px;font-size:13px;min-height:44px}
+.tk-ui #view-leads .nlm-reference .nlm-owner-tabs button[aria-pressed=true]{background:var(--tk-tint);color:var(--tk-signal-deep);border-color:var(--tk-tint);font-weight:600}

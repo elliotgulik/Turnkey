@@ -27,6 +27,7 @@ const assets = [
   "post-office-crew.css",
   "post-office-weather.js",
   "tokens.css",
+  "turnkey-interface.css",
   "redesign.css",
   "reference-shell.css",
   "reference-sales.css",
