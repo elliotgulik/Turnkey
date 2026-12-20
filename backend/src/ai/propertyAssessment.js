@@ -19,7 +19,8 @@ export const WALL_HEIGHT_PER_STOREY_M = 2.7
 export const DEFAULT_PITCH_DEG = { tile: 25, metal: 15, membrane: 3, unknown: 20 }
 
 // Service-specific tolerances: how wrong a quantity may be before a quote is unreliable.
-export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 15, roof_treatment: 15, driveway: 20, deck: 25, fence: 20, gutter: 15, windows: 0, commercial: 10, spider: 25, solar: 25 })
+// house_wash and gutter raised 15 -> 25 by Elliot on 20 Dec 2026 after a 9-house hand-traced validation (p90 23.8%).
+export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 25, roof_treatment: 15, driveway: 20, deck: 25, fence: 20, gutter: 25, windows: 0, commercial: 10, spider: 25, solar: 25 })
 
 import { createLimiter } from './concurrency.js'
 import { assessmentPassViews } from './outlineProviders.js'
