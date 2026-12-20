@@ -50,6 +50,15 @@ export function planRecord(job, { now, mapped = false, declined = false, followU
   if (typeof d.quoteSentAt === 'string' && okTime(Date.parse(d.quoteSentAt))) { d.quoteSentAt = Date.parse(d.quoteSentAt); events.push('quote_time_fixed') }
   if (mapped && d.followupsBy !== 'radar' && (OPEN_STAGES.has(job.status) || d.quoteSentAt)) { d.followupsBy = 'radar'; events.push('followups_by_radar') }
 
+  // Undo the 20 Dec 2026 12:26–12:45 UTC run that dated old ServiceM8 states to that moment. Stale copies of
+  // those records (open app tabs, an old worker) kept saving them back, so the sweep keeps removing them.
+  const BAD_FROM = Date.parse('2026-12-20T12:20:00Z'), BAD_TO = Date.parse('2026-12-20T12:50:00Z')
+  const badEntry = (h) => h?.by === 'radar' && h.automatic && (h.label === 'Quote unsuccessful' || /^Booked for /.test(h.label || '')) && h.at >= BAD_FROM && h.at < BAD_TO
+  if (history.some(badEntry) || (d.lostNote === 'Marked Unsuccessful in ServiceM8' && ms(d.lostAt) < BAD_TO)) {
+    const keep = history.filter((h) => !badEntry(h)); history.length = 0; history.push(...keep)
+    if (d.lostNote === 'Marked Unsuccessful in ServiceM8' && ms(d.lostAt) < BAD_TO) for (const k of ['lostAt', 'lostReason', 'lostNote', 'lostFromStage']) delete d[k]
+    events.push('incident_cleaned')
+  }
   // First sight of a record: note where it stands and stamp nothing. ServiceM8 does not say when a
   // job changed status, so only changes seen from here on are dated (within one sweep).
   if (!('radarSeenSm8' in d)) {

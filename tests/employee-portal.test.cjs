@@ -13,6 +13,6 @@ test('employee entrypoint has no CRM financial engines, mailboxes, analytics or 
 test('technician sign-in redirect happens before the CRM hydrates its company state',()=>{
  const source=fs.readFileSync('index.html','utf8'),start=source.indexOf('async function handleAuthedSession(session)'),end=source.indexOf('function applyRoleVisibility',start),auth=source.slice(start,end);
  const redirect=auth.indexOf("location.replace(profile.businessId==='83c8112c-ad39-468d-b384-de593767e291'?'post-office.html':'employee.html')");
- assert.ok(redirect>0);assert.ok(redirect<auth.indexOf('loadState();'));assert.ok(redirect<auth.indexOf('await loadFromSupabase()'));
+ assert.ok(redirect>0);assert.ok(redirect<auth.indexOf('loadState();'));const load=auth.indexOf('loadFromSupabase()');assert.ok(load>0&&redirect<load);
  assert.match(auth,/if\(profile.role==='technician'\)/);
 });

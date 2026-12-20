@@ -32,9 +32,12 @@
   // Work TurnKey or ServiceM8 already does: Radar reads it rather than duplicating it.
   const EXISTING = { quote_followups: 'ServiceM8 already sends quote follow-ups (4 emails over 14 days). Leave this off so customers don\'t get duplicates.', property_measurement: 'Measurements come from the TurnKey Google Earth extension and the measure page.', schedule_optimisation: 'Uses the Post Office weather planning forecast and thresholds.' }
   const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation', customer_reply: 'Customer reply to answer' }
-  const state = { tab: 'overview', range: 30, loaded: false }
+  const state = { tab: 'chat', range: 30, loaded: false }
+  const PRIMARY = ['chat', 'overview', 'approvals', 'activity']
+  const SECONDARY = ['journeys', 'quote', 'ml', 'jobtime', 'activation', 'operations']
   const panels = new Map()
   const TAB_INFO = {
+    chat: ['Ask Radar', 'Ask Radar to reply, quote or check bookings. It works on the server, so you can close the app.'],
     overview: ['Overview', 'A quick look at what Radar is handling.'],
     journeys: ['Enquiries', 'Follow each enquiry from first contact to booking.'],
     approvals: ['Approvals', 'Review quotes, replies and bookings before they go out.'],
@@ -56,9 +59,9 @@
     }
   }
   function reset() {
-    reads.clear(); panels.clear(); automationsCache = null
+    reads.clear(); panels.clear(); automationsCache = null; root.TK_RADAR_CHAT?.reset()
     clearInterval(refreshTimer); clearTimeout(warmTimer)
-    state.tab = 'overview'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null; state.activityType = null; state.activityDays = '7'; state.activityQ = ''
+    state.tab = 'chat'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null; state.activityType = null; state.activityDays = '7'; state.activityQ = ''
     if (el()) el().replaceChildren()
     panelScope = scope()
   }
@@ -79,8 +82,8 @@
           <div class="ai-prompt-row"><input id="ai-prompt-text" type="text" maxlength="300" placeholder="Ask about bookings, weather or follow-ups"><button class="btn btn-primary" type="submit">Go</button><button class="btn ghost" type="button" id="ai-prompt-help" aria-label="What can I ask?">?</button></div>
           <div class="ai-prompt-result" id="ai-prompt-result" hidden></div>
         </form>
-        <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','activity','quote'].map(tabButton).join('')}
-          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${['ml','jobtime','activation','operations'].map(tabButton).join('')}</div></details>
+        <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${PRIMARY.map(tabButton).join('')}
+          <details class="ai-more"><summary id="ai-more-label">More</summary><div class="ai-more-menu">${SECONDARY.map(tabButton).join('')}</div></details>
         </nav><span class="ai-freshness" id="ai-freshness" role="status"></span></div>
         <div class="ai-section-head"><h2 id="ai-section-title"></h2><p id="ai-section-help"></p></div>
         <section id="ai-body"></section>
@@ -98,6 +101,7 @@
     })
   }
   function navigate(tab) {
+    if (el()) ensureScope() // a first open must not be undone by the account reset that follows
     state.tab = tab
     const more = el()?.querySelector('.ai-more'); if (more) more.open = false
     return render()
@@ -127,13 +131,14 @@
   async function render() {
     if (!el()) return
     ensureScope()
+    deepLink()
     if (!el().querySelector('.ai-page')) shell()
     const tab = state.tab, key = variant(), owner = scope()
     el().querySelectorAll('[data-ai-tab]').forEach(b => {
       b.setAttribute('aria-selected', String(b.dataset.aiTab === tab))
-      b.tabIndex = b.dataset.aiTab === tab || ['ml','jobtime','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
+      b.tabIndex = b.dataset.aiTab === tab || SECONDARY.includes(b.dataset.aiTab) ? 0 : -1
     })
-    const secondary = ['ml','jobtime','activation','operations'].includes(tab)
+    const secondary = SECONDARY.includes(tab)
     el().querySelector('#ai-more-label').textContent = secondary ? TAB_INFO[tab][0] : 'More'
     el().querySelector('.ai-more').classList.toggle('ai-more-current', secondary)
     el().querySelector('#ai-section-title').textContent = TAB_INFO[tab][0]
@@ -149,6 +154,15 @@
       panels.set(tab,panel)
     }
     if (body.firstElementChild !== panel.node) body.replaceChildren(panel.node)
+    el().querySelector('#ai-prompt').hidden = tab === 'chat'
+    if (tab === 'chat') {
+      // The chat keeps its own state and polling; the panel cache and 30-second redraws don't apply.
+      if (root.TK_RADAR_CHAT) root.TK_RADAR_CHAT.mount(panel.node, { api: rawApi })
+      else panel.node.innerHTML = '<p class="ai-muted">Radar chat did not load. Refresh the page.</p>'
+      freshness('')
+      renderStop().catch(() => {})
+      return
+    }
     renderStop().catch(() => {
       if(scope() === owner) freshness('Connection unavailable. You can retry with Refresh.')
     })
@@ -896,7 +910,19 @@ ${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now
     </div>`
   }
 
-  root.TK_AI_DASHBOARD = { render, reset, refresh, open: () => navigate('overview') }
+  /** Notification links: ?tab=chat&c=<conversation> (the app strips ?open=ai already). */
+  function deepLink() {
+    try {
+      const url = new URL(location.href), tab = url.searchParams.get('tab'), c = url.searchParams.get('c')
+      if (!tab && !c) return
+      if (tab && TAB_INFO[tab]) state.tab = tab
+      if (c && root.TK_RADAR_CHAT) { state.tab = 'chat'; root.TK_RADAR_CHAT.openConversation(c) }
+      url.searchParams.delete('tab'); url.searchParams.delete('c')
+      history.replaceState(null, '', url.pathname + url.search + url.hash)
+    } catch { /* keep the current tab */ }
+  }
+
+  root.TK_AI_DASHBOARD = { render, reset, refresh, open: (tab = 'chat') => navigate(TAB_INFO[tab] ? tab : 'chat') }
   root.addEventListener('turnkey:business-ready', () => {
     ensureScope(); warm()
     clearInterval(refreshTimer)

@@ -80,6 +80,8 @@ const assets = [
   "radar-view-cache.js",
   "ai-dashboard.js",
   "ai-dashboard.css",
+  "radar-chat.js",
+  "radar-chat.css",
   "sales-engine.js",
   "sales-metrics.js",
   "pipeline-model.js",

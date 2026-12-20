@@ -26,6 +26,7 @@ import { createLeadProgress } from './ai/leadProgress.js'
 import { createLearning } from './ai/learning.js'
 import { createRecordSync } from './ai/recordSync.js'
 import { createEmailRecaps } from './ai/emailRecaps.js'
+import { createRadarChat } from './ai/radarChat.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -341,7 +342,10 @@ export function installJourneyRoutes(app, h) {
   // Staff diagnostic for the LINZ key: which layers it can query. Reports a fingerprint, never the key.
   app.get(`${base}/linz/status`, ...guard, route(async (req) => req.query.describe ? { layer: String(req.query.describe).slice(0, 12), fields: await deps.linz.describe(String(req.query.describe).slice(0, 12)) } : deps.linz.capabilities ? deps.linz.capabilities({ find: req.query.find ? String(req.query.find).slice(0, 40) : null, around: req.query.around ? String(req.query.around).slice(0, 40) : null }) : { configured: deps.linz.configured(), ok: null }))
 
-  app.post(`${base}/assess`, ...guard, route(async (req) => {
+  app.post(`${base}/assess`, ...guard, route(async (req) => assessQuote(req.businessId, req.body || {})))
+  /** Measure a property and (quote:true) price it with the live engines. A dry run: nothing is saved or sent. */
+  async function assessQuote(businessId, body) {
+    const req = { businessId, body }
     const address = String(req.body?.address || '').slice(0, 200)
     if (!address) throw fail('Address is required')
     const requested = Array.isArray(req.body?.services) ? req.body.services.filter((s) => s in SERVICE_TOLERANCE_PCT || s === 'commercial') : Object.keys(SERVICE_TOLERANCE_PCT)
@@ -363,7 +367,7 @@ export function installJourneyRoutes(app, h) {
     const quote = a.propertyMatch?.ambiguous ? { ok: false, reason: a.propertyMatch.reason || 'property match ambiguous' }
       : await deps.quote.build({ businessId: req.businessId, lines, storeys: storeys || 1, access: answers.access || 'standard', lat: a.lat, lng: a.lng })
     return { ...a, quote, estimated, storeysUsed: storeys, storeysSource: Number(answers.storeys) ? 'answer' : a.attributes?.storeys?.value != null ? 'assessed' : 'assumed single' }
-  }))
+  }
 
   // ---------- outcomes from completed jobs ----------
   async function captureOutcomes(businessId) {
@@ -576,6 +580,22 @@ export function installJourneyRoutes(app, h) {
     return { item: saved, predictionWas: prediction }
   }))
 
+  // ---------- Radar chat: ask Radar in plain words; tasks run here, under the same gates ----------
+  const chat = h.chat || createRadarChat({
+    db, log, now, globalControls, settingsMap, enqueueApproval, email: deps.email, senderName: deps.senderName,
+    recordSpend: deps.recordSpend, monthSpend: deps.monthSpend, readList: h.readServiceM8List || null,
+    assessQuote, notify: h.sendNotification ? (n) => h.sendNotification(db, n) : null, client: h.chatClient,
+  })
+  app.get(`${base}/chat/conversations`, ...guard, route(async (req) => ({ conversations: await chat.conversations(req.businessId) })))
+  app.get(`${base}/chat/conversations/:id`, ...guard, route(async (req) => chat.conversation(req.businessId, req.params.id)))
+  app.post(`${base}/chat/messages`, ...guard, route(async (req) => chat.post(req.businessId, req.userId, req.body || {})))
+  app.get(`${base}/chat/search`, ...guard, route(async (req) => chat.tools.search_records(req.businessId, { query: String(req.query.q || ''), kind: String(req.query.kind || 'any') })))
+  app.get(`${base}/chat/status`, ...guard, route(async (req) => {
+    const gate = await chat.sendGate(req.businessId)
+    const tables = !(await db.from('ai_chat_conversations').select('id').limit(1)).error
+    return { tables, model: !!process.env.ANTHROPIC_API_KEY || !!h.chatClient, sendsNow: gate.allow, held: gate.allow ? null : gate.why }
+  }))
+
   installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now, readServiceM8List: h.readServiceM8List || null, salesPlatform: h.salesPlatform || null, enqueueApproval })
 
   // ---------- replies to ServiceM8 quotes ----------
@@ -758,6 +778,7 @@ export function installJourneyRoutes(app, h) {
     if (running) return
     running = true
     try {
+      await chat.resume().catch((e) => console.warn('[Radar chat]', e.code || e.message))
       const enabled = await unwrap(db.from('ai_automation_settings').select('business_id').eq('automation', 'email_assistant').eq('enabled', true).limit(500))
       for (const { business_id: businessId } of enabled) {
         const g = await globalControls(businessId)

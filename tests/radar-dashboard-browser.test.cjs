@@ -27,7 +27,7 @@ async function mount(page){
  await page.evaluate(fixture)
  await page.addScriptTag({content:source('radar-view-cache.js')})
  await page.addScriptTag({content:source('ai-dashboard.js')})
- await page.evaluate(()=>TK_AI_DASHBOARD.render())
+ await page.evaluate(()=>TK_AI_DASHBOARD.open('overview'))
 }
 test('phone quote reviews fit narrow screens and keep prices and actions usable',async()=>{
  const browser=await chromium.launch({headless:true})
@@ -98,22 +98,22 @@ test('Radar reuses panels, preserves edits, isolates account state and loads ind
   await page.waitForTimeout(200)
   assert.equal(await page.getByRole('textbox',{name:'Message',exact:true}).inputValue(),'Keep this during the other tab save')
   await page.evaluate(()=>mutationSuccess=false)
-  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  await page.evaluate(()=>{document.querySelector('.ai-more').open=true});await page.getByRole('tab',{name:'Quote check',exact:true}).click()
   await page.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('87')
-  await page.getByRole('tab',{name:'Enquiries',exact:true}).click()
-  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  await page.evaluate(()=>{document.querySelector('.ai-more').open=true});await page.getByRole('tab',{name:'Enquiries',exact:true}).click()
+  await page.evaluate(()=>{document.querySelector('.ai-more').open=true});await page.getByRole('tab',{name:'Quote check',exact:true}).click()
   assert.equal(await page.getByRole('spinbutton',{name:'Quantity',exact:true}).inputValue(),'87')
   // A delayed view may finish after navigation, but cannot replace the active tab.
-  await page.getByText('More',{exact:true}).click()
+  await page.locator('#ai-more-label').click()
   await page.getByRole('tab',{name:'Activity',exact:true}).click()
-  await page.getByRole('tab',{name:'Quote check',exact:true}).click()
+  await page.evaluate(()=>{document.querySelector('.ai-more').open=true});await page.getByRole('tab',{name:'Quote check',exact:true}).click()
   await page.waitForTimeout(200)
   assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'),'ai-tab-quote')
   await page.setViewportSize({width:390,height:844})
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no phone horizontal overflow')
   await page.evaluate(()=>{TK_READY_BUSINESS={id:'business-two',version:2};TK_CURRENT_SESSION={user:{id:'owner-two'}};TK_AI_DASHBOARD.reset()})
   assert.equal(await page.locator('#view-ai').textContent(),'','sign-out/reset clears rendered private data')
-  await page.evaluate(()=>{offline=true;return TK_AI_DASHBOARD.render()})
+  await page.evaluate(()=>{offline=true;return TK_AI_DASHBOARD.open('overview')})
   assert.equal(await page.getByRole('button',{name:'Try again',exact:true}).count(),1)
   await page.evaluate(()=>offline=false)
   await page.getByRole('button',{name:'Try again',exact:true}).click()
@@ -158,5 +158,44 @@ test('activity shows job context, safely expands messages and keeps filters work
    await page.setViewportSize({width,height:844})
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`activity fits ${width}px`)
   }
+ }finally{await browser.close()}
+})
+
+test('Ask Radar is the first tab; Enquiries and Quote check sit under More; chat sends one message per tap',async()=>{
+ const browser=await chromium.launch({headless:true})
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:800}})
+  await page.setContent('<html><head></head><body style="margin:0;padding:16px"><div id="view-ai" class="active"></div></body></html>')
+  await page.addStyleTag({content:source('tokens.css')+source('ai-dashboard.css')+source('radar-chat.css')})
+  await page.evaluate(fixture)
+  await page.evaluate(()=>{
+   window.posted=[]
+   const original=TK_SALES_PLATFORM.request
+   TK_SALES_PLATFORM.request=(path,options={})=>{
+    if(path==='/api/ai/chat/status')return Promise.resolve({model:true,sendsNow:false,held:'email replies are in Draft mode in Radar settings'})
+    if(path==='/api/ai/chat/conversations')return Promise.resolve({conversations:[]})
+    if(path==='/api/ai/chat/messages'){const b=JSON.parse(options.body);posted.push(b);return Promise.resolve({conversationId:'c1',message:{id:'m1',role:'user',text:b.text,created_at:new Date().toISOString()},task:{id:'t1',status:'queued'}})}
+    if(path.startsWith('/api/ai/chat/conversations/c1'))return Promise.resolve({conversation:{id:'c1',title:'Check bookings'},messages:[{id:'m1',role:'user',text:"Check tomorrow's bookings",created_at:'2026-12-21T00:00:00Z'},{id:'m2',role:'assistant',text:'Two jobs **tomorrow**.<script>x</script>',receipts:[],created_at:'2026-12-21T00:00:05Z'}],tasks:[{id:'t1',message_id:'m1',status:'completed'}]})
+    return original(path,options)
+   }
+  })
+  await page.addScriptTag({content:source('radar-view-cache.js')})
+  await page.addScriptTag({content:source('radar-chat.js')})
+  await page.addScriptTag({content:source('ai-dashboard.js')})
+  await page.evaluate(()=>TK_AI_DASHBOARD.render())
+  const tabs=await page.locator('.ai-tabs > [data-ai-tab]').evaluateAll(b=>b.map(x=>x.dataset.aiTab))
+  assert.deepEqual(tabs,['chat','overview','approvals','activity'])
+  const more=await page.locator('.ai-more-menu [data-ai-tab]').evaluateAll(b=>b.map(x=>x.dataset.aiTab))
+  assert.ok(more.includes('journeys')&&more.includes('quote'))
+  await page.getByText('Draft mode',{exact:false}).waitFor()
+  await page.getByRole('button',{name:'Check bookings'}).click()
+  await page.getByRole('button',{name:'Send',exact:true}).click()
+  await page.getByText('Two jobs').waitFor()
+  assert.equal(await page.evaluate(()=>posted.length),1)
+  assert.equal(await page.locator('.rc-bot strong').innerText(),'tomorrow')
+  assert.equal(await page.locator('.rc-bot script').count(),0,'assistant text is escaped')
+  assert.match(await page.locator('.rc-state').first().innerText(),/Completed/)
+  const width=await page.evaluate(()=>document.documentElement.scrollWidth)
+  assert.ok(width<=390,'no sideways scrolling at 390px')
  }finally{await browser.close()}
 })
