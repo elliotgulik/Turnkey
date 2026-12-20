@@ -69,7 +69,9 @@ export const DEFAULT_SCHEDULING_RULES = Object.freeze({
   roofMinCrew: 2,                 // never roof work alone
   maxJobsPerDay: 4,               // Elliot, 20 Dec 2026: two van setups x two jobs each
   standardStarts: ['10:00', '13:30'], // Elliot, 20 Dec 2026: jobs start at 10am, with room for another in the afternoon
-  largeJobMin: 300,               // a job this long or longer may start at dayStart instead
+  largeJobMin: 300,
+  soloPeriods: [],                // [{ from:'YYYY-MM-DD', to:'YYYY-MM-DD', staffKeys:[...], maxElapsedMin }]
+  soloMaxElapsedMin: 180,         // a "smaller job" for someone working alone: one person, three hours or less               // a job this long or longer may start at dayStart instead
 })
 
 /**
@@ -98,7 +100,16 @@ export async function findSlots(p) {
     if (p.preferences?.notBefore && date < p.preferences.notBefore) continue
     const wx = p.weather ? await p.weather(date) : { suitable: true, unknown: true }
     if (!wx.suitable) { rejected.weather++; continue }
-    const crews = candidateCrews(p.staff || [], job, crewNeeded, date)
+    // Solo period (Elliot, 21 Dec 2026: owners away 28 Dec-2 Jan, new staff work alone): only the named people,
+    // one at a time, on small one-person jobs.
+    const solo = (rules.soloPeriods || []).find((sp) => date >= sp.from && date <= sp.to)
+    let crews
+    if (solo) {
+      const small = crewNeeded === 1 && Number(job.elapsedMin || 0) <= (solo.maxElapsedMin ?? rules.soloMaxElapsedMin)
+      if (!small) { rejected.solo = (rejected.solo || 0) + 1; continue }
+      crews = (p.staff || []).filter((st) => (solo.staffKeys || []).includes(st.id) && job.services.every((svc) => !st.skills?.length || st.skills.includes(svc) || st.skills.includes('*')))
+        .map((st) => ({ ids: [st.id], names: [st.name] }))
+    } else crews = candidateCrews(p.staff || [], job, crewNeeded, date)
     if (!crews.length) { rejected.crew++; continue }
     const dayStart = nzToUtc(date, rules.dayStart).getTime()
     const dayEnd = nzToUtc(date, rules.dayEnd).getTime()

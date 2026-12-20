@@ -23,3 +23,14 @@ test('slot finding books one person when the plan allows it', async () => {
   const roof = await findSlots({ job: { lat: -36.85, lng: 174.76, elapsedMin: 120, services: ['roof_treatment'], storeys: 1, valueExGst: 300 }, staff, existing: [], fromDate: '2027-01-05', horizonDays: 2 })
   assert.equal(roof.crewNeeded, 2)
 })
+
+test('solo period: only the named person, only small one-person jobs', async () => {
+  const staff = [{ id: 'g', name: 'Gethin', skills: [], independent: false }, { id: 'l', name: 'Luca', skills: [], independent: true, unavailable: ['2026-12-29'] }]
+  const rules = { soloPeriods: [{ from: '2026-12-28', to: '2027-01-02', staffKeys: ['g'] }] }
+  const small = await findSlots({ rules, job: { lat: -36.85, lng: 174.76, elapsedMin: 120, services: ['gutter'], storeys: 1, valueExGst: 150 }, staff, existing: [], fromDate: '2026-12-29', horizonDays: 1, limit: 10 })
+  assert.ok(small.slots.length); assert.ok(small.slots.every((s) => s.staffIds?.join() === 'g' || s.crew?.ids?.join() === 'g'))
+  const big = await findSlots({ rules, job: { lat: -36.85, lng: 174.76, elapsedMin: 240, services: ['house_wash'], storeys: 1, valueExGst: 400 }, staff, existing: [], fromDate: '2026-12-29', horizonDays: 1 })
+  assert.equal(big.slots.length, 0); assert.equal(big.rejected.solo, 1)
+  const roof = await findSlots({ rules, job: { lat: -36.85, lng: 174.76, elapsedMin: 90, services: ['roof_treatment'], storeys: 1, valueExGst: 300 }, staff, existing: [], fromDate: '2026-12-29', horizonDays: 1 })
+  assert.equal(roof.slots.length, 0)
+})

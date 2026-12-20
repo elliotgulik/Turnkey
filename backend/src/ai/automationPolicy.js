@@ -25,7 +25,7 @@ export const DEFAULT_RULES = Object.freeze({
   requireValidatedMeasurement: true,
   // Assisted mode may only act alone on these email categories.
   assistedCategories: ['new_enquiry', 'quote_request', 'service_question', 'general'],
-  autonomousCategories: ['new_enquiry', 'quote_request', 'service_question', 'general', 'quote_acceptance', 'booking_request', 'reschedule_request', 'pricing_question'],
+  autonomousCategories: ['new_enquiry', 'quote_request', 'service_question', 'general', 'quote_acceptance', 'booking_request', 'reschedule_request', 'pricing_question', 'quote_declined', 'objection'],
   maxAutoQuoteInclGst: 1500,
   maxAutoBookingValueInclGst: 1500,
   autoBookCommercial: false,
@@ -33,7 +33,9 @@ export const DEFAULT_RULES = Object.freeze({
 
 // Escalations. LOCKED ones cannot be switched off; the rest default on and are
 // configurable per business (ai_global_controls.escalation_rules).
-export const LOCKED_ESCALATIONS = Object.freeze(['complaint', 'damage', 'refund', 'prompt_injection', 'below_minimum_margin'])
+// A price under the job's own cost is always a person's call; missing the target margin is the owner's to switch off
+// (Elliot, 21 Dec 2026: effort pricing is his chosen pricing, so the margin target only flags when he says so).
+export const LOCKED_ESCALATIONS = Object.freeze(['complaint', 'damage', 'refund', 'prompt_injection', 'below_cost'])
 export const FORCED_ESCALATIONS = Object.freeze({
   complaint: 'Customer complaint',
   refund: 'Refund request',
@@ -46,6 +48,7 @@ export const FORCED_ESCALATIONS = Object.freeze({
   low_confidence: 'Low-confidence decision',
   prompt_injection: 'Email contains instructions aimed at the assistant',
   below_minimum_margin: 'Price below the minimum margin',
+  below_cost: 'Price is below the cost of doing the job',
   cancellation: 'Cancellation',
   payment: 'Payment enquiry',
 })

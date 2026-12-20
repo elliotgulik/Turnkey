@@ -94,7 +94,8 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
       if (linzFound) {
         providersTried.push('linz_addresses')
         const found = linzFound
-        if (found.candidates.length === 1) { addr = found.candidates[0]; propertyMatch = { ambiguous: false, confidence: 0.95, addressId: addr.addressId, full: addr.full } }
+        if (found.candidates.length === 1 && found.fuzzy) { addr = found.candidates[0]; propertyMatch = { ambiguous: false, confidence: 0.6, guessed: true, addressId: addr.addressId, full: addr.full, reason: `"${p.address}" is not in LINZ; the closest spelling is ${addr.full}` } }
+        else if (found.candidates.length === 1) { addr = found.candidates[0]; propertyMatch = { ambiguous: false, confidence: 0.95, addressId: addr.addressId, full: addr.full } }
         else if (found.candidates.length > 1) {
           const units = found.candidates.filter((c) => c.unit)
           if (found.parsed?.unit) { addr = found.candidates.find((c) => String(c.unit).toLowerCase() === String(found.parsed.unit).toLowerCase()) || null }

@@ -67,9 +67,10 @@ function harness({ action = 'approve', now = NOW, settings = {} } = {}) {
   return { f, db, sent, logs, jobReads }
 }
 
-test('steps: ServiceM8 wording for days 1, 3 and 7; day 14 stays off until it has wording', () => {
+test('steps: wording for days 1, 3, 7 and 14 (day 14 drafted 21 Dec 2026)', () => {
   const s = followUpSteps({})
-  assert.deepEqual(s.map((x) => [x.step, x.days, x.enabled]), [[1, 1, true], [2, 3, true], [3, 7, true], [4, 14, false]])
+  assert.deepEqual(s.map((x) => [x.step, x.days, x.enabled]), [[1, 1, true], [2, 3, true], [3, 7, true], [4, 14, true]])
+  assert.match(s[3].body, /last check-in/)
   assert.match(s[0].body, /just checking you received our quote/)
   assert.equal(s[2].subject, 'RE: Your Quote from NZ Nova Exterior (Ref #{{job_number}})')
   const custom = followUpSteps({ steps: [{ step: 4, subject: 'Your quote', body: 'Hi {{first_name}}, last one.' }, { step: 2, enabled: false }] })
@@ -80,7 +81,8 @@ test('dueStep: the latest step that is due, none before day 1', () => {
   const s = followUpSteps({})
   assert.equal(dueStep(s, NOW - 0.5 * 86400000, NOW), null)
   assert.equal(dueStep(s, NOW - 4 * 86400000, NOW).step, 2)
-  assert.equal(dueStep(s, NOW - 20 * 86400000, NOW).step, 3)
+  assert.equal(dueStep(s, NOW - 10 * 86400000, NOW).step, 3)
+  assert.equal(dueStep(s, NOW - 20 * 86400000, NOW).step, 4)
 })
 
 test('fromWall reads ServiceM8 Auckland wall time back to the same instant', () => {

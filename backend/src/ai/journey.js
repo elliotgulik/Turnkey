@@ -151,7 +151,7 @@ export function createJourneyEngine(deps) {
     pend.state = 'sending'; await save(j)
     try {
       const sender = pend.sender || (deps.senderName ? await deps.senderName(j.business_id).catch(() => null) : null)
-      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, confirmAddress: !!data(j).addressToConfirm, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
+      const r = await deps.sm8Messaging.sendQuote(j.business_id, { jobUuid, to: pend.to || j.email_address, firstName: pend.firstName || null, sender, confirmAddress: !!data(j).addressToConfirm, estimateNote: Number(data(j).quote?.uncertaintyPct) > 15 || data(j).quote?.uncertaintyPct == null || data(j).quote?.reliable === false, idempotencyKey: `journey:${j.id}:quote:${pend.key || ''}` })
       Object.assign(pend, { state: 'sent', at: iso(), messageId: r.id || null, documents: r.documents, quoteFlagged: r.quoteFlagged })
       if (deps.records?.markQuoteSent && j.job_id) await deps.records.markQuoteSent({ businessId: j.business_id, jobId: j.job_id }).catch(() => {})
       data(j).emails ||= []; data(j).emails.push({ id: r.id || null, at: iso(), direction: 'sent', kind: 'quote' })
