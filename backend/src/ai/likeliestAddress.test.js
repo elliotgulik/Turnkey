@@ -35,3 +35,16 @@ test('assessor: a street-only address is priced on a typical home there and flag
   const none = await createAssessor({ linz: { ...linz, findStreet: async () => ({ candidates: [] }) } }).run({ businessId: 'b', address: 'Nowhere Lane', requested: ['house_wash'] })
   assert.equal(none.propertyMatch.ambiguous, true)
 })
+
+test('main building: the house on the address parcel nearest the point, not a bigger neighbour (validation, 20 Dec 2026)', async () => {
+  const { pickMainBuilding } = await import('./propertyAssessment.js')
+  const sq = (lng, lat, h) => [[lng - h, lat - h], [lng + h, lat - h], [lng + h, lat + h], [lng - h, lat + h], [lng - h, lat - h]]
+  const own = { buildingId: 'own', footprintM2: 160, centroid: { lat: -36.73044, lng: 174.73019 }, ring: sq(174.73019, -36.73044, 0.00006) }
+  const shed = { buildingId: 'shed', footprintM2: 12, centroid: { lat: -36.73050, lng: 174.73022 }, ring: sq(174.73022, -36.7305, 0.00001) }
+  const neighbour = { buildingId: 'nb', footprintM2: 300, centroid: { lat: -36.73036, lng: 174.73049 }, ring: sq(174.73049, -36.73036, 0.00009) }
+  const parcel = sq(174.7302, -36.73047, 0.00012)
+  const point = [-36.730523, 174.730235] // LINZ address point near the frontage, inside no building
+  assert.equal(pickMainBuilding([neighbour, own, shed], ...point, parcel).buildingId, 'own')
+  assert.equal(pickMainBuilding([neighbour, own, shed], ...point, null).buildingId, 'own', 'nearest house even without a parcel')
+  assert.equal(pickMainBuilding([neighbour, own], -36.73036, 174.73049, parcel).buildingId, 'nb', 'a point inside a building still wins')
+})

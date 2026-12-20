@@ -24,7 +24,7 @@ export const SERVICE_TOLERANCE_PCT = Object.freeze({ house_wash: 15, roof_treatm
 import { createLimiter } from './concurrency.js'
 import { assessmentPassViews } from './outlineProviders.js'
 import { evidenceHash } from './propertyCache.js'
-import { parseStreetOnly, typicalOnStreet } from './linz.js'
+import { parseStreetOnly, typicalOnStreet, outerRing } from './linz.js'
 
 // Nova works across Auckland: of several addresses with the same number and street, the likeliest is in Auckland,
 // and of several there, the one nearest the city centre. Exported for tests.
@@ -151,7 +151,7 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
       const osm = rest.find((r) => r.name === 'osm_overpass')
       if (osm && outlineSource !== 'osm_overpass') for (const b of buildings) { const twin = osm.buildings.find((o) => o.levels && o.centroid && b.centroid && haversine(o.centroid.lat, o.centroid.lng, b.centroid.lat, b.centroid.lng) < 12); if (twin) b.levels = twin.levels }
     }
-    const main = pickMainBuilding(buildings, lat, lng)
+    const main = pickMainBuilding(buildings, lat, lng, parcel?.geometry ? outerRing(parcel.geometry) : null)
     attributes.building_count = attr(buildings.length, 'count', buildings.length ? 'measured' : 'unknown', outlineSource || 'linz_building_outlines', { evidence: { buildingIds: buildings.map((b) => b.buildingId) } })
     if (buildings.length > 1 && !answers.building_scope) {
       const others = buildings.filter((b) => b !== main)
@@ -425,14 +425,21 @@ function haversine(lat1, lng1, lat2, lng2) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2
   return 2 * R * Math.asin(Math.sqrt(h))
 }
-function pickMainBuilding(buildings, lat, lng) {
+export function pickMainBuilding(buildings, lat, lng, parcelRing = null) {
   if (!buildings.length) return null
-  // Prefer the building containing the address pin, even beside a much larger neighbour.
-  // Other buildings still require an explicit scope confirmation above.
-  const sorted = buildings.slice().sort((a, b) => b.footprintM2 - a.footprintM2)
+  // 1. The building containing the address point.
   const containing = lat != null ? buildings.find((b) => b.ring && pointInRingLL(lat, lng, b.ring)) : null
   if (containing) return containing
-  return sorted[0]
+  // 2. LINZ address points usually sit near the frontage, outside the house. Validation (20 Dec 2026) showed
+  //    "largest within 45 m" often picked the neighbour's house, so: buildings on this property's own parcel,
+  //    house-sized ones first, nearest to the address point.
+  const onParcel = parcelRing ? buildings.filter((b) => b.centroid && pointInRingLL(b.centroid.lat, b.centroid.lng, parcelRing)) : []
+  const pool0 = onParcel.length ? onParcel : buildings
+  const houses = pool0.filter((b) => (b.footprintM2 || 0) >= 40)
+  const pool = houses.length ? houses : pool0
+  if (lat == null) return pool.slice().sort((a, b) => b.footprintM2 - a.footprintM2)[0]
+  const d = (b) => (b.centroid ? (b.centroid.lat - lat) ** 2 + ((b.centroid.lng - lng) * Math.cos(lat * Math.PI / 180)) ** 2 : Infinity)
+  return pool.slice().sort((a, b) => d(a) - d(b))[0]
 }
 function pointInRingLL(lat, lng, ring) {
   let inside = false
