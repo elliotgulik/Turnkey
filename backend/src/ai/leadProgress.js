@@ -36,11 +36,13 @@ const RANK = { contacted: 1, quoted: 2 }
 export function combine(evidence) {
   const out = new Map()
   for (const e of evidence) {
-    if (!e?.jobId || !e.to || !e.at) continue
-    const cur = out.get(e.jobId) || { to: e.to, contactedAt: e.at, sources: [] }
+    if (!e?.jobId || !e.to) continue
+    // A source without a trustworthy time (ServiceM8's blank stamp) still proves the step; others supply the time.
+    const at = e.at && Date.parse(e.at) > Date.parse('2020-01-01') ? e.at : null
+    const cur = out.get(e.jobId) || { to: e.to, contactedAt: null, sources: [] }
     if (RANK[e.to] > RANK[cur.to]) cur.to = e.to
-    if (e.at < cur.contactedAt) cur.contactedAt = e.at
-    if (e.to === 'quoted' && (!cur.quoteSentAt || e.at < cur.quoteSentAt)) cur.quoteSentAt = e.at
+    if (at && (!cur.contactedAt || at < cur.contactedAt)) cur.contactedAt = at
+    if (e.to === 'quoted' && at && (!cur.quoteSentAt || at < cur.quoteSentAt)) cur.quoteSentAt = at
     if (!cur.sources.includes(e.source)) cur.sources.push(e.source)
     out.set(e.jobId, cur)
   }
@@ -73,7 +75,7 @@ export function createLeadProgress({ db, sm8Request = null, log = async () => {}
           const job = await sm8Request(businessId, `/job/${m.external_uuid}.json`).then((r) => r?.data, () => null)
           if (job && ['1', 1, true].includes(job.quote_sent)) {
             const stamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(String(job.quote_sent_stamp || '')) ? nzToIso(job.quote_sent_stamp) : null
-            evidence.push({ jobId: m.local_id, to: 'quoted', at: stamp || new Date(now()).toISOString(), source: 'servicem8' })
+            evidence.push({ jobId: m.local_id, to: 'quoted', at: stamp, source: 'servicem8' })
           }
         }
       }
@@ -95,6 +97,9 @@ export function createLeadProgress({ db, sm8Request = null, log = async () => {}
       if (!to || to === lead.status) continue
       const d = lead.details || {}
       const history = Array.isArray(d.salesHistory) ? d.salesHistory : []
+      const fallback = new Date(now()).toISOString()
+      p.contactedAt ||= p.quoteSentAt || fallback
+      if (p.to === 'quoted') p.quoteSentAt ||= fallback
       const at = to === 'quoted' ? p.quoteSentAt : p.contactedAt
       const details = {
         ...d,
@@ -118,7 +123,7 @@ export function createLeadProgress({ db, sm8Request = null, log = async () => {}
 // ServiceM8 wall clock (Pacific/Auckland) to ISO.
 function nzToIso(ts, tz = 'Pacific/Auckland') {
   const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(ts)
-  if (!m) return null
+  if (!m || +m[1] < 2020) return null // ServiceM8 writes 0000-00-00 00:00:00 for "never"
   const asUtc = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
   const off = (t) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t)).map((x) => [x.type, x.value])); return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t }
   return new Date(asUtc - off(asUtc - off(asUtc))).toISOString()

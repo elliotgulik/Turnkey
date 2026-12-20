@@ -10,6 +10,8 @@ test('only successful sends count as progress', () => {
   assert.equal(progressFromApproval({ kind: 'quote', status: 'pending' }), null)
   const c = combine([{ jobId: 'j', to: 'contacted', at: '2026-12-19T01:00:00Z', source: 'radar' }, { jobId: 'j', to: 'quoted', at: '2026-12-20T01:00:00Z', source: 'servicem8' }])
   assert.deepEqual(c.get('j'), { to: 'quoted', contactedAt: '2026-12-19T01:00:00Z', quoteSentAt: '2026-12-20T01:00:00Z', sources: ['radar', 'servicem8'] })
+  const blank = combine([{ jobId: 'k', to: 'quoted', at: null, source: 'servicem8' }, { jobId: 'k', to: 'contacted', at: '1899-11-29T12:30:00Z', source: 'x' }, { jobId: 'k', to: 'contacted', at: '2026-12-18T01:00:00Z', source: 'approval' }])
+  assert.equal(blank.get('k').to, 'quoted'); assert.equal(blank.get('k').contactedAt, '2026-12-18T01:00:00Z'); assert.equal(blank.get('k').quoteSentAt, undefined)
 })
 
 function fakeDb(tables) {
@@ -35,16 +37,18 @@ test('moves answered leads out of New with the real send time, leaves the rest',
     jobs: [
       { id: 'asked', business_id: 'b', status: 'new', details: {}, created_at: '2026-12-20T09:23:00Z' },
       { id: 'quotedSm8', business_id: 'b', status: 'new', details: { salesHistory: [] }, created_at: '2026-12-20T06:48:00Z' },
+      { id: 'blankStamp', business_id: 'b', status: 'new', details: {}, created_at: '2026-12-20T06:00:00Z' },
       { id: 'untouched', business_id: 'b', status: 'new', details: {}, created_at: '2026-12-20T10:00:00Z' },
     ],
     ai_activity_log: [{ business_id: 'b', job_id: 'asked', stage: 'email_sent', outcome: 'success', summary: 'questions email sent to x through ServiceM8', created_at: '2026-12-20T09:23:47Z' }],
     ai_approval_items: [],
-    external_object_mappings: [{ business_id: 'b', object_type: 'job', local_id: 'quotedSm8', external_uuid: 'sm8-1' }],
+    external_object_mappings: [{ business_id: 'b', object_type: 'job', local_id: 'quotedSm8', external_uuid: 'sm8-1' }, { business_id: 'b', object_type: 'job', local_id: 'blankStamp', external_uuid: 'sm8-2' }],
   }
   const db = fakeDb(tables)
-  const sm8Request = async (_b, path) => ({ data: path.includes('sm8-1') ? { quote_sent: '1', quote_sent_stamp: '2026-12-20 20:15:00' } : {} })
+  const sm8Request = async (_b, path) => ({ data: path.includes('sm8-1') ? { quote_sent: '1', quote_sent_stamp: '2026-12-20 20:15:00' } : path.includes('sm8-2') ? { quote_sent: '1', quote_sent_stamp: '0000-00-00 00:00:00' } : {} })
   const r = await createLeadProgress({ db, sm8Request, now: () => Date.parse('2026-12-20T11:00:00Z') }).sync('b')
-  assert.deepEqual(r.changed.map((c) => [c.jobId, c.to]), [['asked', 'contacted'], ['quotedSm8', 'quoted']])
+  assert.deepEqual(r.changed.map((c) => [c.jobId, c.to]), [['asked', 'contacted'], ['quotedSm8', 'quoted'], ['blankStamp', 'quoted']])
+  assert.equal(tables.jobs.find((j) => j.id === 'blankStamp').details.quoteSentAt, '2026-12-20T11:00:00.000Z', 'a blank ServiceM8 stamp never becomes 1899')
   const asked = tables.jobs.find((j) => j.id === 'asked')
   assert.equal(asked.status, 'contacted'); assert.equal(asked.details.contactedAt, '2026-12-20T09:23:47Z')
   const q = tables.jobs.find((j) => j.id === 'quotedSm8')
