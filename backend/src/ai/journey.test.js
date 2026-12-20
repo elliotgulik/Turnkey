@@ -205,11 +205,12 @@ test('draft mode parks every outward step for approval and resumes when approved
   assert.equal(journey.state, 'escalated')
 })
 
-test('complaints and injection attempts go straight to a person', async () => {
+test('a complaint gets a drafted reply parked at high priority (never sent unseen); an injection attempt goes to a person', async () => {
   const h = harness({ triages: { e1: { category: 'complaint', confidence: 0.95, summary: 'Streaks', escalations: ['complaint'], extracted: {} } } })
   const { journey } = await h.engine.onInboundEmail('biz', h.email('e1'))
-  assert.equal(journey.state, 'escalated')
-  assert.equal(h.approvals[0].kind, 'complaint')
+  assert.equal(journey.waiting_on, 'approval')
+  assert.equal(h.approvals[0].kind, 'email_draft'); assert.equal(h.approvals[0].priority, 'high'); assert.match(h.approvals[0].title, /complaint.*check before sending/)
+  assert.equal(h.sent.length, 0)
   const h2 = harness({ triages: { e1: { category: 'quote_request', confidence: 0.9, summary: 'x', escalations: ['prompt_injection'], injectionSuspected: true, extracted: {} } } })
   const r = await h2.engine.onInboundEmail('biz', h2.email('e1'))
   assert.equal(r.journey.state, 'escalated')

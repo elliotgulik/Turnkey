@@ -13,6 +13,8 @@ export const AUTOMATIONS = Object.freeze([
 ])
 export const AUTOMATION_KEYS = AUTOMATIONS.map(([k]) => k)
 export const MODES = ['draft', 'assisted', 'autonomous']
+/** Steps that send fixed, owner-written wording and need no owner activation of live actions beyond their own Autonomous mode. */
+export const ROUTINE_STEPS = Object.freeze(['quote_followup'])
 
 export const DEFAULT_RULES = Object.freeze({
   assistedMinConfidence: 0.9,
@@ -103,7 +105,9 @@ export function gateAction(p) {
   const rules = { ...DEFAULT_RULES, ...(p.setting?.rules || {}) }
   const g = p.global || {}
   if (p.env?.liveLock) reasons.push('Live actions are locked on this server (AI_LIVE_ACTIONS_LOCK)')
-  if (!g.live_actions_enabled) reasons.push('Live autonomous actions have not been activated by an owner')
+  // Templated routine sends (ServiceM8's own follow-up wording) are cleared by the owner putting that automation in
+  // Autonomous mode; the wider live-actions activation is about quotes and bookings (Elliot, 20 Dec 2026).
+  if (!g.live_actions_enabled && !ROUTINE_STEPS.includes(p.step)) reasons.push('Live autonomous actions have not been activated by an owner')
   if (g.shadow_mode) reasons.push('Shadow mode is on: actions are recorded, not performed')
   if (Number.isFinite(p.uncertaintyPct) && p.uncertaintyPct > rules.maxAutoUncertaintyPct) reasons.push(`Price/duration uncertainty ±${Math.round(p.uncertaintyPct)}% is above the ${rules.maxAutoUncertaintyPct}% automatic limit`)
   if (['send_quote', 'create_booking'].includes(p.step) && rules.requireValidatedMeasurement && p.measurement && !p.measurement.validationBacked) reasons.push('Measurement accuracy has not been demonstrated on the evaluation set for these services')

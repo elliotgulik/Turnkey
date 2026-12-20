@@ -127,6 +127,18 @@ test('gateAction adds live-activation, uncertainty, validation and spend checks 
   assert.equal(DEFAULT_RULES.maxAutoUncertaintyPct, 15)
 })
 
+test('an autonomous quote follow-up sends without the wider live-actions activation, but still honours stop, shadow and lock', () => {
+  const setting = { enabled: true, mode: 'autonomous', autonomous_unlocked: true, rules: {} }
+  const base = { setting, confidence: 0.95, step: 'quote_followup', kind: 'email' }
+  assert.equal(gateAction({ ...base, global: { shadow_mode: false, live_actions_enabled: false } }).action, 'execute')
+  assert.equal(gateAction({ ...base, global: { shadow_mode: false, live_actions_enabled: false }, setting: { ...setting, mode: 'draft' } }).action, 'approve')
+  assert.equal(gateAction({ ...base, global: { emergency_stop: true } }).action, 'blocked')
+  assert.notEqual(gateAction({ ...base, global: { shadow_mode: true } }).action, 'execute')
+  assert.match(gateAction({ ...base, global: {}, env: { liveLock: true } }).reasons.join(), /locked/)
+  // Other steps still need the owner's activation.
+  assert.match(gateAction({ ...base, step: 'answer_question', global: {} }).reasons.join(), /not been activated/)
+})
+
 test('readiness lists every blocker between now and autonomous operation', () => {
   const r = readiness({ global: { emergency_stop: false, shadow_mode: true, live_actions_enabled: false }, settings: { email_assistant: { enabled: true, mode: 'assisted' } }, env: { anthropicKey: true, linzKey: false }, senderConnected: true, servicem8Connected: true, staffProfiles: 0, validation: { evaluated: false } })
   assert.equal(r.ready, false)

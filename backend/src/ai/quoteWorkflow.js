@@ -21,6 +21,7 @@ import { propertyKey } from './propertyCache.js'
 import { quantityFor, applyAnswers, estimateUnknowns } from './propertyAssessment.js'
 import { leadFromJob } from './leadIntake.js'
 import { SERVICES } from './serviceTaxonomy.js'
+import { parseStreetOnly } from './linz.js'
 
 export const runContext = new AsyncLocalStorage()
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
@@ -142,7 +143,7 @@ export function createQuoteWorkflow(d) {
           await patch(run, { status: 'needs_input', stage: 'assess', checkpoints: run.checkpoints, timings: trace.snapshot(), needs: { items: [{ attribute: 'address', why, ask: 'customer', question: 'What is the full street address of the property?' }], customerMessage, resumeWith: { example: { address: '12 Example Street, Suburb, Auckland' } } } })
         }
         if (inputs().address) ctx.lead.address = String(inputs().address)
-        if (!c().assess && !/\d/.test(String(ctx.lead.address || ''))) { await askForAddress(ctx.lead.address ? 'Address has no street number' : 'No address given'); return }
+        if (!c().assess && !/\d/.test(String(ctx.lead.address || '')) && !parseStreetOnly(ctx.lead.address)) { await askForAddress(ctx.lead.address ? 'Address has no street number' : 'No address given'); return }
 
         let a = c().assess
         if (!a || needsRework(a, inputs())) {
