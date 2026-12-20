@@ -53,6 +53,11 @@ const assert = require('node:assert/strict');
         showApp(); render(); switchView('leads');
       });
       assert(loaded.has('/nova-lead-manager.js'));
+      assert.equal(await page.locator('.sidebar-nav [data-sale-action="quote-home"]').count(),0);
+      await page.locator('.nlm-header-actions').getByRole('button',{name:'Pipeline',exact:true}).click();
+      assert.equal(await page.locator('#view-pipeline').evaluate(el=>el.classList.contains('active')),true);
+      await page.evaluate(()=>switchView('leads'));
+
       assert(loaded.has('/nova-lead-manager.css'));
       const leads = page.locator('#view-leads');
       const ids = () => leads.locator('[data-nlm-record]').evaluateAll(els => els.map(el => Number(el.dataset.nlmRecord)));

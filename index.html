@@ -1351,7 +1351,7 @@ location.replace('/reset-password.html'+location.search+location.hash);
 
 </style>
 <link rel="stylesheet" href="pricing-learning.css?v=20261101h">
-<link rel="stylesheet" href="ai-dashboard.css?v=20261216radarmobile">
+<link rel="stylesheet" href="ai-dashboard.css?v=20261221radar">
 <link rel="stylesheet" href="sales-platform.css?v=20261108history1">
 <link rel="stylesheet" href="lead-welcome.css?v=20261121a">
 <link rel="stylesheet" href="nova-lead-manager.css?v=20261102e">
@@ -1430,15 +1430,14 @@ location.replace('/reset-password.html'+location.search+location.hash);
         <button data-view="dashboard" class="active"><span class="nav-ico" data-icon="dashboard"></span>Dashboard</button>
         <button data-view="leads" class="lead-manager-nav" aria-label="Leads Manager"><span class="nav-ico" data-icon="leads"></span><span>Leads Manager</span><span class="count" id="cnt-leads">0</span></button>
         <button data-view="ai"><span class="nav-ico" data-icon="ai"></span>Radar AI</button>
-        <button data-view="pipeline"><span class="nav-ico" data-icon="pipeline"></span>Pipeline</button>
-        <button data-sale-action="quote-home"><span class="nav-ico" data-icon="pricing"></span>Quote builder</button>
+        <button data-view="sales"><span class="nav-ico" data-icon="sales"></span>Analytics</button>
+        <button data-view="inbox"><span class="nav-ico" data-icon="inbox"></span>Conversations <span class="count" id="cnt-inbox">0</span></button>
         <button data-view="customers"><span class="nav-ico" data-icon="customers"></span>Customers</button>
+        <div class="sidebar-label">Operations</div>
         <button data-view="operations"><span class="nav-ico" data-icon="jobsflow"></span>Jobs &amp; invoices</button>
         <button data-view="calendar"><span class="nav-ico" data-icon="calendar"></span>Calendar</button>
         <button data-view="worklog"><span class="nav-ico" data-icon="jobsflow"></span>Staff work log</button>
-        <button data-view="inbox"><span class="nav-ico" data-icon="inbox"></span>Conversations <span class="count" id="cnt-inbox">0</span></button>
         <div class="sidebar-label">Business</div>
-        <button data-view="sales"><span class="nav-ico" data-icon="sales"></span>Analytics</button>
         <button data-view="goals"><span class="nav-ico" data-icon="goals"></span>Goals</button>
         <button onclick="openConnections()"><span class="nav-ico" data-icon="settings"></span>Connections</button>
         <button data-view="pricing"><span class="nav-ico" data-icon="pricing"></span>Pricing &amp; costs</button>
@@ -8412,7 +8411,11 @@ function openMoreSheet(){
     ${!isTech?row('Dashboard',"switchView('dashboard')"):''}
     ${!isTech?row('Analytics',"switchView('sales')"):''}
     ${row('Notifications',"openNotificationCentre()",false,notificationCentre.unread)}
-    ${!isTech?`<div class="more-group-label">Work</div>${row('Pricing',"switchView('pricing')")}${row('Goals',"switchView('goals')")}`:''}
+    <div class="more-group-label">Operations</div>
+    ${row('Jobs &amp; invoices',"switchView('operations')")}
+    ${row('Calendar',"switchView('calendar')")}
+    ${row('Staff work log',"switchView('worklog')")}
+    ${!isTech?`<div class="more-group-label">Business tools</div>${row('Pricing',"switchView('pricing')")}${row('Goals',"switchView('goals')")}`:''}
     <div class="more-group-label">Business</div>
     ${row('Settings',"openSettings()")}
     ${row('Connections',"openConnections()")}
@@ -11242,7 +11245,7 @@ async function retryPendingPhotos(){
 <script src="lead-identity.js?v=20261103b"></script>
 <script src="sales-platform.js?v=20261212-no-redirect"></script>
 <script src="radar-view-cache.js?v=20261216radar"></script>
-<script src="ai-dashboard.js?v=20261216radar"></script>
+<script src="ai-dashboard.js?v=20261221radar"></script>
 <script src="lead-welcome.js?v=20261121a"></script>
 <script type="module" src="measurement-import.js?v=20261017a"></script>
 <script src="pricing-learning-engine.js?v=20261102k"></script>
@@ -11262,7 +11265,7 @@ async function retryPendingPhotos(){
 <script src="workspace-controls.js?v=20261019a"></script>
 <script src="settings-experience.js?v=20261103a"></script>
 <script src="workspace-experience.js?v=20261019b"></script>
-<script src="nova-lead-manager.js?v=20261216-radar-nav"></script>
+<script src="nova-lead-manager.js?v=20261221-navigation"></script>
 <script src="pricing-learning-ui.js?v=20261110customfixed1"></script>
 <script src="mobile-experience.js?v=20261102h"></script>
 <script src="workspace-help.js?v=20261102a"></script>

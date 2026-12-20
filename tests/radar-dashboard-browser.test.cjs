@@ -120,3 +120,43 @@ test('Radar reuses panels, preserves edits, isolates account state and loads ind
   await page.getByRole('button',{name:'Review approvals',exact:true}).waitFor()
  }finally{await browser.close()}
 })
+
+test('activity shows job context, safely expands messages and keeps filters working',async()=>{
+ const browser=await chromium.launch({headless:true})
+ try{
+  const page=await browser.newPage({viewport:{width:390,height:844}})
+  await mount(page)
+  await page.evaluate(()=>{
+   const original=TK_SALES_PLATFORM.request
+   window.confirm=()=>{throw Error('Activity filters must not prompt to discard drafts')}
+   TK_SALES_PLATFORM.request=(path,options={})=>{
+    if(!path.startsWith('/api/ai/activity/feed'))return original(path,options)
+    calls.push({path,method:'GET'})
+    return Promise.resolve({total:1,counts:{email:1},sources:{text:'unavailable'},items:[{
+     id:'sample-email',at:'2026-12-20T22:00:00Z',type:'email',direction:'inbound',actor:'<img src=x onerror=alert(1)>',
+     title:'Customer asked about a booking',text:'A longer customer message. '.repeat(10),source:'servicem8',
+     job:{uuid:'sample-job',number:'42',customer:'Sample customer',address:'12 Example Road, Auckland'}
+    }]})
+   }
+  })
+  await page.getByRole('tab',{name:'Activity',exact:true}).click()
+  await page.getByRole('heading',{name:'Customer asked about a booking',exact:true}).waitFor()
+  assert.equal(await page.locator('.ai-feed-row img').count(),0,'actor text cannot inject markup')
+  assert.match(await page.locator('.ai-feed-customer').innerText(),/Sample customer.*Job #42/)
+  assert.match(await page.getByRole('link',{name:'Open ServiceM8 job 42'}).getAttribute('href'),/OpenJob\/sample-job$/)
+  assert.equal(await page.locator('.ai-feed-message').getAttribute('open'),null)
+  await page.getByText('Read message',{exact:true}).click()
+  assert.equal(await page.locator('.ai-feed-message .ai-feed-text').isVisible(),true)
+  await page.getByRole('button',{name:'Bookings 0',exact:true}).click()
+  await page.getByRole('button',{name:'Bookings 0',exact:true}).getAttribute('aria-pressed').then(v=>assert.equal(v,'true'))
+  assert.ok(await page.evaluate(()=>calls.some(c=>c.path.includes('type=booking'))))
+  await page.getByRole('searchbox',{name:'Search activity'}).fill('Sample customer')
+  await page.getByRole('button',{name:'Search',exact:true}).click()
+  await page.getByRole('status').filter({hasText:'activity record'}).waitFor()
+  assert.ok(await page.evaluate(()=>calls.some(c=>c.path.includes('q=Sample+customer'))))
+  for(const width of [320,390,1280]){
+   await page.setViewportSize({width,height:844})
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`activity fits ${width}px`)
+  }
+ }finally{await browser.close()}
+})
