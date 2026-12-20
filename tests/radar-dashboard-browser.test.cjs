@@ -6,7 +6,7 @@ const fixture=()=>{
  window.TK_READY_BUSINESS={id:'business-one',version:1};window.TK_CURRENT_SESSION={user:{id:'owner-one'}}
  window.calls=[];window.simulatedDelay=150;window.offline=false;window.mutationSuccess=false;window.toast=()=>{}
  const automations={global:{emergency_stop:false,shadow_mode:true},automations:[{key:'quote_generation',label:'Quote generation',enabled:true,mode:'draft',lastExecution:null,executions30d:1,successRate:100,autonomous_unlocked:false}]}
- const overview={current:{quotesGenerated:2,quotesApproved:1,jobsBooked:1,revenueBookedExGst:400},change:{},attention:{pendingApprovals:1,failures:0}}
+ const overview={current:{quotesGenerated:2,quotesApproved:1,quotesAccepted:1,jobsBooked:1,revenueBookedExGst:400},change:{},attention:{pendingApprovals:1,failures:0}}
  const approval={id:'one',kind:'email_draft',title:'Reply draft',status:'pending',created_at:'2026-12-15T09:00:00Z',payload:{to:'client@example.test',subject:'Your quote',bodyText:'Original draft'}}
  window.TK_SALES_PLATFORM={request:async(path,options={})=>{
   calls.push({path,method:options.method||'GET',at:performance.now()})

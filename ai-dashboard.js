@@ -256,7 +256,7 @@
       <div class="ai-toolbar ai-period"><label>Show <select id="ai-range">${[7,30,90,365].map(d => `<option value="${d}" ${d === state.range ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></label></div>
       <div class="ai-metrics ai-key-metrics">
         ${metric('Quotes prepared',c.quotesGenerated,ch.quotesGenerated)}
-        ${metric('Quotes approved',c.quotesApproved,ch.quotesApproved)}
+        ${metric('Quotes accepted',c.quotesAccepted,ch.quotesAccepted)}
         ${metric('Jobs booked',c.jobsBooked,ch.jobsBooked)}
         ${metric('Revenue booked',nzd(c.revenueBookedExGst),ch.revenueBookedExGst,'Excluding GST')}
       </div>

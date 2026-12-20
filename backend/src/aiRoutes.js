@@ -4,6 +4,7 @@
 // that session, never from the request. Only owners and managers may use it.
 // Writes go through the service-role client after policy checks.
 
+import { recordStats } from './ai/overviewStats.js'
 import { AUTOMATIONS, AUTOMATION_KEYS, MODES, DEFAULT_RULES, decide } from './ai/automationPolicy.js'
 import { resolveCostSettings, estimateJobCost, buildQuote, checkManualPrice } from './ai/quoteEngine.js'
 import { predictJob, priorModel, trainDuration, compareOutcome } from './ai/durationModel.js'
@@ -351,7 +352,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     const from = req.query.from ? Date.parse(req.query.from) : to - 30 * 86400000
     if (!(to > from) || to - from > 400 * 86400000) throw fail('Choose a date range of up to 400 days')
     const prevFrom = from - (to - from)
-    const acts = await pageAll(() => db.from('ai_activity_log').select('automation,stage,outcome,created_at,detail').eq('business_id', req.businessId).gte('created_at', new Date(prevFrom).toISOString()).lt('created_at', new Date(to).toISOString()))
+    const acts = await pageAll(() => db.from('ai_activity_log').select('automation,stage,outcome,created_at,detail,summary,job_id').eq('business_id', req.businessId).gte('created_at', new Date(prevFrom).toISOString()).lt('created_at', new Date(to).toISOString()))
     const preds = await pageAll(() => db.from('ml_predictions').select('model_kind,error_pct,error_minutes,prediction,actual,resolved_at').eq('business_id', req.businessId).not('resolved_at', 'is', null).gte('resolved_at', new Date(prevFrom).toISOString()).lt('resolved_at', new Date(to).toISOString()))
     // Attention describes work still outstanding, not failures in the activity
     // history. Handling an approval must clear it even when its old log remains.
@@ -361,15 +362,17 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     for (const result of attentionCounts) if (result.error) throw result.error
     const pending = attentionCounts[0].count ?? 0
     const unresolvedFailures = attentionCounts[1].count ?? 0
+    // The figures that matter come from the job records, so ServiceM8 quotes and bookings count too.
+    const lookback = new Date(prevFrom - 120 * 86400000).toISOString()
+    const radarJobIds = new Set((await pageAll(() => db.from('ai_activity_log').select('job_id').eq('business_id', req.businessId).not('job_id', 'is', null).gte('created_at', lookback)).catch(() => [])).map((r) => String(r.job_id)))
+    const jobRows = await pageAll(() => db.from('jobs').select('id,status,details,scheduled_date').eq('business_id', req.businessId).gte('created_at', lookback)).catch(() => [])
     const period = (lo, hi) => {
       const a = acts.filter((x) => { const t = Date.parse(x.created_at); return t >= lo && t < hi })
       const p = preds.filter((x) => { const t = Date.parse(x.resolved_at); return t >= lo && t < hi })
       const stage = (s, outcome = 'success') => a.filter((x) => x.stage === s && x.outcome === outcome)
       const sent = stage('email_sent')
       const resp = sent.map((x) => x.detail?.responseMinutes).filter(Number.isFinite)
-      const generated = stage('quote_generated').length
-      const accepted = stage('quote_accepted').length
-      const booked = stage('booking_created')
+      const records = recordStats(jobRows, a, radarJobIds, lo, hi)
       const dur = p.filter((x) => x.model_kind === 'duration' && Number.isFinite(Number(x.error_pct)))
       const price = p.filter((x) => x.model_kind === 'pricing' && Number.isFinite(Number(x.error_pct)))
       const margins = p.filter((x) => x.model_kind === 'pricing' && Number.isFinite(x.actual?.marginExGst) && Number.isFinite(x.prediction?.margin))
@@ -378,11 +381,8 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       return {
         emailsAnswered: sent.length,
         avgResponseMinutes: avg(resp),
-        jobsBooked: booked.length,
-        quotesGenerated: generated,
+        ...records,
         quotesApproved: a.filter((x) => x.automation === 'quote_generation' && ['approval_approved', 'approval_edited'].includes(x.stage)).length,
-        quoteConversionPct: generated ? Math.round((accepted / generated) * 1000) / 10 : null,
-        revenueBookedExGst: Math.round(booked.reduce((t, x) => t + (Number(x.detail?.valueExGst) || 0), 0)),
         adminHoursSavedEstimate: Math.round((savedMin / 60) * 10) / 10,
         durationMapePct: avg(dur.map((x) => Math.abs(Number(x.error_pct)))),
         durationSample: dur.length,

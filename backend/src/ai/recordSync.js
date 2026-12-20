@@ -43,15 +43,27 @@ export function planRecord(job, { now, mapped = false, declined = false, followU
   const events = []
   let quoteStatus = null
   const sm8 = d.serviceM8Status || null
-  const syncedAt = ms(d.serviceM8SyncedAt)
-  const when = okTime(syncedAt) ? syncedAt : now
+  const when = now
   const push = (h) => history.push({ automatic: true, by: 'radar', ...h })
 
   // The app does arithmetic on quoteSentAt: epoch ms, never an ISO string.
   if (typeof d.quoteSentAt === 'string' && okTime(Date.parse(d.quoteSentAt))) { d.quoteSentAt = Date.parse(d.quoteSentAt); events.push('quote_time_fixed') }
   if (mapped && d.followupsBy !== 'radar' && (OPEN_STAGES.has(job.status) || d.quoteSentAt)) { d.followupsBy = 'radar'; events.push('followups_by_radar') }
 
-  const won = WON_SM8.has(sm8) || WON_STAGES.has(job.status)
+  // First sight of a record: note where it stands and stamp nothing. ServiceM8 does not say when a
+  // job changed status, so only changes seen from here on are dated (within one sweep).
+  if (!('radarSeenSm8' in d)) {
+    d.radarSeenSm8 = sm8
+    const b0 = d.serviceM8Booking
+    d.radarBookingLogged = b0?.startAt ? (b0.activityUuid || b0.startAt) : null
+    events.push('baseline')
+    d.salesHistory = history
+    return { details: d, quoteStatus: null, events }
+  }
+  const changedStatus = sm8 !== d.radarSeenSm8
+  d.radarSeenSm8 = sm8
+  const won = WON_SM8.has(sm8) && changedStatus
+  if (changedStatus) events.push('status_seen')
   if (won) {
     if (!okTime(ms(d.wonAt))) {
       d.wonAt = when; d.clientResponded = true; d.nextFollowUpAt = null
@@ -63,7 +75,7 @@ export function planRecord(job, { now, mapped = false, declined = false, followU
       push({ at: when, to: 'won', label: 'Came back and accepted (reopened)' })
       events.push('reopened'); quoteStatus = 'accepted'
     }
-  } else if (sm8 === 'Unsuccessful' && !okTime(ms(d.wonAt)) && !okTime(ms(d.approvedAt)) && !d.lostAt) {
+  } else if (changedStatus && sm8 === 'Unsuccessful' && !okTime(ms(d.wonAt)) && !okTime(ms(d.approvedAt)) && !d.lostAt) {
     d.lostAt = when; d.lostReason = declined ? 'other' : 'no_response'; d.lostFromStage = d.quoteSentAt ? 'quoted' : (job.status === 'cancelled' ? 'quoted' : job.status)
     d.lostNote = declined ? 'Customer declined by email (Radar)' : 'Marked Unsuccessful in ServiceM8'
     d.nextFollowUpAt = null
@@ -90,7 +102,7 @@ export function planRecord(job, { now, mapped = false, declined = false, followU
     events.push('followups')
   }
   // Next follow-up date for the Follow-ups page, while the quote is still open.
-  if (!won && !d.lostAt && OPEN_STAGES.has(job.status) && okTime(ms(d.quoteSentAt)) && d.followupsBy === 'radar') {
+  if (!WON_SM8.has(sm8) && !WON_STAGES.has(job.status) && !d.lostAt && OPEN_STAGES.has(job.status) && okTime(ms(d.quoteSentAt)) && d.followupsBy === 'radar') {
     const done = Math.max(0, ...[...logged, ...fresh.map((f) => f.step)])
     const next = steps.find((s) => s.step > done && (s.body || s.days))
     const iso = next ? new Date(ms(d.quoteSentAt) + next.days * DAY).toISOString() : null
@@ -156,7 +168,7 @@ export function createRecordSync({ db, log = async () => {}, notify = null, now 
       if (plan.quoteStatus && job.quote_id) await db.from('quotes').update({ status: plan.quoteStatus }).eq('business_id', businessId).eq('id', job.quote_id)
       // Tell the owner about a new booking (not the backlog the first sweep finds).
       const b = plan.details.serviceM8Booking
-      if (notify && plan.events.includes('booked') && b?.startAt && Date.parse(b.startAt) > now() && now() - (Date.parse(plan.details.serviceM8SyncedAt) || 0) < 3 * 3600000) {
+      if (notify && plan.events.includes('booked') && b?.startAt && Date.parse(b.startAt) > now()) {
         const cust = job.customer_id ? (await db.from('customers').select('name,address').eq('id', job.customer_id).maybeSingle()).data : null
         const staff = (await db.from('ai_staff_profiles').select('staff_key,display_name').eq('business_id', businessId)).data || []
         const staffNames = (b.assignedStaffIds || []).map((k) => staff.find((x) => x.staff_key === k)?.display_name?.split(' ')[0]).filter(Boolean)
