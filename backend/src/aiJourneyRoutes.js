@@ -21,6 +21,7 @@ import { SERVICE_TOLERANCE_PCT, estimateUnknowns, quantityFor } from './ai/prope
 import { createValidation } from './ai/validation.js'
 import { leadFromJob, isNewLeadJob, verifyWebhookSecret } from './ai/leadIntake.js'
 import { applyQuoteChange } from './ai/quoteChanges.js'
+import { createActivityFeed } from './ai/activityFeed.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -596,6 +597,10 @@ export function installJourneyRoutes(app, h) {
 
   // ---------- quote follow-ups (quotes TurnKey emailed by API; ServiceM8's own automation skips them) ----------
   const followUpConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.quoteFollowUps || {}
+  // One timeline: Radar's actions, ServiceM8 job emails both ways and (where ServiceM8 allows) texts.
+  const activityFeed = createActivityFeed({ db, readList: h.readServiceM8List || null, now })
+  app.get(`${base}/activity/feed`, ...guard, route(async (req) => activityFeed.feed(req.businessId, { days: req.query.days, type: req.query.type || null, automation: req.query.automation || null, q: req.query.q || null, limit: req.query.limit })))
+
   const quoteFollowUps = h.readServiceM8List && h.salesPlatform?.request ? createQuoteFollowUps({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, settings: followUpConfig }) : null
   app.post(`${base}/quote-followups/scan`, ...guard, route(async (req) => {
     if (!quoteFollowUps) throw fail('ServiceM8 is not available on this server', 501)
