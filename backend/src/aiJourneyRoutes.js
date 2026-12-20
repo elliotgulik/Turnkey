@@ -73,7 +73,9 @@ export function installJourneyRoutes(app, h) {
     owner(req)
     const enabled = req.body?.enabled === true
     const r = await readinessFor(req.businessId)
-    if (enabled && !r.ready) throw fail(`Not ready: ${r.blockers.map((b) => b.label).join('; ')}`, 409)
+    // The 'live' item is what this call switches on, so it can't be a precondition for it.
+    const pre = r.blockers.filter((b) => b.key !== 'live')
+    if (enabled && pre.length) throw fail(`Not ready: ${pre.map((b) => b.label).join('; ')}`, 409)
     if (enabled && req.body?.confirm !== 'ACTIVATE') throw fail('Type ACTIVATE to confirm you have reviewed the settings and validation results')
     const { data, error } = await db.rpc('activate_ai_live_actions', { p_business: req.businessId, p_actor: req.userId, p_enabled: enabled, p_snapshot: enabled ? r.snapshot : null })
     if (error) throw error
