@@ -124,7 +124,7 @@ export function createLearning({ db, ai = null, readList = null, classifyLine = 
     const sent = journeys.map((j) => {
       const h = j.data?.handoff || {}
       const m = ['approved', 'quote'].map((k) => String(h[k]?.url || '').match(/\/OpenJob\/([0-9a-f-]{36})/i)).find(Boolean)
-      return m && j.data?.quote?.lines?.length ? { journeyId: j.id, jobUuid: m[1], lines: j.data.quote.lines, address: j.data?.facts?.property_address || '' } : null
+      return m && j.data?.quote?.lines?.length ? { journeyId: j.id, jobUuid: m[1], lines: j.data.quote.lines, discount: Number(j.data.quote.packageDiscountRate) || 0, address: j.data?.facts?.property_address || '' } : null
     }).filter(Boolean)
     const made = []
     for (const q of sent.slice(0, 40)) {
@@ -136,6 +136,8 @@ export function createLearning({ db, ai = null, readList = null, classifyLine = 
         if (m.length !== 1 || !(l.priceInclGst > 0)) continue
         const to = round2(m[0].incl), from = Number(l.priceInclGst)
         if (Math.abs(to - from) / from < 0.03) continue
+        // A ServiceM8 line showing the package discount (10% / 15%) is the same price, not a correction.
+        if ([q.discount, 0.1, 0.15].some((d) => d > 0 && Math.abs(to / from - (1 - d)) < 0.015)) continue
         const ref = `${q.jobUuid}:${l.service}:${Math.round(to)}`
         if ((await existing(businessId, 'quote_price', [ref])).size) continue
         const e = await explain('quote price', `${l.label || l.service} at ${q.address}: $${from} (basis: ${l.basis || 'measured'})`, `${m[0].name}: $${to}`, `Quantity ${l.quantity ?? '?'} ${l.unit || ''}`)
