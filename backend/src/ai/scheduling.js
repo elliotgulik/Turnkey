@@ -107,7 +107,7 @@ export async function findSlots(p) {
     if (solo) {
       const small = crewNeeded === 1 && Number(job.elapsedMin || 0) <= (solo.maxElapsedMin ?? rules.soloMaxElapsedMin)
       if (!small) { rejected.solo = (rejected.solo || 0) + 1; continue }
-      crews = (p.staff || []).filter((st) => (solo.staffKeys || []).includes(st.id) && job.services.every((svc) => !st.skills?.length || st.skills.includes(svc) || st.skills.includes('*')))
+      crews = (p.staff || []).filter((st) => (solo.staffKeys || []).includes(st.id) && !(st.unavailable || []).includes(date) && job.services.every((svc) => !st.skills?.length || st.skills.includes(svc) || st.skills.includes('*')))
         .map((st) => ({ ids: [st.id], names: [st.name] }))
     } else crews = candidateCrews(p.staff || [], job, crewNeeded, date)
     if (!crews.length) { rejected.crew++; continue }
