@@ -39,7 +39,8 @@ export function installJourneyRoutes(app, h) {
       globalControls(businessId), settingsMap(businessId),
       unwrap(db.from('email_accounts').select('id,email_address,status,user_id').eq('business_id', businessId).eq('provider', 'gmail')),
       h.salesPlatform?.connection ? h.salesPlatform.connection(businessId).catch(() => null) : null,
-      unwrap(db.from('ai_staff_profiles').select('staff_key', { count: 'exact', head: true }).eq('business_id', businessId).eq('active', true)),
+      // Rows, not a head-only count: unwrap returns data, which is null for a head request, so the check always read 0.
+      unwrap(db.from('ai_staff_profiles').select('staff_key').eq('business_id', businessId).eq('active', true)),
       deps.validation.latest(businessId),
     ])
     const services = validation?.report?.services || {}
