@@ -139,3 +139,25 @@ test('a conditional "if we go ahead" is not an acceptance', () => {
   assert.equal(c('Yes please, go ahead'), 'accept')
   assert.equal(c('Happy to go ahead, when can you come?'), 'accept')
 })
+
+test('redraftPending: an old "Done, I\'ve replied" item becomes a drafted email in place; hot leads are left for a call', async () => {
+  const items = [
+    { id: 'i1', status: 'pending', kind: 'customer_reply', title: 'Customer question to answer: #733 Dee', reason: 'x', created_at: '2026-12-16', payload: { approvalKind: 'customer_reply', from: 'dee@example.com', subject: 'Re: Quote #733', text: 'Does that include the back fence?', servicem8: { jobUuid: 'job-4', jobNumber: 733, emailUuid: 'e-q', kind: 'question' } } },
+    { id: 'i2', status: 'pending', kind: 'customer_reply', title: 'Hot lead: call #732', reason: 'x', created_at: '2026-12-16', payload: { from: 'cat@example.com', servicem8: { jobUuid: 'job-3', emailUuid: 'e-h', kind: 'hot_lead' } } },
+  ]
+  const updates = []
+  const db = { from: (t) => {
+    assert.equal(t, 'ai_approval_items')
+    const q = { select() { return q }, eq() { return q }, order() { return q }, limit() { return Promise.resolve({ data: items, error: null }) },
+      update(p) { const w = { eq: (c, v) => { if (c === 'id') updates.push({ id: v, p }); return w }, then: (r) => Promise.resolve({ error: null }).then(r) }; return w } }
+    return q
+  } }
+  const { createQuoteReplyHandler } = await import('./quoteReplies.js')
+  const h = createQuoteReplyHandler({ db, readList: async () => [{ first: 'Dee', email: 'dee@example.com' }], sm8Request: async () => ({ data: { uuid: 'job-4', generated_job_id: 733, company_uuid: 'c4', company_name: 'Dee Rao' } }), email: {}, gate: async () => ({}), enqueueApproval: async () => ({}), senderName: async () => 'Anton', log: async () => {}, now: () => Date.parse('2026-12-20T10:00:00Z'),
+    answerer: { answer: async () => ({ body: 'Hi Dee,\n\nYes, the back fence is included.\n\nCheers,\nAnton', needsHuman: false, model: 'claude-opus-5-5' }) } })
+  const out = await h.redraftPending('biz')
+  assert.equal(out.length, 1); assert.equal(updates.length, 1); assert.equal(updates[0].id, 'i1')
+  const p = updates[0].p
+  assert.equal(p.kind, 'email_draft'); assert.equal(p.payload.to, 'dee@example.com'); assert.match(p.payload.bodyText, /back fence is included/); assert.equal(p.payload.servicem8.jobUuid, 'job-4')
+  assert.match(p.title, /^Answer to #733 Dee$/)
+})
