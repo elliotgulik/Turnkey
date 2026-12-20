@@ -11,7 +11,7 @@
 // reply scanner answers those). Jobs ServiceM8 marked as sent (its automation runs) and
 // jobs no longer at Quote are left alone. At most one follow-up per job per sweep: the
 // latest step that is due. Wording comes from ServiceM8's automation, copied from the
-// job diaries; a step without wording (day 14 until Elliot supplies it) is skipped.
+// job diaries; a step without wording is skipped.
 // Every message passes the send gate: Draft mode parks it as an email draft approval.
 import { renderTemplate } from './templates.js'
 
@@ -32,8 +32,11 @@ Regards,
 
 Thank you,
 {{sender}}` }),
-  // ServiceM8's fourth message: its wording has not been seen yet, so it stays off until set in settings.
-  Object.freeze({ step: 4, days: 14, subject: '', body: '' }),
+  // Drafted by Radar on 21 Dec 2026 in the voice of steps 1-3 (no new offer or price); Elliot can replace it in settings.
+  Object.freeze({ step: 4, days: 14, subject: 'RE: Your Quote from NZ Nova Exterior (Ref #{{job_number}})', body: `Hi {{first_name}}, this is my last check-in about your quote. I'll leave it with you, but if you'd like to go ahead anytime, just reply here and I'll find you a booking date.
+
+Thanks again for considering Nova Exterior,
+{{sender}}` }),
 ])
 
 const DAY = 86400000

@@ -75,8 +75,11 @@ test('knowledge: the guide and terms are in every prompt; corrections become les
   assert.ok(knowledgeFacts(['gutter']).service_scope.gutter)
   assert.deepEqual(excerptChange('Hi Jo,\n\nGutters are $150.\n\nCheers', 'Hi Jo,\n\nGutters are $190.\n\nCheers'), { was: 'Hi Jo, Gutters are $150. Cheers', now: 'Hi Jo, Gutters are $190. Cheers' })
   const rows = [{ kind: 'email_draft', title: 'Answer to #622 Marissa', status: 'edited', payload: { bodyText: 'Gutters are $150.' }, edited_payload: { bodyText: 'Gutters are $190.' }, decision_note: 'Gutter clearing is never under $190 for a two storey', decided_at: '2026-12-16T01:00:00Z' }]
-  const db = { from: () => { const q = { select: () => q, eq: () => q, in: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: rows, error: null }) }; return q } }
-  const l = await createCorrections({ db }).lessons('biz')
+  const learned = [{ title: 'Answer to #700 Sam', before_text: 'House wash includes gutters inside', after_text: 'Outside of the gutters only', why: 'Gutter inside is a separate service', why_source: 'inferred', rule: 'A house wash never includes inside the gutters', created_at: '2026-12-21T00:00:00Z', source_ref: 'x' }]
+  const db = { from: (t) => { const q = { select: () => q, eq: () => q, in: () => q, not: () => q, order: () => q, limit: () => Promise.resolve({ data: t === 'ai_lessons' ? learned : rows, error: null }) }; return q } }
+  const all = await createCorrections({ db }).lessons('biz')
+  assert.equal(all.length, 2); assert.equal(all[0].rule, 'A house wash never includes inside the gutters'); assert.equal(all[0].why_from, 'inferred by Radar')
+  const l = all.slice(1)
   assert.equal(l.length, 1); assert.equal(l[0].what, 'edited'); assert.match(l[0].note, /never under \$190/); assert.match(l[0].now, /\$190/)
 })
 

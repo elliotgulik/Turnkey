@@ -84,7 +84,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
  * @param {() => number} [d.now]
  * @param {number} [d.lookbackDays]
  */
-export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null }) {
+export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null, applyQuoteChange = null, quotePdf = null }) {
   const sm8Wall = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` }
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
@@ -92,8 +92,17 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null }) {
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
-    if (d.action === 'execute' && !extra.quoteChange) {
-      const r = await email.send({ businessId, kind: 'quote_reply', to: m.to, subject: m.subject, bodyText: m.bodyText, jobUuid: m.jobUuid, jobNumber: m.jobNumber, idempotencyKey: `sm8reply:${m.emailUuid}` })
+    // A reply that changes the quote goes out on its own only when the change can be applied to the ServiceM8 job first.
+    if (d.action === 'execute' && (!extra.quoteChange || applyQuoteChange)) {
+      let attachments = [], files = []
+      if (extra.quoteChange) {
+        await applyQuoteChange(businessId, m.jobUuid, extra.quoteChange)
+        const pdf = quotePdf ? await quotePdf(businessId, m.jobUuid, m.jobNumber).catch(() => null) : null
+        if (pdf?.attachmentUuid) attachments = [pdf.attachmentUuid]
+        if (pdf?.bytes) files = [{ filename: pdf.filename, mimeType: 'application/pdf', contentBase64: Buffer.from(pdf.bytes).toString('base64') }]
+        await note(businessId, m.jobUuid, `Radar updated the quote after the customer's email: ${extra.quoteChange.summary || ''}`.trim())
+      }
+      const r = await email.send({ businessId, kind: 'quote_reply', to: m.to, subject: m.subject, bodyText: m.bodyText, jobUuid: m.jobUuid, jobNumber: m.jobNumber, attachments, files, idempotencyKey: `sm8reply:${m.emailUuid}` })
       // Sent through ServiceM8 it is already on the job diary; a Gmail send leaves its own copy there (the router) or gets one here.
       if (!['servicem8', 'servicem8_relay'].includes(r?.via) && !r?.diaryCopy) await note(businessId, m.jobUuid, `Radar replied to the customer's email (${m.kind}):\n\n${m.bodyText}`)
       return 'sent'
@@ -146,7 +155,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       }
       if (drafted?.body?.trim()) {
         const check = [drafted.needsHuman && (drafted.needsHumanReason || 'Claude was unsure'), esc.length && esc.join(', ')].filter(Boolean).join('; ')
-        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: 0.7, escalations: esc, priority: esc.length ? 'high' : null, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}${check ? ` (check: ${check})` : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, check: check || null, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
+        status = await reply(businessId, { ...base, subject, bodyText: drafted.body }, { category: 'general', confidence: drafted.needsHuman ? 0.5 : 0.9, escalations: esc, priority: esc.length ? 'high' : null, title: `Answer to ${who}${drafted.quoteChange ? ` + quote update to $${drafted.quoteChange.total.toFixed(2)}` : ''}${drafted.estimated && /\$\d/.test(drafted.body) ? ' (price estimated from the quote: check it)' : ''}${check ? ` (check: ${check})` : ''}`, extra: { customerText, draftedBy: drafted.model || 'claude', estimated: !!drafted.estimated, check: check || null, quoteChange: drafted.quoteChange || null, freeTimes: drafted.freeTimes?.length ? drafted.freeTimes : null, factsUsed: { quoted_lines: drafted.facts.quoted_lines, quote_total_incl_gst: drafted.facts.quote_total_incl_gst, add_on_prices_incl_gst: drafted.facts.add_on_prices_incl_gst, add_on_pricing_basis: drafted.facts.add_on_pricing_basis } } })
         return { kind: c.kind, action: `answered:${c.kind}`, status }
       }
       if (!injected) {

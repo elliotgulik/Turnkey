@@ -1,3 +1,4 @@
+import { planJob } from './jobPlan.js'
 // Deterministic slot finder and scorer for Nova Exterior bookings.
 // All constraint checks are code, not model output. Times are stored in UTC
 // and reasoned about in Pacific/Auckland, so NZST/NZDT changes are respected.
@@ -68,7 +69,9 @@ export const DEFAULT_SCHEDULING_RULES = Object.freeze({
   roofMinCrew: 2,                 // never roof work alone
   maxJobsPerDay: 4,               // Elliot, 20 Dec 2026: two van setups x two jobs each
   standardStarts: ['10:00', '13:30'], // Elliot, 20 Dec 2026: jobs start at 10am, with room for another in the afternoon
-  largeJobMin: 300,               // a job this long or longer may start at dayStart instead
+  largeJobMin: 300,
+  soloPeriods: [],                // [{ from:'YYYY-MM-DD', to:'YYYY-MM-DD', staffKeys:[...], maxElapsedMin }]
+  soloMaxElapsedMin: 180,         // a "smaller job" for someone working alone: one person, three hours or less               // a job this long or longer may start at dayStart instead
 })
 
 /**
@@ -86,7 +89,9 @@ export const DEFAULT_SCHEDULING_RULES = Object.freeze({
 export async function findSlots(p) {
   const rules = { ...DEFAULT_SCHEDULING_RULES, ...(p.rules || {}) }
   const job = p.job
-  const crewNeeded = Math.max(job.crew || 1, job.services.includes('roof_treatment') ? rules.roofMinCrew : 1)
+  // Crew size comes from the job plan (roof, storeys, size); an explicit crew can only raise it.
+  const plan = planJob({ services: job.services, storeys: job.storeys, elapsedMin: job.elapsedMin, commercial: job.commercial, costExGst: job.costExGst }, rules.jobPlan || {})
+  const crewNeeded = Math.max(job.crew || 1, plan.crew, job.services.includes('roof_treatment') ? rules.roofMinCrew : 1)
   const out = []
   const rejected = { weather: 0, crew: 0, capacity: 0 }
   for (let i = 0; i < (p.horizonDays || 14); i++) {
@@ -95,7 +100,16 @@ export async function findSlots(p) {
     if (p.preferences?.notBefore && date < p.preferences.notBefore) continue
     const wx = p.weather ? await p.weather(date) : { suitable: true, unknown: true }
     if (!wx.suitable) { rejected.weather++; continue }
-    const crews = candidateCrews(p.staff || [], job, crewNeeded, date)
+    // Solo period (Elliot, 21 Dec 2026: owners away 28 Dec-2 Jan, new staff work alone): only the named people,
+    // one at a time, on small one-person jobs.
+    const solo = (rules.soloPeriods || []).find((sp) => date >= sp.from && date <= sp.to)
+    let crews
+    if (solo) {
+      const small = crewNeeded === 1 && Number(job.elapsedMin || 0) <= (solo.maxElapsedMin ?? rules.soloMaxElapsedMin)
+      if (!small) { rejected.solo = (rejected.solo || 0) + 1; continue }
+      crews = (p.staff || []).filter((st) => (solo.staffKeys || []).includes(st.id) && !(st.unavailable || []).includes(date) && job.services.every((svc) => !st.skills?.length || st.skills.includes(svc) || st.skills.includes('*')))
+        .map((st) => ({ ids: [st.id], names: [st.name] }))
+    } else crews = candidateCrews(p.staff || [], job, crewNeeded, date)
     if (!crews.length) { rejected.crew++; continue }
     const dayStart = nzToUtc(date, rules.dayStart).getTime()
     const dayEnd = nzToUtc(date, rules.dayEnd).getTime()
@@ -125,7 +139,7 @@ export async function findSlots(p) {
     if (!best.has(key) || best.get(key).score < s.score) best.set(key, s)
   }
   const ranked = [...best.values()].sort((a, b) => b.score - a.score)
-  return { slots: ranked.slice(0, p.limit || 5), considered: out.length, rejected, crewNeeded }
+  return { slots: ranked.slice(0, p.limit || 5), considered: out.length, rejected, crewNeeded, plan }
 }
 
 function candidateCrews(staff, job, crewNeeded, date) {

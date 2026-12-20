@@ -10,6 +10,7 @@
 //  4. Any failure leaves the reservation 'failed' with the error, the customer is
 //     never told "confirmed", and the journey retries later.
 import { formatNz } from './scheduling.js'
+import { planJob, planNote } from './jobPlan.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
@@ -100,6 +101,11 @@ export function createBookingWriter({ db, sm8, now = () => Date.now(), setupBuff
       // Partial writes stay recorded as written; the rest fail and will be retried by the journey.
       await unwrap(db.from('ai_bookings').update({ status: 'failed', last_error: String(e.message).slice(0, 300) }).eq('business_id', p.businessId).in('id', ids).eq('status', 'reserved'))
       throw Object.assign(new Error('ServiceM8 booking write failed; it will be retried'), { code: 'SM8_WRITE_FAILED', cause: e })
+    }
+    // The crew's brief on the ServiceM8 job: people, gear and the estimated cost. Never blocks the booking.
+    if (p.job?.services?.length) {
+      const plan = planJob({ services: p.job.services, storeys: p.job.storeys, elapsedMin: p.job.elapsedMin, costExGst: p.job.costExGst })
+      await sm8.request(p.businessId, '/note.json', { method: 'POST', generation: sj.generation, body: { related_object: 'job', related_object_uuid: sj.uuid, note: planNote(plan) } }).catch(() => null)
     }
     // Mirror onto the TurnKey job so the calendar and crew app see it immediately.
     if (p.jobId) {

@@ -40,11 +40,48 @@ export const TERMS = Object.freeze([
 
 export const OFFERS = Object.freeze({ package_discount: '10% off when two services are booked together, 15% off three or more', public_liability: '$1M public liability insurance', reviews: 'five-star Google rating' })
 
+// How Elliot and Luca actually write to customers: read from ~60 replies they sent from
+// ServiceM8 between Oct and Dec 2026 (21 Dec 2026), not from templates. Phrasing patterns only.
+export const HOUSE_VOICE = Object.freeze([
+  'Short and plain. A confirmation is one or two lines ("Great, see you then." / "Perfect, we will see you then."). Only explain when they asked something.',
+  'Open with "Hi <first name>," (or "Hi," when there is no name). Easy-going acknowledgements: "No worries", "No problem at all", "Thanks for getting back to us".',
+  'Offer a concrete time and ask: "Our soonest slot is Saturday 19th at 10am. Would you like to book in for then?" or "How is Monday 7th at 10am for you? That is our soonest spot, but we have a few more if that doesn\'t work."',
+  'Explain the work the way a tradesperson would, in one or two sentences: "We do clean the exterior gutters in a house wash, but not the inside of them." / "If the roof has moss, mould or lichen we spray a treatment that kills it off; usually you want it done every year or so." / "We use a water filtration system that leaves windows spotless."',
+  'Suggest a related service only when it fits what they are booking, and say why: "doing the spider treatment on the same visit as the house wash works best".',
+  'When a customer is comparing quotes: it\'s smart to compare; similar reputable companies are usually within about $100 either way; check exactly what is included and their reviews.',
+  'When they are not ready: "No worries, let us know when you\'d like to book in." No pressure, no chasing in the same email.',
+  'A smiley or 👍 is fine occasionally, never more than one. No marketing words.',
+  'Problems after a job (complaint, damage, unhappy with the result, invoice disputes) are always answered by Elliot or Luca personally; never offer a discount or refund yourself.',
+])
+
+// Facts from the Company Brain (Claude Doc, owners' source of truth) that help answer customers. No prices.
+export const BRAIN_FACTS = Object.freeze([
+  'Nova Exterior Limited is an Auckland company owned by co-directors Elliot Gulik and Luca Anderson. Main phone 022 091 1825.',
+  'We carry $1M public liability insurance and have cleaned 300+ properties with a five-star Google rating.',
+  'We never wash cedar houses (the bleach stains bleed).',
+  'Roof treatment is sprayed from the ground where possible; the moss and lichen die off and the roof keeps improving over about 10 weeks. It needs a dry roof and 8 dry hours afterwards.',
+  'Roof pre-treat and powerwash is only for flat or safely accessible roofs.',
+  'Exterior windows use pure water through a water-fed pole: no streaks, no ladders. Inside windows are quoted separately.',
+  'Gutter cleaning: debris out by hand into green waste, then a flush test of gutters and downpipes.',
+  'Spider treatment is often done on the same visit as a house wash.',
+  'Driveways and paths: chemical pre-treatment, then a surface cleaner, edges with a turbo nozzle.',
+  'Solar panels: cleaned with a panel-safe solution, scrubbed and rinsed at low pressure; if there is lichen we recommend a roof treatment as well.',
+  'Commercial work (buildings, carparks, entranceways, high-reach windows) is quoted after a site visit.',
+  'House washes, spider and roof treatments depend on the weather; we check the hourly forecast and move the booking if it is unsuitable.',
+  'Jobs usually start at 10am; a second, smaller job can be in the afternoon. Weekends are closed in ServiceM8.',
+  'Customers do not have to be home; we ask them to be when we need access (a balcony, a locked gate). We use the property\'s outdoor tap.',
+  'Calls only between 8am and 7pm.',
+])
+
 /** The block the model sees in every customer-facing prompt. */
 export const KNOWLEDGE_BLOCK = `What our services cover (Service & Process Guide):
 ${Object.values(SERVICE_GUIDE).map((s) => `- ${s.name}: ${s.what} Process: ${s.process}`).join('\n')}
 Scope rules:
 ${Object.values(SCOPE_RULES).map((r) => `- ${r}`).join('\n')}
+About Nova Exterior (Company Brain):
+${BRAIN_FACTS.map((f) => `- ${f}`).join('\n')}
+How Elliot and Luca write (match this voice):
+${HOUSE_VOICE.map((f) => `- ${f}`).join('\n')}
 Terms and conditions (sent with every quote):
 ${TERMS.map((t) => `- ${t}`).join('\n')}`
 

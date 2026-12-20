@@ -44,6 +44,15 @@ export const DEFAULT_QUOTE_EMAIL = Object.freeze({
 })
 
 /** Adds, after the paragraph naming the address, a line asking the customer to confirm it (when the address was a best guess). */
+/** A quote priced from aerial measurements that are not certain says so, once, after the opening paragraph. */
+export const ESTIMATE_NOTE = "We've measured your property from aerial imagery, so this price is our best estimate. If anything looks different when we arrive, we'll talk it through with you before we start."
+export function withEstimateNote(text, on) {
+  if (!on || String(text).includes(ESTIMATE_NOTE)) return text
+  const parts = String(text).split('\n\n')
+  parts.splice(Math.min(2, parts.length), 0, ESTIMATE_NOTE)
+  return parts.join('\n\n')
+}
+
 export function withAddressCheck(text, address) {
   if (!address) return text
   const line = `We weren't sure this is the correct address, so the quote is for ${address}. Please confirm it's right, or reply with the correct address.`
@@ -216,7 +225,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const key = q.idempotencyKey || `sm8quote:${q.jobUuid}:${Number.isFinite(total) ? total.toFixed(2) : ''}`
     const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
     const docs = await quoteDocuments(businessId, cfg)
-    const text = withAddressCheck(q.bodyText || fill(cfg.bodyText, vars), q.confirmAddress ? vars.address : null)
+    const text = withEstimateNote(withAddressCheck(q.bodyText || fill(cfg.bodyText, vars), q.confirmAddress ? vars.address : null), q.estimateNote === true)
     // Flag the quote as sent before the email goes, as the Send Quote button does: ServiceM8 decides whether
     // to schedule its quote follow-ups when the email lands, and a flag set afterwards is too late for that.
     const wasSent = sentFlag(job)

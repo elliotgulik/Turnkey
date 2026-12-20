@@ -19,6 +19,7 @@ import { createTemplateComposer } from './templates.js'
 import { deterministicTriage } from './deterministicTriage.js'
 import { detectObjection } from './objections.js'
 import { createCorrections } from './corrections.js'
+import { createLearning, adjustRates } from './learning.js'
 import { createClarifications } from './clarifications.js'
 import { createQuoteWorkflow, runContext } from './quoteWorkflow.js'
 import { createTracedFetch, createRateLimiter } from './concurrency.js'
@@ -62,6 +63,7 @@ export function createJourneyDeps(o) {
   const assessor = createAssessor({ db, linz, vision, now, validation, outlines, geocoder })
   const cache = { ...createPropertyCache({ db, now }), key: propertyKey }
   const corrections = createCorrections({ db })
+  const learning = createLearning({ db })
   const streetView = o.streetView === undefined ? createStreetViewProvider({ fetchImpl }) : o.streetView
   const storeys = o.storeys || createStoreyAssessor({ streetView, vision: ai.enabled('imagery') ? ai : null, now })
   validation.assessor = assessor
@@ -203,13 +205,16 @@ export function createJourneyDeps(o) {
       const r = await recommend(p.businessId, { lines: measured.map(l => ({ service: l.service, quantity: l.quantity, unit: l.unit, sides: l.sides })), storeys: p.storeys, access: p.access, travelKm, ownerCrew: 1 })
       // Keep the owner's recent effort calibration. Each line's recommendation is
       // either that baseline, its unit-compatible rate card, or validated history.
-      const eq = effortQuote(effortRates(config?.pricing_config), { lines: measured, storeys: p.storeys, access: p.access,
+      // Owner price corrections nudge a service's rates once there are three or more (bounded ±15%).
+      const learnedFactors = await learning.factors(p.businessId).catch(() => ({}))
+      const eq = effortQuote(adjustRates(effortRates(config?.pricing_config), learnedFactors), { lines: measured, storeys: p.storeys, access: p.access,
         priceLine: l => {
           const e = r.historical.estimates[measured.indexOf(l)]
           return e?.estimateExGst > 0 ? { priceInclGst: e.estimateExGst * 1.15, basis: e.basis } : null
         } })
       if (eq.unpriced.length) return { ok: false, reason: `No unit-compatible price for ${eq.unpriced.join(', ')}` }
       const q = { ...r.quote, ...eq }
+      if (Object.keys(learnedFactors).length) q.learnedFactors = learnedFactors
       const unknownUncertainty = eq.lines.some(l => !Number.isFinite(l.uncertaintyPct))
       // Shared outline errors are correlated. Do not make several services look
       // more precise than their inputs; this is not a validated error interval.
@@ -223,6 +228,7 @@ export function createJourneyDeps(o) {
       // Flag the calibrated price for review instead of silently raising it or
       // claiming it meets the margin floor. Accepted customer prices stay saved.
       if (belowMinimum) escalations.push('below_minimum_margin')
+      if (Number.isFinite(operatingMargin) && operatingMargin < 0) escalations.push('below_cost')
       if (unknownUncertainty) escalations.push('uncertain_pricing')
       const unmeasured = p.lines.filter(l => l.quantity == null).map(l => l.service)
       return {
@@ -263,7 +269,9 @@ export function createJourneyDeps(o) {
         ...reserved.map((b) => ({ staffIds: [b.staff_key], startUtc: b.start_utc, endUtc: b.end_utc })),
       ]
       const wx = await weatherFor(p.businessId)
+      const cfgRow = await unwrap(db.from('businesses').select('pricing_config').eq('id', p.businessId).maybeSingle()).catch(() => null)
       const found = await findSlots({
+        rules: cfgRow?.pricing_config?.schedulingRules || {},
         job: p.job, staff: staffRows.map((s) => ({ id: s.staff_key, name: s.display_name, skills: s.skills, independent: s.independent, unavailable: s.unavailable_days })),
         existing, preferences: p.preferences, fromDate: p.fromDate || from, horizonDays: 14,
         weather: p.job.lat != null ? (date) => wx.forDate(p.job.lat, p.job.lng, date) : undefined,

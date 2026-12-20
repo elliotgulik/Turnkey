@@ -87,6 +87,13 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
     if (parsed.suburb) filter += ` AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')`
     let fc = await wfs(layers.addresses, { cql_filter: filter, count: '10' })
     if (!fc.features?.length && parsed.suburb) fc = await wfs(layers.addresses, { cql_filter: core, count: '10' })
+    // Misspelt street ("Matirangi" for "Matarangi"): same number in the same suburb, street within two letters.
+    let fuzzy = false
+    if (!fc.features?.length && parsed.suburb) {
+      const near = await wfs(layers.addresses, { cql_filter: `${F.number}=${Number(parsed.number)} AND (${F.suburb} ILIKE '${esc(parsed.suburb)}%' OR ${F.town} ILIKE '${esc(parsed.suburb)}%')`, count: '200' }).catch(() => ({ features: [] }))
+      const hits = closeStreets(parsed.road, (near.features || []).map((f) => f.properties[F.road] || f.properties.full_road_name || f.properties.road_name))
+      if (hits.size) { fc = { features: (near.features || []).filter((f) => hits.has(f.properties[F.road] || f.properties.full_road_name || f.properties.road_name)) }; fuzzy = true }
+    }
     // "184C" must not also match 184A/184B, and a bare "11" must not pull in 11A when 11 itself exists.
     let feats = fc.features || []
     if (parsed.unit && !unitField) { const u = new RegExp(`^(?:unit|flat)?\\s*${String(parsed.unit).replace(/[^0-9A-Za-z]/g, '')}\\s*[/-]`, 'i'); const hit = feats.filter((f) => u.test(String(f.properties.full_address || ''))); if (hit.length) feats = hit }
@@ -99,7 +106,7 @@ export function createLinz({ apiKey = process.env.LINZ_API_KEY, basemapsKey = pr
       suburb: f.properties.suburb_locality || null, city: f.properties.town_city || null,
       lng: f.geometry?.coordinates?.[0], lat: f.geometry?.coordinates?.[1], parcelId: f.properties.parcel_id ? String(f.properties.parcel_id) : null,
     }))
-    return { candidates, parsed }
+    return { candidates: fuzzy ? candidates.map((c) => ({ ...c, fuzzy: true })) : candidates, parsed, fuzzy }
   }
 
   /** Addresses on a street when no house number was given ("Royton Avenue", "Fredrica Crescent, Milldale"). */
@@ -306,3 +313,24 @@ export function tileXY(lat, lng, z) {
   return { x, y }
 }
 export function metresPerPixel(lat, z) { return 156543.03 * Math.cos(lat * Math.PI / 180) / 2 ** z }
+
+/** Levenshtein distance, small strings only. */
+export function editDistance(a, b) {
+  a = String(a).toLowerCase(); b = String(b).toLowerCase()
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)])
+  for (let j = 1; j <= b.length; j++) d[0][j] = j
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+  return d[a.length][b.length]
+}
+
+/** Street names close to what was typed: the name part within two edits, the type (Avenue/Road) ignored. */
+export function closeStreets(typed, names) {
+  const core = (n) => String(n || '').toLowerCase().replace(/\b(street|road|avenue|drive|place|crescent|terrace|highway|lane|close|way|grove|court|parade|rise|heights)\b/g, '').replace(/[^a-z]/g, '')
+  const t = core(typed)
+  const out = new Set()
+  if (t.length < 4) return out
+  const scored = [...new Set(names.filter(Boolean))].map((n) => [n, editDistance(t, core(n))]).filter(([, dist]) => dist <= 2)
+  const best = Math.min(...scored.map(([, dist]) => dist))
+  for (const [n, dist] of scored) if (dist === best) out.add(n)
+  return out
+}

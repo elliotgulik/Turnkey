@@ -18,11 +18,15 @@ export function createCorrections({ db, limit = 12 }) {
   /** Lessons for prompts: the owner's notes on edited and rejected drafts, newest first. */
   async function lessons(businessId) {
     if (!db) return []
-    const rows = await unwrap(db.from('ai_approval_items').select('kind,title,status,payload,edited_payload,decision_note,decided_at,created_at').eq('business_id', businessId).in('status', ['edited', 'rejected']).not('decision_note', 'is', null).order('created_at', { ascending: false }).limit(limit)).catch(() => [])
-    return rows.filter((r) => String(r.decision_note || '').trim()).map((r) => {
+    const rows = await unwrap(db.from('ai_approval_items').select('id,kind,title,status,payload,edited_payload,decision_note,decided_at,created_at').eq('business_id', businessId).in('status', ['edited', 'rejected']).not('decision_note', 'is', null).order('created_at', { ascending: false }).limit(limit)).catch(() => [])
+    // Lessons Radar has learned (ai_lessons): every correction with its reason, the owner's or inferred.
+    const learned = await unwrap(db.from('ai_lessons').select('title,before_text,after_text,why,why_source,rule,created_at,source_ref').eq('business_id', businessId).eq('active', true).order('created_at', { ascending: false }).limit(limit * 2)).catch(() => [])
+    const seen = new Set(learned.map((l) => l.source_ref))
+    const fromLearned = learned.map((l) => ({ when: String(l.created_at).slice(0, 10), draft: l.title, what: 'corrected', ...(l.rule ? { rule: l.rule } : {}), ...(l.why ? { note: l.why, why_from: l.why_source === 'owner' ? 'owner' : 'inferred by Radar' } : {}), was: String(l.before_text || '').slice(0, 220), now: String(l.after_text || '').slice(0, 220) }))
+    return [...fromLearned, ...rows.filter((r) => String(r.decision_note || '').trim() && !seen.has(r.id)).map((r) => {
       const change = r.status === 'edited' ? excerptChange(r.payload?.bodyText, r.edited_payload?.bodyText) : null
       return { when: (r.decided_at || r.created_at || '').slice(0, 10), draft: r.title, what: r.status === 'edited' ? 'edited' : 'rejected', note: String(r.decision_note).slice(0, 300), ...(change ? { was: change.was, now: change.now } : {}) }
-    })
+    })].slice(0, limit * 2)
   }
   return { lessons }
 }

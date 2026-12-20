@@ -106,7 +106,7 @@ export function createActivityFeed({ db, readList = null, now = () => Date.now()
     if (automation) radarQ = radarQ.eq('automation', automation)
     const radarRes = await radarQ
     if (radarRes.error) throw radarRes.error
-    const radar = (radarRes.data || []).filter((a) => !['settings_changed', 'settings', 'model_trained', 'training_skipped', 'data_imported', 'validation_run', 'historical_validation', 'storey_evaluation', 'tracking_setting', 'template_edited', 'load', 'verify'].includes(a.stage))
+    const radar = (radarRes.data || []).filter((a) => !['settings_changed', 'settings', 'model_trained', 'training_skipped', 'data_imported', 'validation_run', 'historical_validation', 'storey_evaluation', 'tracking_setting', 'template_edited', 'load', 'verify', 'email_recap', 'leads_progressed'].includes(a.stage))
 
     let emails = [], texts = [], jobs = new Map()
     if (readList && !automation) {

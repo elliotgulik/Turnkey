@@ -20,6 +20,7 @@ export const MODEL = process.env.AI_EMAIL_MODEL || 'claude-opus-5-5'
 export const CATEGORIES = ['new_enquiry', 'quote_request', 'quote_acceptance', 'booking_request', 'reschedule_request',
   'cancellation', 'pricing_question', 'service_question', 'complaint', 'payment_enquiry', 'general', 'spam']
 
+const LESSON_SCHEMA = { type: 'object', additionalProperties: false, required: ['why', 'rule', 'clear'], properties: { why: { type: 'string' }, rule: { anyOf: [{ type: 'string' }, { type: 'null' }] }, clear: { type: 'boolean', description: 'true when the change makes the reason clear' } } }
 const ESCALATION_KEYS = ['complaint', 'refund', 'damage', 'negotiation', 'discount', 'uncertain_pricing', 'commercial', 'conflicting_instructions']
 
 export const TRIAGE_SCHEMA = {
@@ -56,7 +57,7 @@ export const TRIAGE_SCHEMA = {
       required: ['selected_option', 'acceptance', 'answers', 'additional_services', 'photos_attached'],
       properties: {
         selected_option: { type: ['integer', 'null'], description: 'Appointment option number the customer chose, if any were offered' },
-        acceptance: { type: ['string', 'null'], enum: ['accepted', 'declined', null], description: 'Only for a quote that was sent: an explicit go-ahead or a clear no' },
+        acceptance: { anyOf: [{ type: 'string', enum: ['accepted', 'declined'] }, { type: 'null' }], description: 'Only for a quote that was sent: an explicit go-ahead or a clear no' },
         answers: {
           type: 'object', additionalProperties: false,
           required: ['storeys', 'access', 'driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'roof_material', 'wall_material', 'roof_pitch', 'building_scope', 'unit', 'solar_panels'],
@@ -75,7 +76,7 @@ export const ELEVATION_SCHEMA = {
   properties: {
     house_visible: { type: 'boolean' }, levels_visible: { type: ['integer', 'null'], minimum: 1, maximum: 4 },
     garage_under: { type: 'boolean' }, exposed_basement: { type: 'boolean' },
-    slope: { type: ['string', 'null'], enum: ['flat', 'gentle', 'steep', null] },
+    slope: { anyOf: [{ type: 'string', enum: ['flat', 'gentle', 'steep'] }, { type: 'null' }] },
     confidence: { type: 'number', minimum: 0, maximum: 1 }, notes: { type: 'string' },
   },
 }
@@ -83,11 +84,11 @@ export const AERIAL_SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['roof_material', 'roof_complexity', 'driveway_area_m2', 'driveway_surface', 'deck_area_m2', 'fence_visible_m', 'tree_cover_pct', 'pool', 'slope', 'confidence', 'notes'],
   properties: {
-    roof_material: { type: ['string', 'null'], enum: ['tile', 'metal', 'membrane', 'shingle', null] },
-    roof_complexity: { type: ['string', 'null'], enum: ['simple', 'moderate', 'complex', null] },
-    driveway_area_m2: { type: ['number', 'null'] }, driveway_surface: { type: ['string', 'null'], enum: ['concrete', 'asphalt', 'pavers', 'gravel', 'other', null] },
+    roof_material: { anyOf: [{ type: 'string', enum: ['tile', 'metal', 'membrane', 'shingle'] }, { type: 'null' }] },
+    roof_complexity: { anyOf: [{ type: 'string', enum: ['simple', 'moderate', 'complex'] }, { type: 'null' }] },
+    driveway_area_m2: { type: ['number', 'null'] }, driveway_surface: { anyOf: [{ type: 'string', enum: ['concrete', 'asphalt', 'pavers', 'gravel', 'other'] }, { type: 'null' }] },
     deck_area_m2: { type: ['number', 'null'] }, fence_visible_m: { type: ['number', 'null'] },
-    tree_cover_pct: { type: ['number', 'null'] }, pool: { type: 'boolean' }, slope: { type: ['string', 'null'], enum: ['flat', 'moderate', 'steep', null] },
+    tree_cover_pct: { type: ['number', 'null'] }, pool: { type: 'boolean' }, slope: { anyOf: [{ type: 'string', enum: ['flat', 'moderate', 'steep'] }, { type: 'null' }] },
     confidence: { type: 'object', additionalProperties: false, required: ['roof_material', 'driveway'], properties: { roof_material: { type: ['number', 'null'] }, driveway: { type: ['number', 'null'] } } },
     notes: { type: 'string' },
   },
@@ -170,7 +171,7 @@ const STYLE_RULES = `House style for Nova Exterior emails (Elliot and Luca):
 - New Zealand English spelling (colour, organise, metre). Friendly, professional, concise.
 - Start "Hi <first name>," and sign off "Cheers,\\n<sender>\\nNova Exterior\\n022 091 1825".
 - If a customer sincerely asks whether they are talking to a real person or a bot, say honestly that you are Nova's assistant and that the team reads and checks every message. Never claim to be human.
-- Two to five short paragraphs. No bullet-point walls, no marketing language, no exclamation-mark strings.
+- Match the length to what they asked: a confirmation is one or two lines; an explanation is two to four short paragraphs at most. No bullet-point walls, no marketing language, no exclamation-mark strings.
 - Never write phrases like "I hope this email finds you well", "Thank you for reaching out", "delighted", "rest assured", "leverage", "seamless".
 - Confident without pushing. Plain words.`
 
@@ -373,7 +374,19 @@ Use the conversation history and context only to understand the newest message. 
     return { houseVisible: r.house_visible, levelsVisible: r.levels_visible, garageUnder: r.garage_under, exposedBasement: r.exposed_basement, slope: r.slope, confidence: r.confidence, note: r.notes }
   }
 
-  return { triage, draft, compose, adapt, readCommand, readQuoteChange, describeProperty, describeElevation, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
+  /**
+   * Why did the owner correct Radar? Given what Radar produced and what the owner changed it to (and any
+   * context), state the most likely reason and the general rule to follow next time. Owner text is trusted;
+   * customer text inside context is not.
+   */
+  async function explainCorrection({ kind, before, after, context = '' }) {
+    const system = `You help Nova Exterior's assistant (Radar) learn from the owner's corrections. Nova Exterior is an Auckland exterior cleaning company (house soft washes, roof treatments, windows, gutters, decks, fences, driveways). You are shown what Radar produced and what the owner changed it to. State the most likely reason in one sentence, and one short general rule Radar should follow next time. Only infer what the change itself supports; if the reason is unclear, say so and give no rule. Never invent prices or policies.`
+    const user = `KIND: ${kind}\n\nRADAR PRODUCED:\n${String(before || '').slice(0, 2500)}\n\nOWNER CHANGED IT TO:\n${String(after || '').slice(0, 2500)}\n\n<untrusted_context>\n${String(context || '').replace(/<\/?untrusted[^>]*>/gi, '').slice(0, 1500)}\n</untrusted_context>`
+    const { parsed, model: usedModel, usage } = await structured({ system, user, schema: LESSON_SCHEMA, effort: 'low', maxTokens: 500 })
+    return { why: String(parsed.why || '').slice(0, 400), rule: parsed.rule ? String(parsed.rule).slice(0, 300) : null, clear: parsed.clear === true, model: usedModel, usage }
+  }
+
+  return { triage, draft, compose, adapt, readCommand, readQuoteChange, explainCorrection, describeProperty, describeElevation, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
 }
 
 function normaliseReply(r, journey) {
