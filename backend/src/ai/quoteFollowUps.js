@@ -115,6 +115,9 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
   }
 
   const key = (jobUuid, step) => `quote_followup:${jobUuid}:${step}`
+  // Jobs ServiceM8 follows up itself, or that left Quote, stay that way: skip re-reading them for a while.
+  const settled = new Map()
+  const SETTLED_MS = 12 * 3600000
 
   /** Drafts for earlier steps of this job that nobody sent: a later step replaces them. */
   async function expireEarlier(businessId, jobUuid, step) {
@@ -151,13 +154,16 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       if (!step) { r.outcome = 'not_due'; return }
       r.step = step.step
       if (await alreadyDone(businessId, q.jobUuid, step.step)) { r.outcome = 'done'; return }
+      const known = settled.get(q.jobUuid)
+      if (known && known.until > t) { r.outcome = known.outcome; r.jobNumber = known.jobNumber; return }
       let job
       try { job = (await sm8Request(businessId, `/job/${q.jobUuid}.json`)).data } catch { r.outcome = 'job_unreadable'; return }
       r.jobNumber = job?.generated_job_id
       if (!job?.uuid || String(job.active) === '0') { r.outcome = 'job_inactive'; return }
-      if (job.status !== 'Quote') { r.outcome = `status_${String(job.status || 'unknown').toLowerCase().replace(/\s+/g, '_')}`; return }
+      const settle = (outcome) => { r.outcome = outcome; settled.set(q.jobUuid, { outcome, jobNumber: r.jobNumber, until: t + SETTLED_MS }) }
+      if (job.status !== 'Quote') return settle(`status_${String(job.status || 'unknown').toLowerCase().replace(/\s+/g, '_')}`)
       // ServiceM8 counts this quote as sent, so its own follow-ups run: never double up.
-      if (stampSet(job)) { r.outcome = 'servicem8_automation'; return }
+      if (stampSet(job)) return settle('servicem8_automation')
       const contact = await contactFor(businessId, q.jobUuid)
       if (!contact?.email) { r.outcome = 'no_email'; return }
       const sender = await senderName(businessId)
