@@ -58,3 +58,10 @@ test('the sweep writes from the record as it is now, not the minutes-old bulk re
   assert.equal(writes[0].details.note, 'edited by staff meanwhile')
   assert.equal(writes[0].details.radarSeenSm8, 'Quote')
 })
+
+test('entries from the 20 Dec backdating run are removed, genuine later ones kept', () => {
+  const bad = { by: 'radar', automatic: true, to: 'scheduled', label: 'Booked for 2026-05-24', at: Date.parse('2026-12-20T12:26:59Z') }
+  const good = { by: 'radar', automatic: true, to: 'scheduled', label: 'Booked for 2027-01-04', at: Date.parse('2026-12-21T01:00:00Z') }
+  const p = planRecord({ status: 'cancelled', details: { radarSeenSm8: 'Unsuccessful', serviceM8Status: 'Unsuccessful', lostAt: Date.parse('2026-11-02T06:27:49Z'), lostNote: 'Marked Unsuccessful in ServiceM8', lostReason: 'no_response', salesHistory: [bad, good] } }, { now: NOW })
+  assert.deepEqual(p.events, ['incident_cleaned']); assert.deepEqual(p.details.salesHistory, [good]); assert.equal(p.details.lostAt, undefined)
+})
