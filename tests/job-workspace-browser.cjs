@@ -146,6 +146,13 @@ const { chromium } = require('playwright'),
     await page.check('#view-worklog [name="assetId"][value="asset-1"]');
     await page.fill('#view-worklog [name="travelMinutes"]', '45');
     assert.match(await page.locator('#view-worklog [data-work="runtime"]').innerText(), /7\.3 hours/);
+    await page.fill('#view-worklog [name="notes"]','Keep this shift draft');
+    await page.evaluate(()=>window.TK_JOB_WORK.openWorkLogPage());
+    assert.equal(await page.locator('#view-worklog [name="notes"]').inputValue(),'Keep this shift draft');
+    assert.equal(await page.locator('#view-worklog [name="travelMinutes"]').inputValue(),'45');
+    assert.equal(await page.locator('#view-worklog [name="jobId"]').inputValue(),'job-1');
+    assert.equal(await page.locator('#view-worklog [name="assetId"][value="asset-1"]').isChecked(),true);
+
     await page.locator('#view-worklog [data-work="submit"]').click();
     await page.waitForFunction(() => window.fixture.calls.some(c => c.path.startsWith('/logs') && c.options?.method === 'POST' && JSON.parse(c.options.body).travelMinutes === 45));
     const workBody = await page.evaluate(() => JSON.parse(fixture.calls.find(c => c.path.startsWith('/logs') && c.options?.method === 'POST' && JSON.parse(c.options.body).travelMinutes === 45).options.body));

@@ -363,3 +363,87 @@
 .ai-feed-quote,.ai-feed-booking{border-color:var(--tk-signal);color:var(--tk-signal-deep)}
 .ai-feed-text{margin-top:2px;white-space:pre-line;overflow-wrap:anywhere}
 @media (max-width:640px){.ai-feed-row{flex-wrap:wrap}.ai-feed-time{flex-basis:100%}}
+
+/* Radar workspace: quiet chrome, clear records and one place for each task. */
+.ai-page{font-size:15px;line-height:1.5}
+.ai-page h3,.ai-page h4{color:var(--tk-ink)}
+.ai-section-head{padding-bottom:16px;border-bottom:1px solid var(--tk-rule)}
+.ai-section-head p{max-width:65ch}
+.ai-navigation{flex-wrap:wrap;gap:0 20px}
+.ai-tabs{flex-wrap:wrap;gap:20px}
+.ai-freshness{margin-left:auto}
+.ai-prompt{padding:16px 18px}
+.ai-prompt-label{font-size:14px;margin-bottom:8px}
+.ai-prompt-row{gap:8px}
+.ai-prompt-row input,.ai-feed-search input{box-sizing:border-box;min-height:44px;padding:10px 12px;font:inherit;background:var(--tk-surface);color:var(--tk-ink);border:1px solid var(--tk-line);border-radius:6px}
+.ai-prompt-row input::placeholder,.ai-feed-search input::placeholder{color:var(--tk-muted);opacity:1}
+.ai-page .btn{line-height:1.4;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.ai-row-main p{max-width:70ch}
+.ai-row-title{margin:0 0 6px;font-size:15px;font-weight:600;line-height:1.5}
+.ai-job-facts{display:grid;grid-template-columns:minmax(180px,2fr) minmax(150px,1fr);gap:16px 24px;margin:14px 0}
+.ai-job-facts>div{min-width:0}
+.ai-job-facts dt{font-size:12px;color:var(--tk-muted);margin-bottom:4px}
+.ai-job-facts dd{margin:0;font-size:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.ai-journey-status{display:inline-block;font-size:13px;color:var(--tk-signal-deep);font-weight:500}
+.ai-approval-preview{padding-top:12px;border-top:1px solid var(--tk-rule)}
+.ai-preview-lines{padding:12px 0;border-top:1px solid var(--tk-rule);border-bottom:1px solid var(--tk-rule)}
+.ai-preview-lines dt{line-height:1.5}
+.ai-preview-lines dt .ai-muted{font-size:12px}
+.ai-feed-toolbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;padding:18px;background:var(--tk-surface);border:1px solid var(--tk-line);border-radius:10px;align-items:center}
+.ai-feed-chips{grid-column:1/-1;gap:6px}
+.ai-feed-chip{min-height:44px;padding:9px 12px;border-color:transparent;border-radius:6px;font-size:13px}
+.ai-feed-chip:hover{background:var(--tk-ground)}
+.ai-feed-chip[aria-pressed=true]{border-color:var(--tk-line);background:var(--tk-ground)}
+.ai-feed-search{grid-column:1;grid-row:2;min-width:0;width:100%;max-width:580px;margin:0}
+.ai-feed-toolbar>label{grid-column:2;grid-row:2}
+.ai-feed-toolbar>#ai-act-clear{grid-column:1/-1;justify-self:start;white-space:normal}
+.ai-feed-caption{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin:16px 0 24px;font-size:13px;color:var(--tk-muted)}
+.ai-feed-caption p{margin:0;max-width:60ch}
+.ai-feed-caption p:first-child{color:var(--tk-ink);flex-shrink:0}
+.ai-feed-coverage{font-size:13px;margin:0 0 20px;color:var(--tk-muted)}
+.ai-feed-coverage summary{min-height:44px;cursor:pointer;align-content:center}
+.ai-feed-day{font-size:15px!important;margin:24px 0 10px!important}
+.ai-feed-row{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:20px;align-items:start;padding:20px}
+.ai-feed-row .ai-row-controls{max-width:none;width:auto}
+.ai-feed-time{font-size:12px;padding-top:3px;white-space:nowrap}
+.ai-feed-meta{margin-bottom:7px;gap:10px;font-size:12px}
+.ai-feed-kind{padding:0;border:0;color:var(--tk-muted);font-weight:500}
+.ai-feed-customer{font-size:14px;margin:6px 0 2px}
+.ai-feed-customer span{margin-left:8px;font-size:12px}
+.ai-feed-address{font-size:13px;margin:0;color:var(--tk-muted)}
+.ai-feed-text{margin:8px 0 0;font-size:14px;line-height:1.6}
+.ai-feed-by{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--tk-muted);margin:10px 0 0;overflow-wrap:anywhere}
+.ai-feed-by span{border-left:1px solid var(--tk-line);padding-left:14px}
+.ai-feed-message{margin-top:8px;font-size:13px}
+.ai-feed-message summary{min-height:44px;align-content:center;cursor:pointer;text-decoration:underline;text-underline-offset:3px;color:var(--tk-signal-deep)}
+@media(max-width:900px){
+ .ai-job-facts{grid-template-columns:minmax(0,1fr)}
+ .ai-feed-toolbar{grid-template-columns:minmax(0,1fr)}
+ .ai-feed-toolbar>label{grid-column:1;grid-row:2;justify-self:start}
+ .ai-feed-search{grid-column:1;grid-row:3;max-width:none}
+ .ai-feed-caption{flex-direction:column;gap:6px}
+}
+@media(max-width:760px){
+ .ai-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px;flex-wrap:nowrap;width:100%}
+ .ai-tabs>button,.ai-more>summary{min-height:44px;font-size:13px}
+ .ai-more-current>summary{font-size:0}.ai-more-current>summary::before{font-size:13px}
+ .ai-navigation{gap:0}.ai-freshness{margin-left:0;width:100%}
+ .ai-section-head{padding-bottom:12px}
+ .ai-prompt{padding:14px}
+ .ai-prompt-row input,.ai-feed-search input{font-size:16px}
+ .ai-job-facts{grid-template-columns:minmax(0,1fr);gap:12px;margin:12px 0}
+ .ai-row-controls .btn{flex:1}
+ .ai-feed-toolbar{padding:12px;gap:12px}
+ .ai-feed-chips{display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-bottom:6px}
+ .ai-feed-chip{flex-shrink:0}
+ .ai-feed-search{min-width:0}
+ .ai-feed-toolbar>label{width:100%}
+ .ai-feed-toolbar>label select{flex:1;min-width:0}
+ .ai-feed-caption{margin-bottom:16px;font-size:12px}
+ .ai-feed-row{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:16px}
+ .ai-feed-time{grid-column:1/-1}
+ .ai-feed-row .ai-row-main{grid-column:1/-1}
+ .ai-feed-row .ai-row-controls{grid-column:1/-1;justify-content:flex-start;margin-top:4px;width:100%}
+ .ai-feed-row .ai-row-controls .btn{flex:0 1 auto;min-width:120px}
+ .ai-feed-meta{gap:8px}.ai-feed-day{margin-top:20px!important}
+}

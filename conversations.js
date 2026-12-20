@@ -433,7 +433,7 @@
           const {data,error}=validCached?{data:{session:cached},error:null}:await context.client.auth.getSession();
           if(error||!data?.session||data.session.user.id!==context.userId||!sameContext())throw Error('Please sign in again.');
           const response = await fetchImpl(context.backendUrl.replace(/\/$/, '') + path, {
-            ...options, credentials: 'omit', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.session.access_token }
+            ...options, credentials: 'omit', signal:options.signal||(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(30000):undefined), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + data.session.access_token }
           });
           const result = await response.json();
           if (!sameContext()) throw Error('Your session changed. Reopen Conversations.');

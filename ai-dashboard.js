@@ -76,7 +76,7 @@
         <div class="ai-banner" id="ai-banner" hidden></div>
         <form class="ai-prompt" id="ai-prompt" autocomplete="off">
           <label class="ai-prompt-label" for="ai-prompt-text">Ask Radar</label>
-          <div class="ai-prompt-row"><input id="ai-prompt-text" type="text" maxlength="300" placeholder="e.g. see if the Thursday bookings can move to Friday · weather this week · follow ups · review requests · payment reminders"><button class="btn btn-primary" type="submit">Go</button><button class="btn ghost" type="button" id="ai-prompt-help" aria-label="What can I ask?">?</button></div>
+          <div class="ai-prompt-row"><input id="ai-prompt-text" type="text" maxlength="300" placeholder="Ask about bookings, weather or follow-ups"><button class="btn btn-primary" type="submit">Go</button><button class="btn ghost" type="button" id="ai-prompt-help" aria-label="What can I ask?">?</button></div>
           <div class="ai-prompt-result" id="ai-prompt-result" hidden></div>
         </form>
         <div class="ai-navigation"><nav class="ai-tabs" role="tablist" aria-label="Radar workspace">${['overview','journeys','approvals','activity','quote'].map(tabButton).join('')}
@@ -133,7 +133,7 @@
       b.setAttribute('aria-selected', String(b.dataset.aiTab === tab))
       b.tabIndex = b.dataset.aiTab === tab || ['ml','jobtime','activation','operations'].includes(b.dataset.aiTab) ? 0 : -1
     })
-    const secondary = ['ml','activation','operations'].includes(tab)
+    const secondary = ['ml','jobtime','activation','operations'].includes(tab)
     el().querySelector('#ai-more-label').textContent = secondary ? TAB_INFO[tab][0] : 'More'
     el().querySelector('.ai-more').classList.toggle('ai-more-current', secondary)
     el().querySelector('#ai-section-title').textContent = TAB_INFO[tab][0]
@@ -175,7 +175,7 @@
         // Preserve the detached panel's listeners and field values on tab changes.
         draft.id = panel.node.id; draft.setAttribute('role','tabpanel'); draft.setAttribute('aria-labelledby','ai-tab-' + tab)
         draft.addEventListener('input', event => {
-          if (!['ai-range','ai-ap-status','ai-j-filter','ai-act-filter'].includes(event.target.id)) {
+          if (!['ai-range','ai-ap-status','ai-j-filter','ai-act-filter','ai-act-days','ai-act-q'].includes(event.target.id)) {
             panel.dirty = true
             if(state.tab === tab) freshness('Unsaved changes kept')
           }
@@ -473,7 +473,12 @@ ${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now
     return `<article class="ai-row">
       <div class="ai-row-main">
         <div class="ai-row-title">${esc(who)} <span class="ai-muted">${esc(j.address || '')}</span></div>
-        <div class="ai-muted">${esc(STATE_LABEL[j.state] || j.state)}${j.requested.length ? `, ${esc(j.requested.map((s) => SERVICES.find((x) => x[0] === s)?.[1] || s).join(', '))}` : ''}${j.quoteTotalInclGst != null ? `, quoted ${nzd(j.quoteTotalInclGst)}${unc}` : ''}${j.booking ? `, booked ${esc(j.booking)}` : ''}</div>
+        <div class="ai-journey-status">${esc(STATE_LABEL[j.state] || j.state)}</div>
+        <dl class="ai-job-facts">
+          <div><dt>Services</dt><dd>${esc((j.requested || []).map((s) => SERVICES.find((x) => x[0] === s)?.[1] || s).join(', ') || 'Not confirmed yet')}</dd></div>
+          <div><dt>Quote including GST</dt><dd>${j.quoteTotalInclGst != null ? `${nzd(j.quoteTotalInclGst)}${unc}` : 'Not prepared yet'}</dd></div>
+          ${j.booking ? `<div><dt>Booking</dt><dd>${esc(j.booking)}</dd></div>` : ''}
+        </dl>
         ${waiting ? `<div class="ai-muted">${esc(waiting)}</div>` : ''}
         ${j.state === 'escalated' && j.blockedReason ? `<div class="ai-reason">Why it needs you: ${esc(j.blockedReason)}</div>` : ''}
         <div class="ai-muted">Started ${when(j.createdAt)}, updated ${when(j.updatedAt)}</div>
@@ -689,18 +694,19 @@ ${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now
     const time = (iso) => new Date(iso).toLocaleTimeString('en-NZ', { timeZone: 'Pacific/Auckland', hour: 'numeric', minute: '2-digit' })
     const groups = []
     for (const it of items) { const d = day(it.at); if (!groups.length || groups[groups.length - 1][0] !== d) groups.push([d, []]); groups[groups.length - 1][1].push(it) }
-    const who = (it) => it.direction === 'inbound' ? `From ${it.actor}` : it.actor === 'Radar' ? 'Radar' : esc(it.actor)
-    const jobBit = (j) => j && (j.customer || j.number) ? `${j.customer ? esc(j.customer) : ''}${j.number ? ` · #${esc(j.number)}` : ''}${j.address ? ` · ${esc(j.address)}` : ''}` : ''
-    const row = (it) => `<div class="ai-row ai-feed-row" data-kind="${esc(it.type)}">
-        <div class="ai-feed-time">${esc(time(it.at))}</div>
+    const who = (it) => esc(it.direction === 'inbound' ? `From ${it.actor || 'Customer'}` : it.actor || 'Team')
+    const row = (it) => `<article class="ai-row ai-feed-row" data-kind="${esc(it.type)}">
+        <time class="ai-feed-time" datetime="${esc(it.at)}">${esc(time(it.at))}</time>
         <div class="ai-row-main">
-          <div class="ai-feed-meta"><span class="ai-feed-kind ai-feed-${esc(it.type)}">${esc(FEED_ONE[it.type] || it.type)}</span>${it.direction ? `<span class="ai-muted">${it.direction === 'inbound' ? 'received' : 'sent'}</span>` : ''}<span class="ai-muted">${who(it)}${it.to ? ` to ${esc(it.to)}` : ''}</span>${it.outcome === 'failed' ? '<span class="ai-alert">failed</span>' : it.outcome === 'escalated' ? '<span class="ai-muted">needs review</span>' : ''}</div>
-          <div class="ai-row-title">${esc(it.title)}</div>
-          ${it.text ? `<div class="ai-feed-text">${esc(it.text)}</div>` : ''}
-          ${jobBit(it.job) ? `<div class="ai-muted">${jobBit(it.job)}</div>` : ''}
+          <div class="ai-feed-meta"><span class="ai-feed-kind">${esc(FEED_ONE[it.type] || it.type)}</span>${it.direction ? `<span class="ai-muted">${it.direction === 'inbound' ? 'Received' : 'Sent'}</span>` : ''}${it.outcome === 'failed' ? '<span class="ai-alert">Failed</span>' : it.outcome === 'escalated' ? '<span class="ai-alert">Needs review</span>' : ''}</div>
+          <h4 class="ai-row-title">${esc(it.title)}</h4>
+          ${it.job?.customer || it.job?.number ? `<p class="ai-feed-customer">${esc(it.job.customer || 'Customer')}${it.job.number ? ` <span class="ai-muted">Job #${esc(it.job.number)}</span>` : ''}</p>` : ''}
+          ${it.job?.address ? `<p class="ai-feed-address">${esc(it.job.address)}</p>` : ''}
+          ${it.text ? (it.text.length > 160 ? `<details class="ai-feed-message"><summary>Read message</summary><p class="ai-feed-text">${esc(it.text)}</p></details>` : `<p class="ai-feed-text">${esc(it.text)}</p>`) : ''}
+          <p class="ai-feed-by">${who(it)}${it.to ? ` to ${esc(it.to)}` : ''}${it.source === 'servicem8' || it.actor !== 'Radar' ? `<span>${it.source === 'servicem8' ? 'ServiceM8' : 'Radar'}</span>` : ''}</p>
         </div>
-        ${it.job?.uuid ? `<div class="ai-row-controls"><a class="btn" target="_blank" rel="noopener" href="https://go.servicem8.com/OpenJob/${encodeURIComponent(it.job.uuid)}">Open job</a></div>` : ''}
-      </div>`
+        ${it.job?.uuid ? `<div class="ai-row-controls"><a class="btn" target="_blank" rel="noopener" href="https://go.servicem8.com/OpenJob/${encodeURIComponent(it.job.uuid)}" aria-label="Open ServiceM8 job${it.job.number ? ` ${esc(it.job.number)}` : ''}">Open job</a></div>` : ''}
+      </article>`
     const notes = []
     if (sources?.text && sources.text !== 'ok') notes.push(`Texts: ${sources.text}. Texts sent from the ServiceM8 app still show on each job's diary.`)
     if (sources?.email && sources.email !== 'ok') notes.push(`ServiceM8 emails: ${sources.email}.`)
@@ -711,9 +717,10 @@ ${p.freeTimes?.length ? `<p class="ai-muted">Days offered (free in ServiceM8 now
         <form id="ai-act-search" class="ai-feed-search" role="search"><input type="search" id="ai-act-q" placeholder="Search name, address, job # or text" value="${esc(state.activityQ || '')}" aria-label="Search activity"><button class="btn" type="submit">Search</button></form>
         ${state.activityFilter ? `<button type="button" class="btn" id="ai-act-clear">${esc(names[state.activityFilter] || state.activityFilter)} only · show everything</button>` : ''}
       </div>
-      ${notes.map((n) => `<p class="ai-muted ai-feed-note">${esc(n)}</p>`).join('')}
+      <div class="ai-feed-caption"><p role="status">${items.length} activity record${items.length === 1 ? '' : 's'} shown${state.activityQ ? ` for “${esc(state.activityQ)}”` : ''}</p><p>Times shown in New Zealand time. Activity counts are events, not unique jobs or sales.</p></div>
+      ${notes.length ? `<details class="ai-feed-coverage"><summary>Some activity is unavailable</summary>${notes.map((n) => `<p class="ai-muted ai-feed-note">${esc(n)}</p>`).join('')}</details>` : ''}
       ${items.length ? groups.map(([d, list]) => `<h3 class="ai-h2 ai-feed-day">${esc(d)}</h3><div class="ai-list">${list.map(row).join('')}</div>`).join('')
-        : '<div class="ai-empty"><p>Nothing here for this period.</p><p class="ai-muted">Quotes, emails, texts, follow-ups and bookings show up here as they happen, from Radar, the team and customers.</p></div>'}`
+        : '<div class="ai-empty"><p>No activity matches these filters.</p><p class="ai-muted">Quotes, emails, texts, follow-ups and bookings show up here as they happen, from Radar, the team and customers.</p></div>'}`
     body.querySelectorAll('.ai-feed-chip').forEach((b) => b.addEventListener('click', (e) => changeFilter(e, 'activityType', state.activityType || '', b.dataset.type || null)))
     body.querySelector('#ai-act-days').addEventListener('change', (e) => changeFilter(e, 'activityDays', state.activityDays || '7', e.target.value))
     body.querySelector('#ai-act-search').addEventListener('submit', (e) => { e.preventDefault(); changeFilter(e, 'activityQ', state.activityQ || '', body.querySelector('#ai-act-q').value.trim()) })
