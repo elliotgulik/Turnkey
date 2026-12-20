@@ -22,6 +22,7 @@ import { createValidation } from './ai/validation.js'
 import { leadFromJob, isNewLeadJob, verifyWebhookSecret } from './ai/leadIntake.js'
 import { applyQuoteChange } from './ai/quoteChanges.js'
 import { createActivityFeed } from './ai/activityFeed.js'
+import { createLeadProgress } from './ai/leadProgress.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 const fail = (message, status = 400) => Object.assign(new Error(message), { status })
@@ -597,6 +598,10 @@ export function installJourneyRoutes(app, h) {
 
   // ---------- quote follow-ups (quotes TurnKey emailed by API; ServiceM8's own automation skips them) ----------
   const followUpConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.quoteFollowUps || {}
+  // Answered leads leave "New": quotes and questions Radar sent move the TurnKey lead on.
+  const leadProgress = createLeadProgress({ db, sm8Request: h.salesPlatform?.request ? (b, path, opts) => h.salesPlatform.request(b, path, opts) : null, log, now })
+  app.post(`${base}/leads/progress`, ...guard, route(async (req) => leadProgress.sync(req.businessId, { dryRun: req.body?.dryRun === true })))
+
   // One timeline: Radar's actions, ServiceM8 job emails both ways and (where ServiceM8 allows) texts.
   const activityFeed = createActivityFeed({ db, readList: h.readServiceM8List || null, now })
   app.get(`${base}/activity/feed`, ...guard, route(async (req) => activityFeed.feed(req.businessId, { days: req.query.days, type: req.query.type || null, automation: req.query.automation || null, q: req.query.q || null, limit: req.query.limit })))
@@ -715,6 +720,7 @@ export function installJourneyRoutes(app, h) {
         await engine.tick(businessId).catch((e) => console.warn('[AI journeys]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 5 === 0) await pollCrewLocations().catch((e) => console.warn('[AI job time]', e.code || e.message))
         if (quoteReplies) await quoteReplies.scan(businessId).catch((e) => console.warn('[AI quote replies]', businessId, e.code || e.message))
+        if (Math.floor(now() / 60000) % 10 < 2) await leadProgress.sync(businessId).catch((e) => console.warn('[AI lead progress]', businessId, e.code || e.message))
         // Every ~30 minutes: two email-list reads per sweep is plenty for a day-scale sequence.
         if (quoteFollowUps && Math.floor(now() / 60000) % 30 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent
