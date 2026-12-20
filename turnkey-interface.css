@@ -14,40 +14,79 @@ body.tk-ui{
 .tk-ui :is(input,textarea)::placeholder{color:var(--tk-muted);opacity:1}
 .tk-ui :is(button,a,input,textarea,select,summary,[tabindex]):focus-visible{outline:2px solid var(--logo-green);outline-offset:3px}
 .tk-ui ::selection{color:var(--tk-ink);background:var(--tk-tint)}
-.tk-ui .app{background:var(--tk-ground)}
-.tk-ui .app main{max-width:1510px;padding:28px 36px 96px}
-.tk-ui nav.tabs{width:222px;padding:22px 12px 16px;background:var(--tk-surface);border-right:1px solid var(--tk-rule)}
-.tk-ui nav.tabs .sidebar-brand{padding:4px 10px 24px}
-.tk-ui .sidebar-brand h1{font:650 24px/1.2 var(--tk-font);letter-spacing:-.04em}
-.tk-ui .sidebar-brand .phase{font-size:11px;margin-top:5px;color:var(--tk-muted)}
-.tk-ui nav.tabs .sidebar-nav button,.tk-ui .sidebar-settings{min-height:44px;border-radius:8px;padding:10px 12px;gap:10px;font-size:13px;font-weight:500;color:var(--tk-muted)}
+.tk-ui .app{width:100%;max-width:none;margin:0;background:var(--tk-ground)}
+.tk-ui .app main{min-width:0;max-width:1416px;margin:0 auto;padding:34px clamp(24px,3.6vw,68px) 96px}
+/* ---- Shell: sidebar, search/create and page frame. This file is the only owner of these
+   components' presentation; index.html keeps their structure (flex, scroll, sticky). ---- */
+.tk-ui nav.tabs{width:222px;padding:18px 12px 14px;background:var(--tk-surface);border-right:1px solid var(--tk-rule);scrollbar-width:thin}
+.tk-ui nav.tabs .sidebar-brand{padding:2px 8px 14px}
+.tk-ui .sidebar-brand h1{font:650 22px/1.2 var(--tk-font);letter-spacing:-.04em}
+.tk-ui .sidebar-brand .phase{display:none}
+.tk-ui .sidebar-nav{gap:1px}
+.tk-ui nav.tabs .sidebar-nav button,.tk-ui .sidebar-settings{min-height:38px;border-radius:8px;padding:0 10px;gap:9px;font-size:13px;font-weight:500;color:var(--tk-muted);background:transparent;box-shadow:none;white-space:nowrap}
 .tk-ui nav.tabs button .nav-ico{width:18px;height:18px}
-.tk-ui nav.tabs .sidebar-nav button.active{background:var(--tk-tint);color:var(--tk-signal-deep);font-weight:600;box-shadow:none}
 .tk-ui nav.tabs .sidebar-nav button:hover,.tk-ui .sidebar-settings:hover{background:var(--tk-ground)}
-.tk-ui nav.tabs .sidebar-nav button.active:hover{background:var(--tk-tint)}
-.tk-ui .sidebar-label{padding:22px 12px 8px;font-size:11px;font-weight:600;color:var(--tk-muted);text-transform:none;letter-spacing:0}
-.tk-ui .sidebar-foot{padding-top:12px;border-color:var(--tk-rule)}
-.tk-ui .ux-workspace-bar{margin-bottom:24px;background:transparent;border:0;min-height:44px}
-.tk-ui .ux-workspace-business{font-size:13px;color:var(--tk-muted)}
-.tk-ui .ux-search-launch{min-height:42px;border:1px solid var(--tk-line);border-radius:8px;background:#fff;font-size:13px}
+.tk-ui nav.tabs .sidebar-nav button.active,.tk-ui nav.tabs .sidebar-nav button.active:hover{background:var(--tk-tint);color:var(--tk-signal-deep);font-weight:600}
+.tk-ui nav.tabs .count{font-size:12px;border-radius:999px;background:transparent;color:var(--tk-muted)}
+.tk-ui .sidebar-label{padding:14px 10px 6px;font-size:11px;font-weight:600;color:var(--tk-muted);text-transform:uppercase;letter-spacing:.085em}
+.tk-ui .sidebar-foot{padding-top:8px;margin-top:8px;border-color:var(--tk-rule)}
+.tk-ui .sale-sidebar-toggle{min-height:30px;font-size:12px;color:var(--tk-muted)}
+.tk-ui .ux-workspace-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0;margin:0 0 20px;border:0;background:transparent}
+.tk-ui .ux-workspace-location{display:none}
+.tk-ui .ux-workspace-tools{display:flex;align-items:center;gap:8px}
+.tk-ui .ux-search-launch{display:flex;align-items:center;gap:9px;min-height:38px;min-width:0;padding:0 10px;border:1px solid var(--tk-line);border-radius:8px;background:var(--tk-surface);color:var(--tk-muted);font-size:13px;text-align:left}
+.tk-ui .ux-search-launch svg{width:16px;height:16px;flex:none}
+.tk-ui .ux-search-launch span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk-ui .ux-search-launch kbd{margin-left:auto;border:1px solid var(--tk-rule);border-radius:4px;font-size:10px;padding:1px 4px;color:var(--tk-muted)}
+.tk-ui .ux-search-launch:hover{border-color:var(--tk-signal)}
+.tk-ui .ux-search-launch:disabled{opacity:.5;cursor:wait}
+/* Create is a compact "+" beside search: each page keeps its own primary action. */
+.tk-ui .ux-workspace-tools .ux-create-launch.btn.primary{flex:none;width:38px;min-width:38px;min-height:38px;padding:0;font-size:0;line-height:1;border-radius:8px}
+.tk-ui .ux-workspace-tools .ux-create-launch.btn.primary::before{content:'+';font-size:20px;font-weight:400}
+.tk-ui .pj-launch-bar{margin:0 0 6px}
+.tk-ui .pj-launch-bar .btn{min-height:36px;padding:0 10px;border-color:transparent;background:transparent;color:var(--tk-muted);font-size:13px}
+.tk-ui .pj-launch-bar .btn:hover{background:var(--tk-surface);border-color:var(--tk-rule);color:var(--tk-ink)}
+@media(min-width:761px){
+ .tk-ui .sale-sidebar-toggle{margin-bottom:6px}
+ /* Search and Create sit under the logo; the nav list scrolls beneath them. */
+ body.tk-ui:not(.sale-sidebar-collapsed) .ux-workspace-bar{position:fixed;left:12px;top:98px;width:198px;margin:0;z-index:22}
+ body.tk-ui:not(.sale-sidebar-collapsed) .ux-workspace-tools{width:100%}
+ body.tk-ui:not(.sale-sidebar-collapsed) .ux-search-launch{flex:1}
+ body.tk-ui:not(.sale-sidebar-collapsed) .ux-search-launch kbd{display:none}
+ body.tk-ui:not(.sale-sidebar-collapsed) nav.tabs .sidebar-scroll{margin-top:46px}
+ body.tk-ui.sale-sidebar-collapsed .ux-search-launch{min-width:240px}
+}
+@media(max-width:760px){
+ .tk-ui nav.tabs{display:none}
+ .tk-ui .ux-workspace-bar{position:absolute;right:16px;top:18px;width:auto;margin:0;z-index:22}
+ .tk-ui .ux-search-launch{width:44px;min-height:44px;padding:0;justify-content:center}
+ .tk-ui .ux-search-launch :is(span,kbd){display:none}
+ .tk-ui .ux-workspace-tools .ux-create-launch.btn.primary{width:44px;min-width:44px;min-height:44px}
+ /* Shares the top row with search and Create instead of sitting under them. */
+ .tk-ui .pj-launch-bar{justify-content:flex-start;min-height:44px;margin:0 108px 12px 0}
+ .tk-ui .pj-launch-bar .btn{width:auto;min-height:44px;padding:0 4px}
+}
 .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head){gap:20px;margin-bottom:24px;align-items:center}
-.tk-ui :is(.sale-head h2,.view-head h2,.nlm-header h2,.ai-head h1,.tkj-work-heading h1){font:650 30px/1.2 var(--tk-font);letter-spacing:-.035em;margin:0 0 6px}
+.tk-ui :is(.sale-head h2,.view-head h2,.nlm-header h2,.ai-head h1,.tkj-work-heading h1){font:650 clamp(28px,2.6vw,34px)/1.15 var(--tk-font);letter-spacing:-.045em;margin:0 0 6px;color:var(--tk-ink)}
+.tk-ui .nlm-header h2{display:flex;align-items:center;gap:10px}
 .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head) p{font-size:14px;line-height:1.5;color:var(--tk-muted);max-width:70ch}
 .tk-ui :is(.sale-actions,.ai-head-actions,.nlm-header-actions){gap:8px;flex-wrap:wrap}
-.tk-ui .btn{min-height:42px;padding:10px 14px;border-radius:8px;border-color:var(--tk-line);background:var(--tk-surface);color:var(--tk-ink);font:500 13px/1.35 var(--tk-font);box-shadow:none;text-decoration:none}
+.tk-ui .btn{height:auto;min-height:42px;max-width:100%;padding:0 14px;border:1px solid var(--tk-line);border-radius:8px;background:var(--tk-surface);color:var(--tk-ink);font:500 13px/1.35 var(--tk-font);letter-spacing:0;box-shadow:none;text-decoration:none;justify-content:center;text-align:center;overflow-wrap:break-word;flex-shrink:1}
+.tk-ui .btn.sm{min-height:34px;padding:0 11px;font-size:12px}
 .tk-ui .btn:hover{background:var(--tk-ground);box-shadow:none}
 .tk-ui :is(.btn.primary,.btn.accent,.btn.btn-primary,.cv-primary,.qi-primary){background:var(--tk-signal);border-color:var(--tk-signal);color:#fff;box-shadow:none}
 .tk-ui :is(.btn.primary,.btn.accent,.btn.btn-primary,.cv-primary,.qi-primary):hover{background:var(--tk-signal-deep)}
 .tk-ui .btn:disabled{cursor:not-allowed;opacity:.55}
 .tk-ui :is(.btn.danger,.btn.ai-danger){color:var(--tk-alert);background:var(--tk-surface);border-color:var(--tk-line)}
 .tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.dash-card,.ai-list,.ai-callout,.ai-review-summary,.ai-quote-panel,.ai-qform,.ai-prompt,.ops-card,.tkj-work-card,.tko-pane,.cv-panel){border:1px solid var(--tk-rule);border-radius:14px;box-shadow:none;background:var(--tk-surface)}
-.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.ai-callout,.ai-quote-panel,.ai-qform,.ops-card){padding:22px 24px}
+.tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.ai-callout,.ai-quote-panel,.ai-qform,.ops-card){padding:22px 24px;min-width:0}
 .tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card) :is(h3,h4){font-size:17px;font-weight:600;line-height:1.4}
 .tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card) p{font-size:14px;line-height:1.6}
 .tk-ui :is(.sale-kpis,.ref-kpi-band,.ai-key-metrics){gap:0;border:1px solid var(--tk-rule);border-radius:14px;background:#fff;margin-bottom:22px}
-.tk-ui :is(.sale-kpis,.ref-kpi-band)>:is(.sale-kpi,.ref-kpi){border:0;border-right:1px solid var(--tk-rule);border-bottom:1px solid var(--tk-rule);border-radius:0;background:transparent;box-shadow:none;padding:20px}
-.tk-ui .sale-kpi>span,.tk-ui .ai-metric-label{font-size:12px;font-weight:500;color:var(--tk-muted)}
-.tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font:650 28px/1.25 var(--tk-font);letter-spacing:-.035em;margin-top:7px}
+.tk-ui :is(.sale-kpis,.ref-kpi-band)>:is(.sale-kpi,.ref-kpi){border:0;border-right:1px solid var(--tk-rule);border-bottom:1px solid var(--tk-rule);border-radius:0;background:transparent;box-shadow:none;padding:18px 22px;min-width:0}
+.tk-ui .sale-kpi>span,.tk-ui .ai-metric-label{font-size:13px;font-weight:500;color:var(--tk-muted)}
+.tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font:650 clamp(22px,2vw,28px)/1.2 var(--tk-font);letter-spacing:-.035em;margin-top:6px;color:var(--tk-ink)}
+.tk-ui .sale-field{gap:6px}
 .tk-ui :is(.sale-kpi small,.ai-change){font-size:12px;line-height:1.5}
 .tk-ui :is(.sale-filters,.ai-toolbar,.sales-list-tools){gap:12px;margin-bottom:20px}
 .tk-ui :is(.sale-field,.ai-field,.nlm-filters label,.settings-field){font-size:13px;color:var(--tk-muted);letter-spacing:0;text-transform:none}
@@ -108,29 +147,31 @@ body.tk-ui{
 .tk-ui :is(.modal h2,.nlm-detail h3,dialog h2){font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-.025em}
 .tk-ui :is(.modal label,.nlm-detail label,dialog label){font-family:var(--tk-font)}
 .tk-ui :is(.modal .x,.nlm-close,dialog .x){min-width:44px;min-height:44px;border-radius:8px}
+/* The global margin reset removes the browser's own centring of modal dialogs. */
+.tk-ui dialog:modal{margin:auto}
 .tk-ui dialog::backdrop{background:rgba(10,28,43,.28);backdrop-filter:none}
 .tk-ui .qi-page{font-family:var(--tk-font);background:var(--tk-ground);color:var(--tk-ink)}
 .tk-ui :is(.qi-card,.qi-panel,.qe-section,.quote-workspace){border-color:var(--tk-rule);border-radius:14px;box-shadow:none}
 .tk-ui :is(.auth-card,.employee-login,.reset-card){font-family:var(--tk-font);border-radius:18px;box-shadow:0 12px 40px rgba(10,28,43,.08)}
 @media(max-width:1100px) and (min-width:761px){
  .tk-ui .app main{padding:24px 24px 80px}
+ .tk-ui .sale-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
  .tk-ui :is(.sale-head,.nlm-header){align-items:flex-start;flex-wrap:wrap}
  .tk-ui .nlm-header-actions{flex-wrap:wrap}
 }
 @media(max-width:760px){
- .tk-ui nav.tabs{width:auto}
- .tk-ui .app main{padding:18px 16px calc(104px + env(safe-area-inset-bottom,0px))}
- .tk-ui .ux-workspace-bar{margin-bottom:20px;gap:8px}
+ .tk-ui .app main{position:relative;padding:18px 16px calc(104px + env(safe-area-inset-bottom,0px))}
  .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head){gap:14px;margin-bottom:20px;align-items:stretch}
  .tk-ui :is(.sale-head h2,.view-head h2,.nlm-header h2,.ai-head h1,.tkj-work-heading h1){font-size:26px;line-height:1.2;letter-spacing:-.03em}
  .tk-ui :is(.sale-head,.view-head,.nlm-header,.ai-head) p{font-size:13px;line-height:1.5}
- .tk-ui .btn{min-height:44px;padding:11px 13px;font-size:13px;white-space:normal}
+ .tk-ui .btn{min-height:44px;padding:0 13px;white-space:normal}
+ .tk-ui .btn.sm{min-height:44px}
  .tk-ui :is(.sale-head>.sale-actions,.nlm-header-actions){width:100%;flex-wrap:wrap;gap:8px}
  .tk-ui .nlm-header-actions>.btn:not(.nlm-alert-button){flex:1}
  .tk-ui :is(.panel,.sale-panel,.conn-card,.rate-card,.settings-card,.ai-callout,.ai-quote-panel,.ai-qform,.ops-card){padding:18px 16px;border-radius:14px}
  .tk-ui :is(.sale-kpis,.ref-kpi-band){grid-template-columns:repeat(2,minmax(0,1fr))}
  .tk-ui :is(.sale-kpis,.ref-kpi-band)>.sale-kpi{padding:16px 14px}
- .tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font-size:25px}
+ .tk-ui .sale-kpi strong,.tk-ui .ai-metric-value{font-size:22px}
  .tk-ui :is(.nlm-card,.ref-opportunity,.ai-row,.ai-feed-row){padding:16px;gap:12px}
  .tk-ui .nlm-command-row{flex-wrap:wrap;gap:12px}
  .tk-ui .nlm-search{min-width:0;flex:1}
