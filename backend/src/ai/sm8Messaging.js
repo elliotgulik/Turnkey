@@ -53,6 +53,21 @@ export function withEstimateNote(text, on) {
   return parts.join('\n\n')
 }
 
+/** Elliot (21 Dec 2026): a vague "full exterior clean" gets every service we could see; say what the house wash alone costs. */
+export function scopeNoteText({ houseWash, extras = [] } = {}) {
+  if (!extras.length) return null
+  const list = extras.length > 1 ? `${extras.slice(0, -1).join(', ')} and ${extras.at(-1)}` : extras[0]
+  const hw = Number(houseWash) > 0 ? `Just the house wash on its own is $${Math.round(Number(houseWash)).toLocaleString('en-NZ')}, but as` : 'As'
+  return `${hw} I wasn't 100% sure exactly what you're after, I've also included the ${list} I could see on your property. Pick and choose whatever suits, just let me know which ones you'd like and I'll update the quote for you.`
+}
+export function withScopeNote(text, note) {
+  const line = scopeNoteText(note || {})
+  if (!line || String(text).includes(line)) return text
+  const parts = String(text).split('\n\n')
+  parts.splice(Math.min(1, parts.length), 0, line)
+  return parts.join('\n\n')
+}
+
 export function withAddressCheck(text, address) {
   if (!address) return text
   const line = `We weren't sure this is the correct address, so the quote is for ${address}. Please confirm it's right, or reply with the correct address.`
@@ -225,7 +240,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     const key = q.idempotencyKey || `sm8quote:${q.jobUuid}:${Number.isFinite(total) ? total.toFixed(2) : ''}`
     const pdf = await quotePdf(businessId, q.jobUuid, job.generated_job_id)
     const docs = await quoteDocuments(businessId, cfg)
-    const text = withEstimateNote(withAddressCheck(q.bodyText || fill(cfg.bodyText, vars), q.confirmAddress ? vars.address : null), q.estimateNote === true)
+    const text = withScopeNote(withEstimateNote(withAddressCheck(q.bodyText || fill(cfg.bodyText, vars), q.confirmAddress ? vars.address : null), q.estimateNote === true), q.scopeNote)
     // Flag the quote as sent before the email goes, as the Send Quote button does: ServiceM8 decides whether
     // to schedule its quote follow-ups when the email lands, and a flag set afterwards is too late for that.
     const wasSent = sentFlag(job)

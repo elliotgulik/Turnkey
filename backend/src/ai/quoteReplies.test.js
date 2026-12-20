@@ -161,3 +161,18 @@ test('redraftPending: an old "Done, I\'ve replied" item becomes a drafted email 
   assert.equal(p.kind, 'email_draft'); assert.equal(p.payload.to, 'dee@example.com'); assert.match(p.payload.bodyText, /back fence is included/); assert.equal(p.payload.servicem8.jobUuid, 'job-4')
   assert.match(p.title, /^Answer to #733 Dee$/)
 })
+
+test('an Unsuccessful job: a later acceptance reopens it and starts booking; a repeat decline is left alone', async () => {
+  const { writes, approvals } = harness({ gateAction: 'approve' })
+  const deps = harnessDeps()
+  const accepted = []
+  const h = createQuoteReplyHandler({ ...deps, onAccepted: async (b, jobUuid) => { accepted.push(jobUuid); return { started: true } } })
+  const r = await h.handle('biz', { uuid: 'e-back', from_email: 'm@example.com', subject: 'Re: quote', message_text: 'Hi, yes we would like to go ahead now please, book us in.' }, { uuid: 'job-7', generated_job_id: 726, status: 'Unsuccessful', company_name: 'Manu Coe' })
+  assert.equal(r.action, 'reopened_accepted')
+  assert.deepEqual(writes.find((w) => w.path === '/job/job-7.json')?.body, { status: 'Quote' })
+  assert.deepEqual(accepted, ['job-7'])
+  assert.match(approvals.at(-1).title, /Radar is offering times/)
+  const before = writes.length
+  const d = await h.handle('biz', { uuid: 'e-no', from_email: 'm@example.com', subject: 'Re: quote', message_text: "Thanks but we've decided not to go ahead." }, { uuid: 'job-7', generated_job_id: 726, status: 'Unsuccessful', company_name: 'Manu Coe' })
+  assert.equal(d.action, 'ignored'); assert.equal(writes.length, before)
+})

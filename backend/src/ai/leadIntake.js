@@ -34,6 +34,21 @@ export function servicesInText(text) {
   return out
 }
 
+// Elliot (21 Dec 2026): "full exterior clean" and the like is vague. Quote the house wash plus every
+// other service we can see on the property, and say in the email what the house wash alone costs.
+const VAGUE_WORDS = /full (exterior|outside|property|house)|whole (exterior|outside|property|house)|complete (exterior|outside)|entire (exterior|outside|property)|exterior clean(ing)?\b(?! of)|outside clean|(clean|wash|do) (the )?(whole|entire) (place|property|house|outside)|everything outside|full clean|general (exterior )?clean|spruce up|tidy up the outside|full (wash|package)/i
+export function isVagueRequest(text) {
+  const t = String(text || '')
+  return VAGUE_WORDS.test(t)
+}
+
+/** True when the lead's own words ask for a general exterior clean rather than named services. */
+export function vagueScopeFromLead(details = {}) {
+  const items = [...(Array.isArray(details.requestedServices) ? details.requestedServices : []), ...(Array.isArray(details.services) ? details.services : [])]
+  const text = [...items.map((it) => (typeof it === 'string' ? it : it?.name || it?.label || '')), details.notes, details.message].filter(Boolean).join(' \n ')
+  return isVagueRequest(text)
+}
+
 /** Canonical services a lead asked for, in the order given, deduplicated. Unknown items are dropped, never guessed. */
 export function requestedServicesFromLead(details = {}) {
   const out = []
@@ -70,7 +85,7 @@ export function leadFromJob(job) {
     id: job.id, businessId: job.business_id, customerId: job.customer_id || c.id || null, status: job.status || 'new',
     name: str(c.name) || str(d.name), email: str(c.email) || str(d.email), phone: str(c.phone) || str(d.phone), address,
     source: str(c.source) || str(d.source) || str(d.importedFrom) || 'online form', notes: str(d.notes) || str(c.notes),
-    requested: requestedServicesFromLead(d), submittedAt: submitted || job.created_at || null, propertyDetails: d.propertyDetails && typeof d.propertyDetails === 'object' ? d.propertyDetails : null,
+    requested: requestedServicesFromLead(d), vague: vagueScopeFromLead(d) || isVagueRequest(c.notes), submittedAt: submitted || job.created_at || null, propertyDetails: d.propertyDetails && typeof d.propertyDetails === 'object' ? d.propertyDetails : null,
   }
 }
 

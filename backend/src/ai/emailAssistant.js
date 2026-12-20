@@ -20,6 +20,7 @@ export const MODEL = process.env.AI_EMAIL_MODEL || 'claude-opus-5-5'
 export const CATEGORIES = ['new_enquiry', 'quote_request', 'quote_acceptance', 'booking_request', 'reschedule_request',
   'cancellation', 'pricing_question', 'service_question', 'complaint', 'payment_enquiry', 'general', 'spam']
 
+const SUMMARY_SCHEMA = { type: 'object', additionalProperties: false, required: ['they', 'we'], properties: { they: { anyOf: [{ type: 'string' }, { type: 'null' }] }, we: { type: 'string' } } }
 const LESSON_SCHEMA = { type: 'object', additionalProperties: false, required: ['why', 'rule', 'clear'], properties: { why: { type: 'string' }, rule: { anyOf: [{ type: 'string' }, { type: 'null' }] }, clear: { type: 'boolean', description: 'true when the change makes the reason clear' } } }
 const ESCALATION_KEYS = ['complaint', 'refund', 'damage', 'negotiation', 'discount', 'uncertain_pricing', 'commercial', 'conflicting_instructions']
 
@@ -379,6 +380,14 @@ Use the conversation history and context only to understand the newest message. 
    * context), state the most likely reason and the general rule to follow next time. Owner text is trusted;
    * customer text inside context is not.
    */
+  /** A phone-notification summary of one exchange: what the customer said and what we replied, a few words each. */
+  async function summariseExchange({ asked, sent }) {
+    const system = `You write push-notification lines for the owner of Nova Exterior, an Auckland exterior cleaning company. Summarise an email exchange in plain words. "they": what the customer said or wanted, at most 12 words (null if there is no customer message). "we": what our reply said or did, at most 14 words, with any date, time or price exactly as written. No greetings, no names, no quotes, no invented facts.`
+    const user = `<untrusted_customer_message>\n${String(asked || '(none)').replace(/<\/?untrusted[^>]*>/gi, '').slice(0, 1500)}\n</untrusted_customer_message>\n\nOUR REPLY:\n${String(sent || '').slice(0, 1500)}`
+    const { parsed, model: usedModel, usage } = await structured({ system, user, schema: SUMMARY_SCHEMA, effort: 'low', maxTokens: 300 })
+    return { they: parsed.they ? String(parsed.they).slice(0, 120) : null, we: String(parsed.we || '').slice(0, 140), model: usedModel, usage }
+  }
+
   async function explainCorrection({ kind, before, after, context = '' }) {
     const system = `You help Nova Exterior's assistant (Radar) learn from the owner's corrections. Nova Exterior is an Auckland exterior cleaning company (house soft washes, roof treatments, windows, gutters, decks, fences, driveways). You are shown what Radar produced and what the owner changed it to. State the most likely reason in one sentence, and one short general rule Radar should follow next time. Only infer what the change itself supports; if the reason is unclear, say so and give no rule. Never invent prices or policies.`
     const user = `KIND: ${kind}\n\nRADAR PRODUCED:\n${String(before || '').slice(0, 2500)}\n\nOWNER CHANGED IT TO:\n${String(after || '').slice(0, 2500)}\n\n<untrusted_context>\n${String(context || '').replace(/<\/?untrusted[^>]*>/gi, '').slice(0, 1500)}\n</untrusted_context>`
@@ -386,7 +395,7 @@ Use the conversation history and context only to understand the newest message. 
     return { why: String(parsed.why || '').slice(0, 400), rule: parsed.rule ? String(parsed.rule).slice(0, 300) : null, clear: parsed.clear === true, model: usedModel, usage }
   }
 
-  return { triage, draft, compose, adapt, readCommand, readQuoteChange, explainCorrection, describeProperty, describeElevation, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
+  return { triage, draft, compose, adapt, readCommand, readQuoteChange, explainCorrection, summariseExchange, describeProperty, describeElevation, isConfigured: () => !!(client || process.env.ANTHROPIC_API_KEY), logger }
 }
 
 function normaliseReply(r, journey) {

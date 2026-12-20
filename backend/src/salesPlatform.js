@@ -2376,6 +2376,8 @@ export function installSalesPlatform(
         const jobs = await allRows(db, "jobs", business.id, "id,status,details");
         for (const job of jobs) {
           const anchor = followupAnchor(job);
+          // Radar sends follow-ups for quotes that went out through ServiceM8; never double up.
+          if (job.details?.followupsBy === "radar") continue;
           if (!["quoted", "followup"].includes(job.status) || !anchor || anchor < Date.parse(config.enabledAt) ||
               !config.steps.some(step => anchor + step.delayDays * 86400000 <= Date.now())) continue;
           const context = await followupContext(business.id, job.id);

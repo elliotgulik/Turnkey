@@ -101,11 +101,16 @@ export function createLeadProgress({ db, sm8Request = null, log = async () => {}
       p.contactedAt ||= p.quoteSentAt || fallback
       if (p.to === 'quoted') p.quoteSentAt ||= fallback
       const at = to === 'quoted' ? p.quoteSentAt : p.contactedAt
+      // The same fields the app's own buttons write (epoch ms), so analytics and response times count it.
+      const atMs = Date.parse(at), firstMs = Date.parse(p.contactedAt)
+      const prevQuote = typeof d.quoteSentAt === 'number' ? d.quoteSentAt : Date.parse(d.quoteSentAt)
       const details = {
         ...d,
         contactedAt: d.contactedAt || p.contactedAt,
-        ...(to === 'quoted' ? { quoteSentAt: d.quoteSentAt || p.quoteSentAt } : {}),
-        salesHistory: [...history, { from: lead.status, to, at: Date.parse(at), automatic: true, by: 'radar', evidence: p.sources }],
+        firstResponseAt: d.firstResponseAt || firstMs,
+        ...(to === 'quoted' ? { quoteSentAt: Number.isFinite(prevQuote) ? prevQuote : atMs, lastQuoteSentAt: atMs, followupsBy: 'radar' } : {}),
+        responseEvents: [...(Array.isArray(d.responseEvents) ? d.responseEvents : []), { at: atMs, type: to === 'quoted' ? 'quote_sent' : 'email_sent', by: 'radar', byName: 'Radar' }],
+        salesHistory: [...history, { from: lead.status, to, at: atMs, label: to === 'quoted' ? 'Quote sent' : 'Contacted', automatic: true, by: 'radar', evidence: p.sources }],
       }
       changed.push({ jobId: lead.id, from: lead.status, to, at, sources: p.sources })
       if (dryRun) continue
