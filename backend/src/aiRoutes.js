@@ -302,29 +302,31 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     return { items: rows }
   }))
 
-  app.post(`${base}/approvals/:id/decision`, ...guard, route(async (req) => {
-    const decision = String(req.body?.decision || '')
+  /** One approval decision. The Approvals screen and Radar chat both come through here. */
+  async function decideApproval(businessId, userId, id, body) {
+    const decision = String(body?.decision || '')
     if (!['approved', 'edited', 'rejected', 'regenerating'].includes(decision)) throw fail('Decision must be approved, edited, rejected or regenerating')
-    if ((await globalControls(req.businessId)).emergency_stop && decision !== 'rejected') throw fail('Emergency stop is on. Lift it before approving actions.', 409)
-    const edited = decision === 'edited' && req.body?.editedPayload && typeof req.body.editedPayload === 'object' ? req.body.editedPayload : null
-    const { data, error } = await db.rpc('decide_ai_approval', { p_business: req.businessId, p_id: req.params.id, p_actor: req.userId, p_status: decision, p_edited: edited, p_note: req.body?.note ? String(req.body.note).slice(0, 500) : null })
+    if ((await globalControls(businessId)).emergency_stop && decision !== 'rejected') throw fail('Emergency stop is on. Lift it before approving actions.', 409)
+    const edited = decision === 'edited' && body?.editedPayload && typeof body.editedPayload === 'object' ? body.editedPayload : null
+    const { data, error } = await db.rpc('decide_ai_approval', { p_business: businessId, p_id: id, p_actor: userId, p_status: decision, p_edited: edited, p_note: body?.note ? String(body.note).slice(0, 500) : null })
     if (error?.code === 'P0002') throw fail('This item was already handled', 409)
     if (error) throw error
-    if (decision === 'regenerating' && data?.kind === 'email_draft' && data.email_id) queueMicrotask(() => triageEmail(req.businessId, data.email_id, { regenerate: true }).catch(() => {}))
+    if (decision === 'regenerating' && data?.kind === 'email_draft' && data.email_id) queueMicrotask(() => triageEmail(businessId, data.email_id, { regenerate: true }).catch(() => {}))
     // Journey-driven items: the engine performs the approved action itself (send, quote, book) and moves on.
     if (data?.journey_id && decision !== 'regenerating') {
       try {
-        const jr = await journeys.engine.onApprovalDecision(data.journey_id, { status: decision === 'rejected' ? 'rejected' : 'approved', editedPayload: edited, actor: req.userId })
+        const jr = await journeys.engine.onApprovalDecision(data.journey_id, { status: decision === 'rejected' ? 'rejected' : 'approved', editedPayload: edited, actor: userId })
         const result = jr?.lastActionResult && typeof jr.lastActionResult === 'object' ? { delivery: jr.lastActionResult.delivery || null, servicem8Url: jr.lastActionResult.servicem8Url || null, servicem8State: jr.lastActionResult.servicem8State || null, jobId: jr.lastActionResult.jobId || null } : null
-        if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey', ...(result || {}) } }).eq('id', data.id).eq('business_id', req.businessId)
+        if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey', ...(result || {}) } }).eq('id', data.id).eq('business_id', businessId)
         return { item: { ...data, status: decision === 'rejected' ? 'rejected' : 'executed', journeyHandled: true, result } }
       } catch (e) {
-        await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300) } }).eq('id', data.id).eq('business_id', req.businessId)
+        await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300) } }).eq('id', data.id).eq('business_id', businessId)
         throw fail(`Approved, but the action failed: ${e.message}`, 502)
       }
     }
     return { item: data }
-  }))
+  }
+  app.post(`${base}/approvals/:id/decision`, ...guard, route(async (req) => decideApproval(req.businessId, req.userId, req.params.id, req.body || {})))
 
   app.post(`${base}/approvals/:id/executed`, ...guard, route(async (req) => {
     const ok = req.body?.ok !== false
@@ -665,7 +667,7 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
       }
     } catch (e) { console.warn('[AI email worker]', e.code || e.message) } finally { ticking = false }
   }
-  const journeys = installJourneyRoutes(app, { db, base, guard, route, requireBusiness, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, sendNotification, workerPollMs, deps: journeyDeps })
+  const journeys = installJourneyRoutes(app, { db, base, guard, route, requireBusiness, globalControls, settingsMap, log, enqueueApproval, now, assistant, recommend, readServiceM8List, getValidAccessToken, gmail, salesPlatform, frontendOrigin, weatherFetch, styleExamples, sendNotification, workerPollMs, decideApproval, deps: journeyDeps })
   let timer = null
   // Inbound email triage keeps its two-minute poll; lead events and due journeys run on the durable worker
   // (outbox claims, leases, immediate wake from the DB trigger, 15 s recovery poll).

@@ -179,6 +179,25 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     })
   }
 
+  /**
+   * A text through ServiceM8's messaging service, linked to the job so the reply lands on it.
+   * ServiceM8 documents this for OAuth connections; whatever it answers is reported as is.
+   */
+  async function sendSms(businessId, m) {
+    const to = String(m.to || '').replace(/[^\d+]/g, '')
+    if (!/^\+?\d{8,15}$/.test(to)) throw Object.assign(new Error('Mobile number is missing or invalid'), { code: 'BAD_RECIPIENT', permanent: true })
+    const message = String(m.message || '').trim()
+    if (!message) throw Object.assign(new Error('Empty text message'), { code: 'EMPTY_BODY', permanent: true })
+    if (message.length > 1200) throw Object.assign(new Error('Text message is too long'), { code: 'TOO_LONG', permanent: true })
+    const jobUuid = UUID_RE.test(String(m.jobUuid || '')) ? m.jobUuid : null
+    return guarded(businessId, m.idempotencyKey, { to, subject: 'SMS', kind: m.kind || 'sms', jobUuid }, async () => {
+      let data
+      try { ({ data } = await request(businessId, '/platform_service_sms', { method: 'POST', base: PLATFORM, body: { to, message, ...(jobUuid ? { regardingJobUUID: jobUuid } : {}) } })) }
+      catch (e) { throw Object.assign(new Error(`ServiceM8 did not send the text: ${e.message}`), { code: e.code || 'SM8_SEND_FAILED', status: e.status, rejected: [400, 401, 403, 422, 429].includes(e.status) }) }
+      return { id: data?.messageID || null, via: 'servicem8', jobUuid, submittedAt: data?.submittedAt || null }
+    })
+  }
+
   async function settings(businessId) {
     const biz = await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null)
     return biz?.pricing_config?.quoteEmail || {}
@@ -339,7 +358,7 @@ export function createSm8Messaging({ db, request, connection, now = () => Date.n
     return out
   }
 
-  return { capabilities, probeEmail, queueForFollowUp, markQuoteSent, quoteFields, sendEmail, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
+  return { capabilities, probeEmail, queueForFollowUp, markQuoteSent, quoteFields, sendEmail, sendSms, sendQuote, quotePdf, quoteDocument, quoteDocuments, diaryCopy }
 }
 
 /**

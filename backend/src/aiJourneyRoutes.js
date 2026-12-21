@@ -7,7 +7,8 @@ import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
 import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
 import { createQuoteReplyHandler } from './ai/quoteReplies.js'
-import { createQuoteFollowUps, followUpSteps } from './ai/quoteFollowUps.js'
+import { createQuoteFollowUps, followUpSteps, sm8Wall } from './ai/quoteFollowUps.js'
+import { createRepliedBadge } from './ai/repliedBadge.js'
 import { createQuoteAnswerer } from './ai/quoteAnswers.js'
 import { classifyLine } from './ai/serviceTaxonomy.js'
 import { createLeadConverter } from './ai/leadConversion.js'
@@ -155,8 +156,9 @@ export function installJourneyRoutes(app, h) {
   }))
 
   /** Send an approved email draft: through ServiceM8 on the job when the connection may send, else Gmail with a copy on the job. */
-  app.post(`${base}/approvals/:id/send`, ...guard, route(async (req) => {
-    const rows = await unwrap(db.from('ai_approval_items').select('*').eq('business_id', req.businessId).eq('id', req.params.id).limit(1))
+  /** Send an approved email draft. The Approvals screen and Radar chat both come through here. */
+  async function sendApproved(businessId, userId, id) {
+    const rows = await unwrap(db.from('ai_approval_items').select('*').eq('business_id', businessId).eq('id', id).limit(1))
     const item = rows[0]
     if (!item) throw fail('Approval item not found', 404)
     if (!['approved', 'edited'].includes(item.status)) throw fail(item.status === 'executed' ? 'This one was already sent' : 'Approve it first', 409)
@@ -168,19 +170,20 @@ export function installJourneyRoutes(app, h) {
     try {
       // 1. The quote change the owner just approved goes onto the ServiceM8 job, then 2. the updated PDF rides with the email.
       if (p.quoteChange && jobUuid && h.salesPlatform?.request) {
-        quoteApplied = await applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(req.businessId, path, opts), jobUuid, plan: p.quoteChange, actor: 'approved in TurnKey' })
-        if (deps.sm8Messaging) pdf = await deps.sm8Messaging.quoteDocument(req.businessId, jobUuid, p.servicem8?.jobNumber || null).catch((e) => ({ error: String(e.message).slice(0, 200) }))
+        quoteApplied = await applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(businessId, path, opts), jobUuid, plan: p.quoteChange, actor: 'approved in TurnKey' })
+        if (deps.sm8Messaging) pdf = await deps.sm8Messaging.quoteDocument(businessId, jobUuid, p.servicem8?.jobNumber || null).catch((e) => ({ error: String(e.message).slice(0, 200) }))
       }
       const files = pdf?.bytes ? [{ filename: pdf.filename, mimeType: 'application/pdf', contentBase64: Buffer.from(pdf.bytes).toString('base64') }] : []
-      const r = await deps.email.send({ businessId: req.businessId, customerId: item.customer_id || null, attachments: pdf?.attachmentUuid ? [pdf.attachmentUuid] : [], files, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
-      await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null } }).eq('id', item.id).eq('business_id', req.businessId))
-      await log(req.businessId, { automation: item.automation, stage: 'email_sent', outcome: 'success', approval_id: item.id, customer_id: item.customer_id, email_id: item.email_id, actor: req.userId, summary: `${item.title} — sent after approval ${r?.via === 'servicem8' ? 'through ServiceM8' : 'from Gmail'}`.slice(0, 300), detail: { via: r?.via || 'gmail', jobUuid, responseMinutes: Math.round((now() - Date.parse(item.created_at)) / 60000) } })
+      const r = await deps.email.send({ businessId: businessId, customerId: item.customer_id || null, attachments: pdf?.attachmentUuid ? [pdf.attachmentUuid] : [], files, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
+      await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null } }).eq('id', item.id).eq('business_id', businessId))
+      await log(businessId, { automation: item.automation, stage: 'email_sent', outcome: 'success', approval_id: item.id, customer_id: item.customer_id, email_id: item.email_id, actor: userId, summary: `${item.title} — sent after approval ${r?.via === 'servicem8' ? 'through ServiceM8' : 'from Gmail'}`.slice(0, 300), detail: { via: r?.via || 'gmail', jobUuid, responseMinutes: Math.round((now() - Date.parse(item.created_at)) / 60000) } })
       return { ok: true, via: r?.via || 'gmail', diaryCopy: r?.diaryCopy ?? null, relay: r?.relay || null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null }
     } catch (e) {
-      await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid, quoteApplied } }).eq('id', item.id).eq('business_id', req.businessId)
+      await db.from('ai_approval_items').update({ status: 'failed', executed_at: stamp, updated_at: stamp, execution_result: { ok: false, error: String(e.message).slice(0, 300), jobUuid, quoteApplied } }).eq('id', item.id).eq('business_id', businessId)
       throw fail(`Approved, but the email did not go: ${e.message}`, 502)
     }
-  }))
+  }
+  app.post(`${base}/approvals/:id/send`, ...guard, route(async (req) => sendApproved(req.businessId, req.userId, req.params.id)))
 
   /** Email a ServiceM8 job's quote from ServiceM8: quote PDF, Service Guide and T&Cs, linked to the job (the Send Quote button, by API). */
   app.post(`${base}/servicem8/send-quote`, ...guard, route(async (req) => {
@@ -421,20 +424,21 @@ export function installJourneyRoutes(app, h) {
   }))
 
   // Staff backfill: queue existing new-lead jobs (from before the trigger) exactly as the trigger would.
-  app.post(`${base}/leads/queue`, ...guard, route(async (req, res) => {
-    const ids = [...new Set((Array.isArray(req.body?.jobIds) ? req.body.jobIds : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 100)
+  /** Queue existing new leads for Radar. The Leads screen and Radar chat both come through here. */
+  async function queueLeads(businessId, userId, jobIds) {
+    const ids = [...new Set((Array.isArray(jobIds) ? jobIds : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))].slice(0, 100)
     if (!ids.length) throw fail('jobIds is required')
-    const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at').eq('business_id', req.businessId).in('id', ids))
+    const jobs = await unwrap(db.from('jobs').select('id,status,details,created_at').eq('business_id', businessId).in('id', ids))
     const queued = [], skipped = []
     for (const job of jobs) {
       if (!isNewLeadJob(job)) { skipped.push({ jobId: job.id, reason: 'not_a_new_lead' }); continue }
-      await unwrap(db.from('ai_lead_events').upsert({ business_id: req.businessId, source_table: 'jobs', source_id: job.id, job_id: job.id, origin: job.details?.historicalImport ? 'import' : 'live', source: String(job.details?.externalSource || job.details?.source || 'manual').toLowerCase(), source_created_at: job.created_at }, { onConflict: 'business_id,source_table,source_id', ignoreDuplicates: true }))
+      await unwrap(db.from('ai_lead_events').upsert({ business_id: businessId, source_table: 'jobs', source_id: job.id, job_id: job.id, origin: job.details?.historicalImport ? 'import' : 'live', source: String(job.details?.externalSource || job.details?.source || 'manual').toLowerCase(), source_created_at: job.created_at }, { onConflict: 'business_id,source_table,source_id', ignoreDuplicates: true }))
       queued.push(job.id)
     }
-    await log(req.businessId, { automation: 'quote_generation', stage: 'leads_queued', actor: req.userId, summary: `${queued.length} existing lead(s) queued for Duet by staff` })
-    res.status(202)
+    await log(businessId, { automation: 'quote_generation', stage: 'leads_queued', actor: userId, summary: `${queued.length} existing lead(s) queued for Duet by staff` })
     return { queued, skipped, missing: ids.filter((id) => !jobs.some((j) => j.id === id)), woke: worker.wake() }
-  }))
+  }
+  app.post(`${base}/leads/queue`, ...guard, route(async (req, res) => { const r = await queueLeads(req.businessId, req.userId, req.body?.jobIds); res.status(202); return r }))
 
   app.post(`${base}/leads/webhook`, route(async (req, res) => {
     const businessId = String(req.body?.business_id || '')
@@ -581,10 +585,17 @@ export function installJourneyRoutes(app, h) {
   }))
 
   // ---------- Radar chat: ask Radar in plain words; tasks run here, under the same gates ----------
+  const late = { commands: null } // the command runner is built just below
   const chat = h.chat || createRadarChat({
     db, log, now, globalControls, settingsMap, enqueueApproval, email: deps.email, senderName: deps.senderName,
     recordSpend: deps.recordSpend, monthSpend: deps.monthSpend, readList: h.readServiceM8List || null,
     assessQuote, notify: h.sendNotification ? (n) => h.sendNotification(db, n) : null, client: h.chatClient,
+    // Actions: the same functions the Approvals screen, the Leads queue and the command box use.
+    sm8Request: h.salesPlatform?.request ? (b, path, opts) => h.salesPlatform.request(b, path, opts) : null,
+    messaging: deps.sm8Messaging || null,
+    decideApproval: h.decideApproval || null, sendApproved,
+    queueLeads, startLead: (b, lead) => engine.onInboundLead(b, lead),
+    runCommand: (b, text) => late.commands.run(b, text), proposeCommand: (b, proposals, userId) => late.commands.propose(b, proposals, { userId }),
   })
   app.get(`${base}/chat/conversations`, ...guard, route(async (req) => ({ conversations: await chat.conversations(req.businessId) })))
   app.get(`${base}/chat/conversations/:id`, ...guard, route(async (req) => chat.conversation(req.businessId, req.params.id)))
@@ -596,7 +607,7 @@ export function installJourneyRoutes(app, h) {
     return { tables, model: !!process.env.ANTHROPIC_API_KEY || !!h.chatClient, sendsNow: gate.allow, held: gate.allow ? null : gate.why }
   }))
 
-  installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now, readServiceM8List: h.readServiceM8List || null, salesPlatform: h.salesPlatform || null, enqueueApproval })
+  late.commands = installNoPaidRoutes(app, { base, guard, route, db, deps, engine, worker, log, now, readServiceM8List: h.readServiceM8List || null, salesPlatform: h.salesPlatform || null, enqueueApproval })
 
   // ---------- replies to ServiceM8 quotes ----------
   // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
@@ -607,6 +618,12 @@ export function installJourneyRoutes(app, h) {
       const j = (data || []).find((x) => ['quote', 'approved'].some((k) => String(x.data?.handoff?.[k]?.url || '').toLowerCase().includes(String(jobUuid).toLowerCase())))
       return j ? engine.onAcceptedByReply(j.id) : { started: false }
     }, applyQuoteChange: h.salesPlatform?.request ? (b, jobUuid, plan) => applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(b, path, opts), jobUuid, plan, actor: 'Radar (automatic reply)' }) : null, quotePdf: deps.sm8Messaging?.quoteDocument ? (b, jobUuid, jobNumber) => deps.sm8Messaging.quoteDocument(b, jobUuid, jobNumber) : null, answerer: deps.ai ? createQuoteAnswerer({ ai: deps.ai, readList: h.readServiceM8List, db, cache: deps.cache, classifyLine, corrections: deps.corrections || null, slots: deps.slots || null, assessor: deps.assessor || null, now }) : null }) : null
+  // A 'Replied' badge on ServiceM8 jobs whose latest customer email has been answered.
+  const repliedBadge = h.readServiceM8List && h.salesPlatform?.request ? createRepliedBadge({ readList: h.readServiceM8List, request: (b, path, opts) => h.salesPlatform.request(b, path, opts), wall: sm8Wall, now }) : null
+  app.post(`${base}/replied-badges/sync`, ...guard, route(async (req) => {
+    if (!repliedBadge) throw fail('ServiceM8 is not available on this server', 501)
+    return repliedBadge.sync(req.businessId)
+  }))
   app.post(`${base}/quote-replies/scan`, ...guard, route(async (req) => {
     if (!quoteReplies) throw fail('ServiceM8 is not available on this server', 501)
     return quoteReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true })
@@ -799,6 +816,7 @@ export function installJourneyRoutes(app, h) {
         if (Math.floor(now() / 60000) % 30 < 2) await learning.sweep(businessId, { feed: activityFeed.feed }).catch((e) => console.warn('[AI learning]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 10 >= 5 && Math.floor(now() / 60000) % 10 < 7) await recordSync.sweep(businessId).catch((e) => console.warn('[AI record sync]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 10 < 2) await leadProgress.sync(businessId).catch((e) => console.warn('[AI lead progress]', businessId, e.code || e.message))
+        if (repliedBadge && Math.floor(now() / 60000) % 10 >= 2 && Math.floor(now() / 60000) % 10 < 4) await repliedBadge.sync(businessId).catch((e) => console.warn('[AI replied badge]', businessId, e.code || e.message))
         // Every ~30 minutes: two email-list reads per sweep is plenty for a day-scale sequence.
         if (quoteFollowUps && Math.floor(now() / 60000) % 30 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent

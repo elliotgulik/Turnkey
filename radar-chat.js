@@ -11,6 +11,9 @@
     ['Reply to an email', 'Reply to '],
     ['Prepare a quote', 'Prepare a quote for '],
     ['Check bookings', "Check tomorrow's bookings"],
+    ['Quote the new leads', 'Quote all the new leads in the Leads inbox'],
+    ["What's waiting", "What's waiting for my approval?"],
+    ['Text a customer', 'Text job #'],
     ['Find free days', 'Which days next week have room for a job?'],
   ]
   const KIND_LABEL = { email: 'Email', customer: 'Customer', job: 'Job', quote: 'Quote', booking: 'Booking' }
