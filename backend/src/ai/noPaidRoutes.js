@@ -225,4 +225,5 @@ export function installNoPaidRoutes(app, { base, guard, route, db, deps, engine,
     await log(req.businessId, { automation: 'property_measurement', stage: 'historical_validation', outcome: 'success', actor: req.userId, summary: `Historical batch: ${rows.length} jobs, ${auto.length} would quote automatically, ${report.review} need review` }).catch(() => {})
     return { id: saved.id, report }
   }))
+  return commands
 }

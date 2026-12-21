@@ -300,7 +300,7 @@ export function createJourneyEngine(deps) {
    * written back onto the lead's own job instead of a new one.
    */
   async function onInboundLead(businessId, lead) {
-    const dedupeKey = `lead:${lead.id}`
+    const dedupeKey = `lead:${lead.id || lead.key}`
     const email = normaliseEmail(lead.email)
     let j = email ? await store.findOpenJourneyByEmail(businessId, email) : null
     if (j && stepDone(j, dedupeKey)) return { journey: j, duplicate: true }

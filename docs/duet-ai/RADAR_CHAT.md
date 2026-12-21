@@ -14,17 +14,29 @@ they continue on any device, and a task keeps running with the phone locked or t
 | "Check tomorrow's bookings", "what's on this week" | Reads the calendar |
 | "Which days next week have room?" | Counts bookings against the daily limit, crew days off (Sundays are working days) |
 | "Find Casey", "job 726" | Searches customers, emails and ServiceM8 job numbers |
+| "Quote the new leads", "quote the Smith lead" | Lists the Leads inbox and has Radar measure and price each lead; the quote waits in Approvals |
+| "Quote a house wash at 21 Example Tce for Pk, pk@example.com" | Starts a quote for someone not in the Leads inbox; it waits in Approvals |
+| "What's waiting?", "send Reena's quote", "send it but make the house wash $450" | Lists Approvals; approving a quote creates the ServiceM8 job and sends the quote through ServiceM8, approving a draft sends the email. The same decision the Approvals screen makes |
+| "What's happening with job 648?" | Reads the ServiceM8 job: status, contact, quote lines, bookings, recent emails and notes |
+| "Email job 648 saying we can do Friday" | Emails the job's contact through ServiceM8 (shows in the job diary). Draft mode parks it in Approvals |
+| "Text job 648 that we're running 10 minutes late" | Texts the mobile saved on the job through ServiceM8. See limits |
+| "Send the quote on job 648" | ServiceM8's quote email (PDF, Service Guide, terms), then the Pending Quotes queue |
+| "Mark 766 unsuccessful, he's doing it himself" | Changes a quote's status and leaves a note saying why |
+| "Book job 683 for Friday 8 January at 9 with Luca" | Checks the daily limit and that the crew member is free, writes the visit to ServiceM8 and moves a quote to Work Order. Only when you say the customer agreed to that day |
+| "Move Thursday's bookings to Friday", "weather this week", "payment reminders" | Runs the command box's schedule tools; messages it prepares wait in Approvals |
 
 Photos, screenshots, PDFs and text files can be attached (up to 4, 5 MB each).
 
 ## What it cannot do yet
 
-- **Book, move or cancel a booking.** It checks availability and offers days; you book. (The
-  existing move route has no availability re-check or gate at write time, so it is not exposed
-  to chat until it does.)
-- **Save or send a quote.** `prepare_quote` is a dry run. Sending a new quote still goes through
-  the lead flow and ServiceM8.
-- **Text messages**, ServiceM8 job edits, invoices.
+- **Texts are unproven.** ServiceM8 documents its text service for OAuth connections and Nova
+  is connected with an API key. Radar tries the send and reports ServiceM8's answer; a refusal
+  is shown as failed. Texts cannot wait in Approvals, so Draft mode blocks them.
+- **Move or cancel one booking by name.** Use the schedule commands ("move Thursday's bookings
+  to Friday"), which draft the customer message and leave the move as a button.
+- **Quotes with no measurable service** (a "commercial patio", a lead that names no service):
+  Radar says what is missing and does not invent a price.
+- Invoices and payments.
 - **Read email attachments** from customers (the mailbox sync does not store them).
 - Streaming: the reply appears when the step finishes, with a "Working" line meanwhile.
 
