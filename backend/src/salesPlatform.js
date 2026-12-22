@@ -2131,15 +2131,21 @@ export function installSalesPlatform(
         for (const c of connections) {
           if (!connectionHealth(c).credentialsReady) continue;
           const key = "dispatch-reconcile-v3:" + c.generation;
-          const previous = await unwrap(db.from("integration_tasks").select("id,state,attempts,next_attempt_at")
+          const previous = await unwrap(db.from("integration_tasks").select("id,state,attempts,next_attempt_at,lease_until")
             .eq("business_id", c.business_id).eq("kind", "dispatch_seed").eq("dedupe_key", key).maybeSingle());
+          // A run that dies mid-way (a deploy, a restart) is left "running" and is
+          // claimed again when its lease ends. After 12 such claims nothing claims
+          // it, and it is neither succeeded nor failed, so the calendar stops
+          // updating for good. Start it again.
+          const stranded = previous && previous.attempts >= 12 && (previous.state === "pending" ||
+            (previous.state === "running" && (!previous.lease_until || Date.parse(previous.lease_until) <= Date.now())));
           if (!previous) {
             const { error } = await db.from("integration_tasks").insert({ business_id: c.business_id, kind: "dispatch_seed", dedupe_key: key,
               payload: { generation: c.generation, recurring: true }, next_attempt_at:
                 new Date(Math.max(Date.now(), (Date.parse(c.last_sync_at) || 0) + reconciliationIntervalMs)).toISOString() });
             if (error && error.code !== "23505") throw error;
           }
-          else if (previous.state === "succeeded" || (previous.state === "failed" && previous.attempts >= 12 &&
+          else if (stranded || previous.state === "succeeded" || (previous.state === "failed" && previous.attempts >= 12 &&
               (!previous.next_attempt_at || Date.parse(previous.next_attempt_at) <= Date.now()))) {
             await unwrap(db.from("integration_tasks").update({ state: "pending", attempts: 0, lease_until: null,
               lease_token: null, next_attempt_at: new Date().toISOString() }).eq("id", previous.id)
