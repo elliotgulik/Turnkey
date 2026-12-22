@@ -41,6 +41,7 @@ const STOREY_SENSITIVE = ['house_wash', 'windows', 'gutter', 'spider']
 // Measured on a vague "full exterior" request; kept only when the property shows them.
 const SCOPE_WORDS = { roof_treatment: 'roof treatment', gutter: 'gutter clean', windows: 'exterior windows', driveway: 'driveway and paths', deck: 'deck', fence: 'fence' }
 const VAGUE_EXTRAS = ['roof_treatment', 'gutter', 'windows', 'driveway', 'deck', 'fence']
+const VAGUE_ALWAYS = ['windows', 'roof_treatment']
 /**
  * The storey answer from a lead form's notes, e.g. Meta's "how_many_storeys_is_your_property?: two".
  * Returns a propertyDetails-style value ('one' | 'two' | 'three_plus' | 'split') or null.
@@ -665,7 +666,9 @@ export function createJourneyEngine(deps) {
     // Vague request: keep only the extras the property itself shows (measured from outlines), before any estimating
     // fills gaps, so a deck or fence that isn't there never gets a made-up size.
     if (data(j).vagueScope && !data(j).vagueExpanded) {
-      const seen = VAGUE_EXTRAS.filter((k) => !asked.includes(k) && Number(a.quantities?.[k]?.quantity) > 0 && !['unknown', 'inferred'].includes(a.quantities[k].status))
+      // Elliot (22 Dec 2026): a vague request always gets house wash, windows and roof treatment; anything else
+      // (driveway, deck, fence, gutters) only when the property shows it.
+      const seen = VAGUE_EXTRAS.filter((k) => !asked.includes(k) && Number(a.quantities?.[k]?.quantity) > 0 && (VAGUE_ALWAYS.includes(k) || !['unknown', 'inferred'].includes(a.quantities[k].status)))
       const dropped = new Set(VAGUE_EXTRAS.filter((k) => !asked.includes(k) && !seen.includes(k)))
       const ATTR = { driveway: ['driveway_m2'], deck: ['deck_m2'], fence: ['fence_m', 'fence_sides'] }
       const droppedAttrs = new Set([...dropped].flatMap((k) => ATTR[k] || []))
@@ -673,7 +676,7 @@ export function createJourneyEngine(deps) {
       a.quantities = Object.fromEntries(Object.entries(a.quantities || {}).filter(([k]) => requested.includes(k)))
       a.unknowns = (a.unknowns || []).filter((u) => !droppedAttrs.has(u.attribute) && !dropped.has(u.service))
       data(j).requested = requested; data(j).vagueExpanded = { added: seen, at: iso() }
-      await activity(j, 'scope_expanded', 'success', `Vague request ("full exterior" or similar): quoting house wash plus ${seen.join(', ') || 'nothing else visible'}`)
+      await activity(j, 'scope_expanded', 'success', `Vague request ("full exterior" or similar): quoting house wash plus ${seen.join(', ') || 'nothing else measurable'}`)
     }
     const unknowns = [...(a.unknowns || [])]
     const assumptions = []

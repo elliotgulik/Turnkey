@@ -13,7 +13,7 @@ test('"full exterior clean" and the like are vague; named services are not', () 
 test('the quote email says what the house wash alone is and lists what else we saw', () => {
   const body = 'Hi Sam,\n\nThank you for getting in touch. Please find your quote attached.\n\nCheers'
   const out = withScopeNote(body, { houseWash: 480, extras: ['roof treatment', 'gutter clean', 'driveway and paths'] })
-  assert.match(out, /Just the house wash on its own is \$480, but as I wasn't 100% sure exactly what you're after, I've also included the roof treatment, gutter clean and driveway and paths I could see on your property\./)
+  assert.match(out, /Just the house wash on its own is \$480, but we wanted to quote everything so you can see what that would look like, so I've also included the roof treatment, gutter clean and driveway and paths\./)
   assert.equal(out.split('\n\n')[1].startsWith('Just the house wash'), true, 'right after the greeting')
   assert.equal(withScopeNote(body, null), body)
   assert.equal(scopeNoteText({ houseWash: 480, extras: [] }), null)
