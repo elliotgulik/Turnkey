@@ -188,3 +188,28 @@ test('classify: doing it themselves, or leaving it until they are back, is a dec
   assert.equal(classifyQuoteReply({ text: "I'm heading overseas for about two months, so I'll leave booking until I'm back." }).kind, 'decline')
   assert.notEqual(classifyQuoteReply({ text: 'Can you do it this week?' }).kind, 'decline')
 })
+
+test('a customer who names the one day that works is booked into ServiceM8 and told; a range or a refused booking is not', async () => {
+  const { approvals } = harness({ gateAction: 'approve' })
+  const deps = harnessDeps()
+  const booked = [], notes = []
+  const read = { confirmedDay: '2027-01-26', confirmedTime: null }
+  const mk = (bookResult) => createQuoteReplyHandler({ ...deps,
+    sm8Request: async (b, path, opts) => { if (path === '/note.json') notes.push(opts.body.note); return { data: {} } },
+    ai: { enabled: () => true, readQuoteChange: async () => read },
+    bookJob: async (b, a) => { booked.push(a); return bookResult } })
+  const email = { uuid: 'e-day', from_email: 'n@example.com', subject: 'Re: Your Quote', message_text: 'Tuesday 26 January works for us, thanks.' }
+  const job = { uuid: 'job-9', generated_job_id: 800, status: 'Quote', company_name: 'Sam Test' }
+  const r = await mk({ status: 'booked', start: '2027-01-26 10:00:00', staff: 'Jakob' }).handle('biz', email, job)
+  assert.equal(r.action, 'booked'); assert.deepEqual(booked[0], { jobNumber: 800, date: '2027-01-26', startTime: null })
+  assert.match(approvals.at(-1).payload.bodyText, /booked in for Tuesday 26 January at 10am/)
+  // Full day: nothing is confirmed to the customer, the job gets a note, and the reply is handled the usual way.
+  const before = approvals.length
+  const r2 = await mk({ status: 'not_booked', why: '2027-01-26 has no room (4 already booked)' }).handle('biz', { ...email, uuid: 'e-day2' }, job)
+  assert.notEqual(r2.action, 'booked'); assert.match(notes.at(-1), /did not book it: 2027-01-26 has no room/)
+  assert.ok(approvals.slice(before).every((a) => !/booked in for/.test(a.payload?.bodyText || '')))
+  // No single day named: bookJob is never called.
+  read.confirmedDay = null; const n = booked.length
+  await mk({ status: 'booked' }).handle('biz', { ...email, uuid: 'e-day3', message_text: 'Late January would be good.' }, job)
+  assert.equal(booked.length, n)
+})

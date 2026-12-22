@@ -287,7 +287,7 @@ export function createChatActions(d, h) {
       return { status: 'added' }
     },
 
-    async book_job(businessId, { job_number, date, start_time, hours, staff }, ctx) {
+    async book_job(businessId, { job_number, date, start_time, hours, staff, unless_booked }, ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return { error: 'date must be YYYY-MM-DD' }
       const time = /^\d{1,2}:\d{2}$/.test(String(start_time || '')) ? String(start_time).padStart(5, '0') : '10:00'
       const len = Math.min(Math.max(Number(hours) || 2, 0.5), 10)
@@ -304,7 +304,11 @@ export function createChatActions(d, h) {
       const endMin = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + Math.round(len * 60)
       if (endMin >= 24 * 60) return { error: 'That job would run past midnight' }
       const endWall = `${date} ${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}:00`
-      const dayActs = ((await d.readList(businessId, `/jobactivity.json?$filter=${enc('activity_was_scheduled eq 1')}`)) || []).filter((a) => String(a.active) !== '0' && String(a.start_date || '').startsWith(date))
+      const allActs = ((await d.readList(businessId, `/jobactivity.json?$filter=${enc('activity_was_scheduled eq 1')}`)) || []).filter((a) => String(a.active) !== '0')
+      const dayActs = allActs.filter((a) => String(a.start_date || '').startsWith(date))
+      // A reply that confirms a day must never add a second booking to a job that already has one coming up.
+      const todayWall = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(now()))
+      if (unless_booked && allActs.some((a) => a.job_uuid === j.uuid && String(a.start_date || '').slice(0, 10) >= todayWall)) return { status: 'already_booked' }
       if (dayActs.some((a) => a.job_uuid === j.uuid)) return { status: 'already_booked', date }
       const busy = (s) => dayActs.some((a) => a.staff_uuid === s.uuid && String(a.start_date) < endWall && startWall < String(a.end_date))
       const off = new Set((day.crew_off || []).map((n) => String(n).trim().split(/\s+/)[0].toLowerCase()))
@@ -315,7 +319,7 @@ export function createChatActions(d, h) {
       if (busy(who)) return { status: 'not_booked', why: `${who.first} already has a job at that time` }
       await d.sm8Request(businessId, '/jobactivity.json', { method: 'POST', body: { job_uuid: j.uuid, staff_uuid: who.uuid, start_date: startWall, end_date: endWall, activity_was_scheduled: 1 } })
       if (j.status === 'Quote') await d.sm8Request(businessId, `/job/${j.uuid}.json`, { method: 'POST', body: { status: 'Work Order' } })
-      await note(businessId, j.uuid, `Booked from Radar chat for ${startWall.slice(0, 16)} with ${who.first}.`).catch(() => null)
+      await note(businessId, j.uuid, `Booked ${unless_booked ? 'by Radar after the customer confirmed the day' : 'from Radar chat'} for ${startWall.slice(0, 16)} with ${who.first}.`).catch(() => null)
       await log(businessId, { automation: 'booking', stage: 'booked', outcome: 'success', actor: ctx.userId, summary: `Job #${j.generated_job_id} booked ${startWall.slice(0, 16)} with ${who.first} from Radar chat`, detail: { jobUuid: j.uuid } }).catch(() => {})
       ctx.receipts.push({ kind: 'booking', status: 'done', label: `Job #${j.generated_job_id} booked ${startWall.slice(0, 16)} with ${who.first}` })
       return { status: 'booked', job_number: j.generated_job_id, start: startWall, end: endWall, staff: who.first, in_servicem8: true, customer_told: false }

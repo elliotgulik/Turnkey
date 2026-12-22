@@ -616,7 +616,9 @@ export function installJourneyRoutes(app, h) {
   // ---------- replies to ServiceM8 quotes ----------
   // Every inbound email on a Quote job gets an answer: declines mark the job Unsuccessful,
   // objections get Nova's reply, the rest a short acknowledgement. Gated by the email assistant's mode.
-  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null, onAccepted: async (b, jobUuid) => {
+  const quoteReplies = h.readServiceM8List && h.salesPlatform?.request ? createQuoteReplyHandler({ db, readList: h.readServiceM8List, sm8Request: (b, path, opts) => h.salesPlatform.request(b, path, opts), email: deps.email, gate: deps.gate, enqueueApproval, senderName: deps.senderName || (async () => 'Elliot'), log, now, ai: deps.ai || null, corrections: deps.corrections || null,
+    // A customer confirming a day books through the same checked action the chat uses (capacity, crew, hard stop).
+    bookJob: chat?.tools?.book_job ? async (b, { jobNumber, date, startTime }) => chat.tools.book_job(b, { job_number: jobNumber, date, start_time: startTime || undefined, unless_booked: true }, { userId: null, receipts: [] }) : null, onAccepted: async (b, jobUuid) => {
       // The Radar journey that quoted this ServiceM8 job, if any.
       const { data } = await db.from('ai_journeys').select('id,data').eq('business_id', b).order('created_at', { ascending: false }).limit(1000)
       const j = (data || []).find((x) => ['quote', 'approved'].some((k) => String(x.data?.handoff?.[k]?.url || '').toLowerCase().includes(String(jobUuid).toLowerCase())))

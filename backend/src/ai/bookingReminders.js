@@ -73,7 +73,18 @@ export function createBookingReminders({ db, readList, sendSms, email = null, ga
       try { onJob = JSON.parse(job.badges || '[]') } catch { onJob = [] }
       if (onJob.some((b) => reminderBadges.has(b))) { r.outcome = 'servicem8_automation'; continue }
       const contacts = (await readList(businessId, `/jobcontact.json?$filter=${enc(`job_uuid eq '${a.job_uuid}' and active eq 1`)}`).catch(() => [])) || []
-      const c = contacts.find((x) => /job/i.test(x.type || '') && (x.mobile || x.email)) || contacts.find((x) => x.mobile || x.email) || null
+      let c = contacts.find((x) => /job/i.test(x.type || '') && (x.mobile || x.phone || x.email)) || contacts.find((x) => x.mobile || x.phone || x.email) || null
+      // A job with an empty contact card (a repeat booking typed in by hand, #774 on 22 Dec 2026): use the client's
+      // card, then the number or email staff wrote in the job description.
+      if (!c && job.company_uuid) {
+        const cc = (await readList(businessId, `/companycontact.json?$filter=${enc(`company_uuid eq '${job.company_uuid}'`)}`).catch(() => [])) || []
+        c = cc.find((x) => String(x.active) !== '0' && (x.mobile || x.phone || x.email)) || null
+      }
+      if (!c) {
+        const text = String(job.job_description || '')
+        const m = text.match(/(?:\+?64|0)\s?2\d(?:[\s-]?\d){6,8}/), em = text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)
+        if (m || em) c = { first: job.company_name, mobile: m ? m[0] : '', email: em ? em[0] : '' }
+      }
       const mobile = normaliseMobile(c?.mobile) || normaliseMobile(c?.phone)
       if (!mobile && !c?.email) { r.outcome = 'no_contact'; if (!dryRun) await log(businessId, { automation: 'auto_booking', stage: 'booking_reminder', outcome: 'escalated', summary: `No mobile or email on job #${job.generated_job_id}: booking reminder not sent`, detail: { key: key(a), jobUuid: a.job_uuid } }).catch(() => {}); continue }
       const message = reminderText({ firstName: c.first || job.company_name, address: job.job_address, startWall: a.start_date })

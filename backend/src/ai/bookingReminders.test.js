@@ -77,3 +77,16 @@ test('nightly summary lists the quiet sends once, at 8pm', async () => {
   assert.equal(r.sent, true); assert.equal(r.total, 4); assert.equal(notes.length, 1); assert.doesNotMatch(notes[0].message, /Old #1/)
   assert.equal((await mk(eight + 120000).run('biz')).skipped, 'already_sent'); assert.equal(notes.length, 1)
 })
+
+test('a job with an empty contact card is reminded on the number written in its description', async () => {
+  const texts = [], logs = []
+  const q = { select: () => q, eq: () => q, gte: () => q, limit: async () => ({ data: logs, error: null }) }
+  const readList = async (b, path) => {
+    const p = decodeURIComponent(path)
+    if (p.startsWith('/jobactivity')) return [{ job_uuid: 'job-2', start_date: '2026-12-18 10:00:00' }]
+    if (p.startsWith('/job.json')) return [{ uuid: 'job-2', active: 1, status: 'Work Order', generated_job_id: '101', company_name: 'Sam', job_address: '1 Example Road', job_description: 'Repeat booking. Contact: 021 000 0000, sam@example.com', badges: '' }]
+    return []
+  }
+  const r = createBookingReminders({ db: { from: () => q }, readList, now: () => NOW, log: async (b, e) => logs.push(e), gate: async () => ({ action: 'execute', reasons: [] }), sendSms: async (b, m) => texts.push(m), email: { send: async () => {} } })
+  assert.equal((await r.scan('biz')).results[0].outcome, 'sent'); assert.equal(texts[0].to, '+64210000000'); assert.match(texts[0].message, /^Hi Sam,/)
+})

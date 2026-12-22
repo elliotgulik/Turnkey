@@ -84,7 +84,7 @@ const unwrap = async (q) => { const { data, error } = await q; if (error) throw 
  * @param {() => number} [d.now]
  * @param {number} [d.lookbackDays]
  */
-export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null, applyQuoteChange = null, quotePdf = null, onAccepted = null }) {
+export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate, enqueueApproval, senderName, log, now = () => Date.now(), lookbackDays = 3, answerer = null, ai = null, corrections = null, applyQuoteChange = null, quotePdf = null, onAccepted = null, bookJob = null }) {
   const sm8Wall = (ms) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Pacific/Auckland', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms)).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}` }
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
@@ -133,6 +133,25 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
     }
     const reopened = job.status === 'Unsuccessful'
     if (c.kind === 'decline' && reopened) return { kind: c.kind, action: 'ignored' }
+    // The customer names the one day that works: put it in the ServiceM8 calendar as a Work Order with a crew member
+    // (Elliot, 22 Dec 2026). Only a day they stated themselves is booked; a range or a question never is.
+    if (c.kind !== 'decline' && bookJob && ai?.readQuoteChange && ai.enabled?.('triage')) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(now()))
+      const ch = await ai.readQuoteChange({ customerText: e.message_text || '', today, quoted: [], available: [] }).catch(() => null)
+      if (ch?.confirmedDay) {
+        if (reopened) await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Quote' } })
+        const b = await bookJob(businessId, { jobNumber: job.generated_job_id, date: ch.confirmedDay, startTime: ch.confirmedTime }).catch((err) => ({ status: 'not_booked', why: err.message }))
+        if (b?.status === 'booked') {
+          const dayText = new Intl.DateTimeFormat('en-NZ', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(`${ch.confirmedDay}T12:00:00Z`)).replace(',', '')
+          const h = Number(String(b.start).slice(11, 13)), mm = String(b.start).slice(14, 16)
+          const timeText = `${h % 12 || 12}${mm === '00' ? '' : `:${mm}`}${h < 12 ? 'am' : 'pm'}`
+          const sent = await reply(businessId, { ...base, kind: 'booked', subject, bodyText: `Hi ${name},\n\nPerfect, you're booked in for ${dayText} at ${timeText}. We'll send a reminder the day before.\n\nCheers,\n${sender}` }, { category: 'quote_acceptance', confidence: 0.95, title: `Booked ${who}: ${dayText} ${timeText} with ${b.staff}` })
+          await log(businessId, { automation: 'auto_booking', stage: 'booked_from_reply', outcome: 'success', summary: `Job #${job.generated_job_id} booked ${dayText} ${timeText} with ${b.staff} after the customer confirmed the day`, detail: { jobUuid: job.uuid } }).catch(() => {})
+          return { kind: 'date_confirmed', action: 'booked', status: sent }
+        }
+        if (b?.status !== 'already_booked') await note(businessId, job.uuid, `Customer said ${ch.confirmedDay}${ch.confirmedTime ? ` ${ch.confirmedTime}` : ''} works, but Radar did not book it: ${b?.why || b?.error || 'unknown reason'}. Book it by hand or offer another day.`).catch(() => {})
+      }
+    }
     if (booked) c.kind = /\?/.test(e.message_text || '') ? 'question' : 'other'
     if (c.kind === 'decline') {
       await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Unsuccessful' } })
