@@ -115,7 +115,7 @@ export function createJourneyDeps(o) {
     const [g, settings] = await Promise.all([globalControls(p.businessId), settingsMap(p.businessId)])
     // Quote follow-ups use their own automation once an owner switches it on (so they can go autonomous
     // alone); until then they follow the email assistant, whose Draft mode parks them for approval.
-    const key = ['create_booking', 'offer_slots', 'cancel_booking', 'release_booking'].includes(p.step) ? 'auto_booking' : p.step === 'send_quote' ? 'quote_generation' : p.step === 'quote_followup' && settings.quote_followups?.enabled ? 'quote_followups' : 'email_assistant'
+    const key = ['create_booking', 'offer_slots', 'cancel_booking', 'release_booking', 'booking_reminder'].includes(p.step) ? 'auto_booking' : p.step === 'send_quote' ? 'quote_generation' : p.step === 'quote_followup' && settings.quote_followups?.enabled ? 'quote_followups' : 'email_assistant'
     const setting = settings[key]
     const measurement = p.step === 'send_quote' || p.step === 'create_booking' ? { validationBacked: !!p.journey?.data?.assessment?.validationBacked, reliable: p.journey?.data?.quote?.reliable !== false } : null
     return gateAction({ global: g, setting, confidence: p.confidence, escalations: p.escalations, category: p.category, valueInclGst: p.valueInclGst, kind: p.kind || (key === 'auto_booking' ? 'booking' : 'email'), step: p.step, uncertaintyPct: p.uncertaintyPct, measurement, spend: { monthNzd: await monthSpend(p.businessId) }, env: { liveLock: process.env.AI_LIVE_ACTIONS_LOCK === '1' } })
@@ -259,7 +259,9 @@ export function createJourneyDeps(o) {
       const staffRows = await unwrap(db.from('ai_staff_profiles').select('*').eq('business_id', p.businessId).eq('active', true))
       if (!staffRows.length) return { slots: [], rejected: { crew: 1 }, horizonDays: 14, reason: 'No crew profiles' }
       const from = nzDateString(new Date(now() + 86400000))
-      const to = new Date(now() + 16 * 86400000).toISOString()
+      // A later start (a customer asking for "late January") reads the calendar out to two weeks past that day.
+      const later = /^\d{4}-\d{2}-\d{2}$/.test(String(p.fromDate || '')) && p.fromDate > from ? Date.parse(`${p.fromDate}T00:00:00Z`) : null
+      const to = new Date((later && later < now() + 200 * 86400000 ? later : now()) + 16 * 86400000).toISOString()
       const [events, reserved] = await Promise.all([
         unwrap(db.from('calendar_events').select('start_time,end_time,details,title').eq('business_id', p.businessId).gte('start_time', new Date(now()).toISOString()).lte('start_time', to)),
         unwrap(db.from('ai_bookings').select('staff_key,start_utc,end_utc').eq('business_id', p.businessId).in('status', ['reserved', 'written', 'confirmed']).gte('start_utc', new Date(now()).toISOString())),

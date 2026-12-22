@@ -129,6 +129,11 @@ export function createAssessor({ db = null, linz, vision = null, now = () => Dat
       }
       if (providersTried.some((t) => t.startsWith('linz_addresses:error')) && propertyMatch.ambiguous) propertyMatch.reason = `LINZ lookup failed; ${propertyMatch.reason}`
     }
+    // Elliot (22 Dec 2026): an address with a street number is never asked for again. When the map cannot place it,
+    // quote it as a typical home and have the quote ask the customer to confirm the address.
+    if (propertyMatch.ambiguous && /^\s*(?:\d+[a-z]?\s*\/\s*)?\d+[a-z]?\s+\S/i.test(String(p.address || ''))) {
+      propertyMatch = { ambiguous: false, confidence: 0.2, guessed: true, notFound: true, full: String(p.address).trim(), reason: `${propertyMatch.reason || 'Address not found on the map'}: priced as a typical home`, alternatives: propertyMatch.candidates || [] }
+    }
     if (propertyMatch.ambiguous) return { attributes, quantities: {}, unknowns, lat, lng, sources: [...sources], propertyMatch, assessmentId: null, providersTried }
 
     // 2. Parcel and buildings: LINZ (parcel, then outlines inside it) and the
