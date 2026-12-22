@@ -155,3 +155,17 @@ test('follow-ups send without approval by default (Elliot, 22 Dec 2026); blocked
     assert.equal(held.sent.length, 0, action)
   }
 })
+
+test('drafts left waiting from before are released: the due step sends, earlier ones are closed', async () => {
+  const h = harness()
+  h.db.items.push({ business_id: 'b', status: 'pending', idempotency_key: `quote_followup:${A}:1` })
+  h.db.items.push({ business_id: 'b', status: 'pending', idempotency_key: `quote_followup:${A}:2` })
+  await h.f.scan('b')
+  assert.equal(h.sent.length, 1)
+  assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':1')).status, 'expired')
+  assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':2')).status, 'executed')
+  await h.f.scan('b'); assert.equal(h.sent.length, 1)
+  const rejected = harness()
+  rejected.db.items.push({ business_id: 'b', status: 'rejected', idempotency_key: `quote_followup:${A}:2` })
+  await rejected.f.scan('b'); assert.equal(rejected.sent.length, 0)
+})

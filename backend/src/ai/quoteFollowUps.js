@@ -136,10 +136,12 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
     if (keys.length) await db.from('ai_approval_items').update({ status: 'expired' }).eq('business_id', businessId).eq('status', 'pending').in('idempotency_key', keys)
   }
 
-  async function alreadyDone(businessId, jobUuid, step) {
+  async function alreadyDone(businessId, jobUuid, step, autoSend) {
     const keys = []
     for (let s = step; s <= QUOTE_FOLLOW_UP_STEPS.length; s++) keys.push(key(jobUuid, s))
     const rows = await unwrap(db.from('ai_approval_items').select('idempotency_key,status').eq('business_id', businessId).in('idempotency_key', keys))
+    // A draft left waiting from when follow-ups needed approval is not a send: it goes out now.
+    if (autoSend) return rows.some((x) => x.status !== 'pending')
     return rows.length > 0
   }
 
@@ -164,7 +166,7 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       if (!step) { r.outcome = 'not_due'; return }
       r.step = step.step
       if (q.lastOutAt && t - fromWall(q.lastOutAt) < MIN_GAP_MS) { r.outcome = 'too_soon'; return }
-      if (await alreadyDone(businessId, q.jobUuid, step.step)) { r.outcome = 'done'; return }
+      if (await alreadyDone(businessId, q.jobUuid, step.step, cfg.autoSend !== false)) { r.outcome = 'done'; return }
       const known = settled.get(q.jobUuid)
       if (known && known.until > t) { r.outcome = known.outcome; r.jobNumber = known.jobNumber; return }
       let job
@@ -190,6 +192,8 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
         if (!inHours) { r.outcome = 'waiting_for_hours'; return }
         await email.send({ businessId, kind: 'quote_followup', ...msg, jobUuid: q.jobUuid, jobNumber: job.generated_job_id, idempotencyKey: key(q.jobUuid, step.step) })
         // A record of the send under the same key, so later sweeps see this step as done.
+        // A draft of this step left waiting earlier is closed as sent rather than left in Approvals.
+        await db.from('ai_approval_items').update({ status: 'executed' }).eq('business_id', businessId).eq('status', 'pending').eq('idempotency_key', key(q.jobUuid, step.step))
         await enqueueApproval(businessId, { kind: 'email_draft', automation: 'quote_followups', idempotency_key: key(q.jobUuid, step.step), status: 'executed', priority: 'low', confidence: 0.95, title: `Quote follow-up ${step.step} sent to ${who}`.slice(0, 200), reason: d.reasons?.join(', ') || null, payload: { approvalKind: 'email_draft', ...msg, servicem8: { jobUuid: q.jobUuid, jobNumber: job.generated_job_id, kind: 'quote_followup', step: step.step } } }).catch(() => null)
         await expireEarlier(businessId, q.jobUuid, step.step)
         r.outcome = 'sent'
