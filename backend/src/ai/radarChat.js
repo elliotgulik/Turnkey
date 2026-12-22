@@ -180,6 +180,7 @@ export function createRadarChat(d) {
       const staff = (await unwrap(db.from('ai_staff_profiles').select('staff_key,display_name,unavailable_days,active').eq('business_id', businessId).eq('active', true))) || []
       const cfg = (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null))?.pricing_config?.schedulingRules || {}
       const maxPerDay = Number(cfg.maxJobsPerDay) || 4
+      const noBefore = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.noBookingsBefore || '')) ? cfg.noBookingsBefore : null
       const out = []
       for (let i = 0; i < days; i++) {
         const t = nzMidnight(from_date) + i * DAY + 12 * 3600000
@@ -188,8 +189,9 @@ export function createRadarChat(d) {
         const off = staff.filter((s) => (s.unavailable_days || []).some((u) => String(u?.date || u).slice(0, 10) === date)).map((s) => s.display_name)
         const crew = staff.length - off.length
         // Sundays are ordinary working days for Nova (Elliot, 21 Dec 2026).
-        const room = crew <= 0 ? 0 : Math.max(0, Math.min(maxPerDay, crew * 2) - booked)
-        out.push({ date, day, booked, room, crew_off: off, note: crew <= 0 ? 'No crew available' : null })
+        const closed = noBefore && date < noBefore
+        const room = crew <= 0 || closed ? 0 : Math.max(0, Math.min(maxPerDay, crew * 2) - booked)
+        out.push({ date, day, booked, room, crew_off: off, note: closed ? `No bookings before ${noBefore}` : crew <= 0 ? 'No crew available' : null })
       }
       return { days: out, standard_starts: ['10:00am', '1:30pm (smaller jobs)'], rule: `Up to ${maxPerDay} jobs a day (two crews, two jobs each)` }
     },

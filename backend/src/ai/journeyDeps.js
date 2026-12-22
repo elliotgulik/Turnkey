@@ -258,9 +258,14 @@ export function createJourneyDeps(o) {
     async find(p) {
       const staffRows = await unwrap(db.from('ai_staff_profiles').select('*').eq('business_id', p.businessId).eq('active', true))
       if (!staffRows.length) return { slots: [], rejected: { crew: 1 }, horizonDays: 14, reason: 'No crew profiles' }
-      const from = nzDateString(new Date(now() + 86400000))
+      const cfgRow = await unwrap(db.from('businesses').select('pricing_config').eq('id', p.businessId).maybeSingle()).catch(() => null)
+      // "No bookings before this day" (Elliot, 22 Dec 2026: nothing before 3 Jan): never offer or take an earlier one.
+      const floor = /^\d{4}-\d{2}-\d{2}$/.test(String(cfgRow?.pricing_config?.schedulingRules?.noBookingsBefore || '')) ? cfgRow.pricing_config.schedulingRules.noBookingsBefore : null
+      const tomorrow = nzDateString(new Date(now() + 86400000))
+      const from = floor && floor > tomorrow ? floor : tomorrow
+      if (floor && (!p.fromDate || p.fromDate < floor)) p = { ...p, fromDate: floor }
       // A later start (a customer asking for "late January") reads the calendar out to two weeks past that day.
-      const later = /^\d{4}-\d{2}-\d{2}$/.test(String(p.fromDate || '')) && p.fromDate > from ? Date.parse(`${p.fromDate}T00:00:00Z`) : null
+      const later = /^\d{4}-\d{2}-\d{2}$/.test(String(p.fromDate || '')) && p.fromDate >= from && p.fromDate > tomorrow ? Date.parse(`${p.fromDate}T00:00:00Z`) : null
       const to = new Date((later && later < now() + 200 * 86400000 ? later : now()) + 16 * 86400000).toISOString()
       const [events, reserved] = await Promise.all([
         unwrap(db.from('calendar_events').select('start_time,end_time,details,title').eq('business_id', p.businessId).gte('start_time', new Date(now()).toISOString()).lte('start_time', to)),
@@ -271,7 +276,6 @@ export function createJourneyDeps(o) {
         ...reserved.map((b) => ({ staffIds: [b.staff_key], startUtc: b.start_utc, endUtc: b.end_utc })),
       ]
       const wx = await weatherFor(p.businessId)
-      const cfgRow = await unwrap(db.from('businesses').select('pricing_config').eq('id', p.businessId).maybeSingle()).catch(() => null)
       const found = await findSlots({
         rules: cfgRow?.pricing_config?.schedulingRules || {},
         job: p.job, staff: staffRows.map((s) => ({ id: s.staff_key, name: s.display_name, skills: s.skills, independent: s.independent, unavailable: s.unavailable_days })),
