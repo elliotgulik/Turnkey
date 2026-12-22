@@ -437,6 +437,9 @@ export function installJourneyRoutes(app, h) {
     for (const job of jobs) {
       if (!isNewLeadJob(job)) { skipped.push({ jobId: job.id, reason: 'not_a_new_lead' }); continue }
       await unwrap(db.from('ai_lead_events').upsert({ business_id: businessId, source_table: 'jobs', source_id: job.id, job_id: job.id, origin: job.details?.historicalImport ? 'import' : 'live', source: String(job.details?.externalSource || job.details?.source || 'manual').toLowerCase(), source_created_at: job.created_at }, { onConflict: 'business_id,source_table,source_id', ignoreDuplicates: true }))
+      // A lead Radar already handled once keeps its finished event, so queueing it again did nothing (Karl Purvis,
+      // 22 Dec 2026). Staff asking again means run it again.
+      await db.from('ai_lead_events').update({ state: 'pending', attempts: 0, next_attempt_at: new Date(now()).toISOString(), lease_until: null, lease_token: null, last_error: null, skip_reason: null }).eq('business_id', businessId).eq('job_id', job.id).in('state', ['succeeded', 'failed', 'skipped'])
       queued.push(job.id)
     }
     await log(businessId, { automation: 'quote_generation', stage: 'leads_queued', actor: userId, summary: `${queued.length} existing lead(s) queued for Duet by staff` })

@@ -55,9 +55,11 @@ export function createBookingReminders({ db, readList, sendSms, email = null, ga
     const byJob = new Map()
     for (const a of acts.sort((x, y) => String(x.start_date).localeCompare(String(y.start_date)))) if (a.job_uuid && !byJob.has(a.job_uuid)) byJob.set(a.job_uuid, a)
     if (!byJob.size) return { checked: 0, results: [] }
-    const done = await db.from('ai_activity_log').select('detail').eq('business_id', businessId).eq('stage', 'booking_reminder').gte('created_at', new Date(t - 3 * 24 * HOUR).toISOString()).limit(1000)
+    const done = await db.from('ai_activity_log').select('detail,outcome').eq('business_id', businessId).eq('stage', 'booking_reminder').gte('created_at', new Date(t - 3 * 24 * HOUR).toISOString()).limit(1000)
     if (done.error) throw done.error
-    const sent = new Set((done.data || []).map((r) => r.detail?.key).filter(Boolean))
+    // A "no contact" row is a flag for staff, not a claim: once a number is added the reminder still goes.
+    const sent = new Set((done.data || []).filter((r) => !r.detail?.noContact).map((r) => r.detail?.key).filter(Boolean))
+    const flagged = new Set((done.data || []).filter((r) => r.detail?.noContact).map((r) => r.detail?.key).filter(Boolean))
     const badges = (await readList(businessId, '/badge.json').catch(() => [])) || []
     const reminderBadges = new Set(badges.filter((b) => REMINDER_BADGE.test(b.name || '')).map((b) => b.uuid))
     const results = []
@@ -86,7 +88,7 @@ export function createBookingReminders({ db, readList, sendSms, email = null, ga
         if (m || em) c = { first: job.company_name, mobile: m ? m[0] : '', email: em ? em[0] : '' }
       }
       const mobile = normaliseMobile(c?.mobile) || normaliseMobile(c?.phone)
-      if (!mobile && !c?.email) { r.outcome = 'no_contact'; if (!dryRun) await log(businessId, { automation: 'auto_booking', stage: 'booking_reminder', outcome: 'escalated', summary: `No mobile or email on job #${job.generated_job_id}: booking reminder not sent`, detail: { key: key(a), jobUuid: a.job_uuid } }).catch(() => {}); continue }
+      if (!mobile && !c?.email) { r.outcome = 'no_contact'; if (!dryRun && !flagged.has(key(a))) await log(businessId, { automation: 'auto_booking', stage: 'booking_reminder', outcome: 'escalated', summary: `No mobile or email on job #${job.generated_job_id}: booking reminder not sent`, detail: { key: key(a), jobUuid: a.job_uuid, noContact: true } }).catch(() => {}); continue }
       const message = reminderText({ firstName: c.first || job.company_name, address: job.job_address, startWall: a.start_date })
       r.to = mobile || c.email; r.message = message
       if (dryRun) { r.outcome = 'would_send'; continue }
