@@ -74,14 +74,15 @@ export async function applyQuoteChange({ request, jobUuid, plan, gstRate = 0.15,
 
 /**
  * Free days Radar may offer, from the ServiceM8 calendar, crew and forecast (slots.find).
+ * afterDay starts the search at a later date (a customer asking for "late January"), so the calendar is read there.
  * Offers are not held: the customer picks one and the booking goes through the normal approval.
  */
-export async function freeTimes({ slots, businessId, job, services, totalInclGst, beforeDay = null, limit = 3 }) {
+export async function freeTimes({ slots, businessId, job, services, totalInclGst, beforeDay = null, afterDay = null, limit = 3 }) {
   if (!slots?.find) return []
   const lat = num(job?.lat), lng = num(job?.lng)
   const exGst = num(totalInclGst) != null ? totalInclGst / 1.15 : 500
   const elapsedMin = Math.min(480, Math.max(90, Math.round(exGst / 120 * 60 / 30) * 30))
-  const r = await slots.find({ businessId, job: { lat: lat ?? undefined, lng: lng ?? undefined, elapsedMin, crew: 1, services: services?.length ? services : ['house_wash'], valueExGst: exGst } }).catch(() => ({ slots: [] }))
+  const r = await slots.find({ businessId, ...(afterDay ? { fromDate: afterDay } : {}), job: { lat: lat ?? undefined, lng: lng ?? undefined, elapsedMin, crew: 1, services: services?.length ? services : ['house_wash'], valueExGst: exGst } }).catch(() => ({ slots: [] }))
   const seen = new Set(), out = []
   for (const s of (r.slots || []).slice().sort((a, b) => Date.parse(a.startUtc) - Date.parse(b.startUtc))) {
     if (beforeDay && s.date >= beforeDay) continue

@@ -6,6 +6,8 @@
 import { freshText, emailType } from './activityFeed.js'
 
 const MIN = 60000
+/** Sends that are summarised once a night instead of announced one by one (Elliot, 22 Dec 2026). */
+export const QUIET_KINDS = Object.freeze(['followup', 'review'])
 const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
 const lines = (xs, n) => clip(xs.filter(Boolean).map((x) => clip(x, n)).join('  '), n * 2).split('  ').join('\n')
 const money = (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? `$${Math.round(n).toLocaleString('en-NZ')}` : null }
@@ -62,10 +64,10 @@ export function recapFor(out, asked, job = {}, summary = null) {
     return { kind, title: clip(`Quote sent · ${price || 'price on PDF'} · ${ref}`, 90), message: lines([services.join(', ') || 'Services on the quote', job.address], 150) }
   }
   if (kind === 'followup') {
-    return { kind, title: clip(`Follow-up sent · ${ref}`, 90), message: clip(`Check-in on the ${price ? `${price} ` : ''}quote${services.length ? ` (${services.join(', ')})` : ''}. No reply from them yet.`, 300) }
+    return { kind, who: ref, title: clip(`Follow-up sent · ${ref}`, 90), message: clip(`Check-in on the ${price ? `${price} ` : ''}quote${services.length ? ` (${services.join(', ')})` : ''}. No reply from them yet.`, 300) }
   }
   if (/invoice/i.test(subject)) return { kind: 'invoice', title: clip([`Invoice sent`, price, ref].filter(Boolean).join(' · '), 90), message: clip(services.join(', ') || gist(out.message_text, 120), 200) }
-  if (/how did we do|review/i.test(subject)) return { kind: 'review', title: clip(`Review request sent · ${ref}`, 90), message: 'Asked for a Google review.' }
+  if (/how did we do|review/i.test(subject)) return { kind: 'review', who: ref, title: clip(`Review request sent · ${ref}`, 90), message: 'Asked for a Google review.' }
   const they = summary?.they || (asked ? firstPoint(asked.message_text || asked.subject) : null)
   const we = summary?.we || firstPoint(out.message_text || out.subject, 110)
   const title = clip(`${asked ? 'Replied' : 'Email sent'} · ${ref}`, 90)
@@ -108,8 +110,10 @@ export function createEmailRecaps({ db, readList, notify, log, summarise = null,
       const r = recapFor(e, asked, jobs.get(e.related_object_uuid) || {}, summary)
       sent.push({ emailUuid: e.uuid, ...r })
       if (dryRun) continue
-      await Promise.resolve(notify(db, { business_id: businessId, type: 'email_sent', title: r.title, message: r.message, url: '/index.html?open=ai&tab=activity' })).catch(() => {})
-      await log(businessId, { automation: 'email_assistant', stage: 'email_recap', outcome: 'info', summary: r.title, detail: { emailUuid: e.uuid, jobUuid: e.related_object_uuid } }).catch(() => {})
+      // Routine automated sends (follow-ups, review requests) get no alert of their own: the nightly summary lists them.
+      const quiet = QUIET_KINDS.includes(r.kind)
+      if (!quiet) await Promise.resolve(notify(db, { business_id: businessId, type: 'email_sent', title: r.title, message: r.message, url: '/index.html?open=ai&tab=activity' })).catch(() => {})
+      await log(businessId, { automation: 'email_assistant', stage: 'email_recap', outcome: 'info', summary: r.title, detail: { emailUuid: e.uuid, jobUuid: e.related_object_uuid, kind: r.kind, quiet, who: r.who || null } }).catch(() => {})
     }
     return { seen: out.length, sent }
   }

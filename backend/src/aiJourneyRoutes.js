@@ -7,6 +7,9 @@ import { createDuetWorker, MAX_ATTEMPTS } from './ai/duetWorker.js'
 import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
 import { createQuoteReplyHandler } from './ai/quoteReplies.js'
+import { createInfoReplies } from './ai/infoReplies.js'
+import { createBookingReminders } from './ai/bookingReminders.js'
+import { createNightlySummary } from './ai/nightlySummary.js'
 import { createQuoteFollowUps, followUpSteps, sm8Wall } from './ai/quoteFollowUps.js'
 import { createExternalAutomations } from './ai/externalAutomations.js'
 import { createRepliedBadge } from './ai/repliedBadge.js'
@@ -704,6 +707,16 @@ export function installJourneyRoutes(app, h) {
     const jobUuids = Array.isArray(req.body?.jobUuids) ? req.body.jobUuids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50) : null
     return quoteFollowUps.scan(req.businessId, { dryRun: req.body?.dryRun === true, jobUuids })
   }))
+  // Replies to Radar's address question arrive in ServiceM8's inbound email: hand them to the waiting enquiry.
+  const infoReplies = h.readServiceM8List ? createInfoReplies({ db, readList: h.readServiceM8List, engine, log, now, notify: h.sendNotification || null }) : null
+  app.post(`${base}/info-replies/scan`, ...guard, route(async (req) => { if (!infoReplies) throw fail('ServiceM8 is not available on this server', 501); return infoReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true }) }))
+  // Radar's own pre-booking reminder text (ServiceM8's needs a badge on the job).
+  const reminderConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.bookingReminders || {}
+  const bookingReminders = h.readServiceM8List && deps.sm8Messaging?.sendSms ? createBookingReminders({ db, readList: h.readServiceM8List, sendSms: (b, m) => deps.sm8Messaging.sendSms(b, m), email: deps.email, gate: deps.gate, log, now, settings: reminderConfig }) : null
+  app.post(`${base}/booking-reminders/scan`, ...guard, route(async (req) => { if (!bookingReminders) throw fail('ServiceM8 texting is not available on this server', 501); return bookingReminders.scan(req.businessId, { dryRun: req.body?.dryRun === true }) }))
+  // One evening notification listing the day's follow-ups, reminders and review requests.
+  const nightlySummary = h.sendNotification ? createNightlySummary({ db, notify: h.sendNotification, log, now }) : null
+  app.post(`${base}/nightly-summary`, ...guard, route(async (req) => { if (!nightlySummary) throw fail('Notifications are not available on this server', 501); return nightlySummary.run(req.businessId, { dryRun: req.body?.send !== true, force: true }) }))
   // ---------- automations outside Radar (Claude scheduled tasks, ServiceM8's own) ----------
   // Radar records an owner's change; a Claude session applies it and reports back through sync.
   const external = createExternalAutomations({ db, now, log })
@@ -820,6 +833,9 @@ export function installJourneyRoutes(app, h) {
         }
         await engine.tick(businessId).catch((e) => console.warn('[AI journeys]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 5 === 0) await pollCrewLocations().catch((e) => console.warn('[AI job time]', e.code || e.message))
+        if (infoReplies && Math.floor(now() / 60000) % 4 < 2) await infoReplies.scan(businessId).catch((e) => console.warn('[AI info replies]', businessId, e.code || e.message))
+        if (bookingReminders && Math.floor(now() / 60000) % 10 < 2) await bookingReminders.scan(businessId).catch((e) => console.warn('[AI booking reminders]', businessId, e.code || e.message))
+        if (nightlySummary) await nightlySummary.run(businessId).catch((e) => console.warn('[AI nightly summary]', businessId, e.code || e.message))
         if (quoteReplies) await quoteReplies.scan(businessId).catch((e) => console.warn('[AI quote replies]', businessId, e.code || e.message))
         if (emailRecaps && Math.floor(now() / 60000) % 4 < 2) await emailRecaps.scan(businessId).catch((e) => console.warn('[AI email recaps]', businessId, e.code || e.message))
         if (Math.floor(now() / 60000) % 30 < 2) await learning.sweep(businessId, { feed: activityFeed.feed }).catch((e) => console.warn('[AI learning]', businessId, e.code || e.message))

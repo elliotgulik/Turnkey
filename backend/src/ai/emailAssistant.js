@@ -125,13 +125,14 @@ export const COMMAND_SCHEMA = {
 export const QUOTE_CHANGE_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['add', 'remove', 'reissue', 'asks_availability', 'before_day'],
+  required: ['add', 'remove', 'reissue', 'asks_availability', 'before_day', 'after_day'],
   properties: {
     add: { type: 'array', items: { type: 'string' }, description: 'Keys from AVAILABLE the customer clearly wants added to the quote. Empty when they only ask a price.' },
     remove: { type: 'array', items: { type: 'string' }, description: 'Keys from QUOTED the customer clearly wants taken off. Usually empty.' },
     reissue: { type: 'boolean', description: 'They ask for the quote to be updated, reissued or resent.' },
     asks_availability: { type: 'boolean', description: 'They ask when we can come, what availability we have, or for a date.' },
     before_day: { type: ['string', 'null'], description: 'YYYY-MM-DD if they want it done before a date (e.g. Christmas = 2026-12-24 this year). Null otherwise.' },
+    after_day: { type: ['string', 'null'], description: 'YYYY-MM-DD of the first day they could have it done, when they name a later time ("late January" = the 20th of that month, "after the 10th", "when I am back on 3 Feb"). Null when they want it soon or name no time.' },
   },
 }
 
@@ -341,7 +342,8 @@ Use the conversation history and context only to understand the newest message. 
     const { parsed, model: usedModel, usage } = await structured({ system, user, schema: QUOTE_CHANGE_SCHEMA, effort: 'low', maxTokens: 500 })
     const okAdd = new Set(available.map((a) => a.key)), okRemove = new Set(quoted.map((q) => q.key))
     const day = typeof parsed.before_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.before_day) ? parsed.before_day : null
-    return { add: (parsed.add || []).filter((k) => okAdd.has(k)), remove: (parsed.remove || []).filter((k) => okRemove.has(k)), reissue: !!parsed.reissue, asksAvailability: !!parsed.asks_availability, beforeDay: day, model: usedModel, usage }
+    const after = typeof parsed.after_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.after_day) ? parsed.after_day : null
+    return { add: (parsed.add || []).filter((k) => okAdd.has(k)), remove: (parsed.remove || []).filter((k) => okRemove.has(k)), reissue: !!parsed.reissue, asksAvailability: !!parsed.asks_availability, beforeDay: day, afterDay: after, model: usedModel, usage }
   }
 
   /**

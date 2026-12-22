@@ -214,7 +214,7 @@
         checkUser();
         if (!response.ok) throw Object.assign(Error(data.error || "Request failed"), {code:data.code,status:response.status,missingFields:data.missingFields});
         return data;
-      }, 30000, "Request timed out. Please retry.", controller);
+      }, /^\/api\/ai\/(approvals\/[^/]+\/decision|command|quote-followups)/.test(path) ? 150000 : 30000, "Request timed out. Please retry.", controller);
     } finally { opts.signal?.removeEventListener('abort', abort); }
   }
 

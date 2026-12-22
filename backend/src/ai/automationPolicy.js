@@ -14,7 +14,7 @@ export const AUTOMATIONS = Object.freeze([
 export const AUTOMATION_KEYS = AUTOMATIONS.map(([k]) => k)
 export const MODES = ['draft', 'assisted', 'autonomous']
 /** Steps that send fixed, owner-written wording and need no owner activation of live actions beyond their own Autonomous mode. */
-export const ROUTINE_STEPS = Object.freeze(['quote_followup'])
+export const ROUTINE_STEPS = Object.freeze(['quote_followup', 'booking_reminder'])
 
 export const DEFAULT_RULES = Object.freeze({
   assistedMinConfidence: 0.9,
