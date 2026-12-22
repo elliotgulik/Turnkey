@@ -97,7 +97,8 @@ export function createDuetWorker(d) {
       const message = String(e.code ? `${e.code}: ${e.message}` : e.message).slice(0, 500)
       await finish({ state: 'failed', last_error: message, next_attempt_at: iso(now() + delay), ...(exhausted ? { attempts: MAX_ATTEMPTS } : {}) })
       structuredLog(exhausted ? 'error' : 'warn', 'lead_event.failed', { ...fields, error: message, retry_in_ms: exhausted ? null : delay, exhausted, auth_failure: auth })
-      await log(ev.business_id, { automation: 'quote_generation', stage: exhausted ? 'lead_event_dead' : 'lead_event_retry', outcome: 'failed', job_id: ev.job_id || null, summary: (exhausted ? 'Lead automation stopped: ' : 'Lead automation will retry: ') + message, detail: { eventId: ev.id, attempts: ev.attempts, authFailure: auth } }).catch(() => {})
+      // A retry is not a failure: only giving up is logged as one.
+      await log(ev.business_id, { automation: 'quote_generation', stage: exhausted ? 'lead_event_dead' : 'lead_event_retry', outcome: exhausted ? 'failed' : 'info', job_id: ev.job_id || null, summary: (exhausted ? 'Lead automation stopped: ' : 'Lead automation will retry: ') + message, detail: { eventId: ev.id, attempts: ev.attempts, authFailure: auth } }).catch(() => {})
       if ((exhausted || auth) && d.sendNotification) await d.sendNotification(db, { business_id: ev.business_id, type: 'general', title: auth ? 'Duet needs a reconnected account' : 'A lead could not be processed automatically', message, url: '/index.html?open=ai' }).catch(() => {})
     }
   }

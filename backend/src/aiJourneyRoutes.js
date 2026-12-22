@@ -836,9 +836,12 @@ export function installJourneyRoutes(app, h) {
   return { engine, deps, tick, captureOutcomes, readinessFor, worker, converter, jobTimeReport, pollCrewLocations }
 }
 
-function looksLikeCustomer(email) {
+/** False for senders that are never a customer writing in: system mail, marketing, and ServiceM8's relay (its replies are read from the job by the quote-reply scan). */
+export function looksLikeCustomer(email) {
   const from = String(email.from_address || '').toLowerCase()
-  if (!from || /no-?reply|noreply|mailer-daemon|notification|newsletter|@servicem8\.com|@xero\.com|@google\.com|@stripe\.com|@facebookmail\.com/.test(from)) return false
+  if (!from || /no-?reply|noreply|mailer-daemon|notification|newsletter|[@.]servicem8\.com|@xero\.com|@google\.com|@stripe\.com|@facebookmail\.com|@apps\.myob\.com|@(engage|email|mailer|news|marketing|notify)\./.test(from)) return false
+  // Canva <product@engage.canva.com>, marketing@…: a mailbox name no person writes from.
+  if (/(^|[<\s])(marketing|product|donotreply|do-not-reply)@/.test(from)) return false
   if (/unsubscribe|view in browser/i.test(email.body_text || '')) return false
   return true
 }

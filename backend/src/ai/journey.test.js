@@ -661,3 +661,32 @@ test('a decline by email closes the journey and marks the ServiceM8 job Unsucces
   assert.deepEqual(marked, [journey.id])
   assert.ok(h.logs.some((l) => l.stage === 'quote_marked_unsuccessful' && l.outcome === 'success'))
 })
+
+test('an email whose first reading fails is read again on the next pass, and makes no customer record meanwhile', async () => {
+  const h = harness()
+  const triage = h.deps.triage
+  let fail = true
+  let customers = 0
+  h.deps.identity.resolveCustomer = async ({ email }) => { customers++; return { customerId: 'c-' + email, created: true } }
+  h.deps.triage = async (j, email) => { if (fail) throw new Error('model unavailable'); return triage(j, email) }
+  await assert.rejects(h.engine.onInboundEmail('biz', h.email('e1')), /model unavailable/)
+  const [j] = [...h.store.rows.values()]
+  assert.equal(j.state, 'new'); assert.equal(customers, 0)
+  await h.engine.tickOne(j); assert.equal(customers, 0, 'a tick on an unread enquiry creates nothing')
+  fail = false
+  const again = await h.engine.onInboundEmail('biz', h.email('e1'))
+  assert.equal(again.duplicate, undefined, 'the retry is not treated as already handled')
+  assert.notEqual(again.journey.state, 'new'); assert.ok(again.journey.data.lastTriage)
+  assert.equal(again.journey.data.emails.filter((x) => x.id === 'e1').length, 1)
+})
+
+test('an email enquiry never read is closed after three days instead of being woken every pass', async () => {
+  const h = harness()
+  h.deps.triage = async () => { throw new Error('model unavailable') }
+  await assert.rejects(h.engine.onInboundEmail('biz', h.email('e1')))
+  const [j] = [...h.store.rows.values()]
+  j.created_at = new Date(h.deps.now()).toISOString()
+  h.tick(2 * 86400000); await h.engine.tickOne(j); assert.equal(j.state, 'new')
+  h.tick(2 * 86400000); await h.engine.tickOne(j)
+  assert.equal(j.state, 'closed'); assert.equal(j.blocked_reason, 'never read'); assert.equal(h.sent.length, 0)
+})
