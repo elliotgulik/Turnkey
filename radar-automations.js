@@ -160,7 +160,7 @@
       <label>Name <input name="name" type="text" maxlength="200" value="${esc(d.name || t.name)}"></label>
       <label>Schedule <input name="schedule" type="text" value="${esc(cron)}" placeholder="0 8 * * 1-5" ${cron ? '' : 'disabled'}></label>
       <p class="ai-muted">${cron ? `Now: ${esc(scheduleText(cron))}. Five fields: minute, hour, day of month, month, day of week (Auckland time).` : 'A one-off task has no repeating schedule.'}</p>
-      <label>Instructions <textarea name="prompt" rows="14" spellcheck="false">${esc(d.prompt || t.prompt || '')}</textarea></label>`, async (f) => {
+      ${d.prompt || t.prompt ? `<label>Instructions <textarea name="prompt" rows="14" spellcheck="false">${esc(d.prompt || t.prompt)}</textarea></label>` : '<p class="ai-muted">This task\'s instructions are not loaded into Radar yet, so they cannot be edited here. Ask Claude to change them.</p>'}`, async (f) => {
       const patch = {}
       const name = String(f.get('name') || '').trim(), schedule = String(f.get('schedule') || '').trim(), prompt = String(f.get('prompt') || '')
       if (name && name !== t.name) patch.name = name

@@ -68,3 +68,11 @@ test('overview attention clears resolved approvals while preserving historical f
     assert.deepEqual((await read()).attention,{pendingApprovals:1,failures:0},'new unresolved work still appears')
   }finally{automation.stop()}
 })
+
+test('looksLikeCustomer: people pass; marketing, system mail and ServiceM8\'s relay do not', async () => {
+  const { looksLikeCustomer } = await import('./aiJourneyRoutes.js')
+  const from = (from_address, body_text = 'Hi, can I get a quote for a house wash?') => looksLikeCustomer({ from_address, body_text })
+  for (const ok of ['Sarah Kay <sarah.kay@gmail.com>', 'accounts@pdcstudio.co.nz', 'oliver@kontent.co.nz', 'Product Manager <jo.product@example.com>']) assert.equal(from(ok), true, ok)
+  for (const no of ['Canva <product@engage.canva.com>', 'marketing@engage.canva.com', 'Ankit Kumar <messaging-service@post.servicem8.com>', 'EnviroChem <Invoices@apps.myob.com>', 'noreply@example.com', '']) assert.equal(from(no), false, no)
+  assert.equal(from('sarah@gmail.com', 'Great deals! Unsubscribe here'), false)
+})

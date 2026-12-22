@@ -88,6 +88,7 @@ export function factsFromPropertyDetails(pd = {}) {
  * @property {string|null} next_action_at
  */
 
+const STALE_UNREAD_MS = 3 * 86400000 // matches the worker's three-day window for reading an email again
 export function createJourneyEngine(deps) {
   const { store, log, gate, now = () => Date.now() } = deps
   const iso = (ms = now()) => new Date(ms).toISOString()
@@ -289,7 +290,14 @@ export function createJourneyEngine(deps) {
     data(j).emails.push({ id: email.id, at: email.sent_at, direction: 'received' })
     markStep(j, dedupeKey, {})
     await save(j, { last_email_id: email.id })
-    await handleInbound(j, email)
+    try { await handleInbound(j, email) } catch (e) {
+      // Reading failed (the model call, usually): forget this attempt so the worker's next pass reads the email again,
+      // rather than leaving an enquiry nobody classified (four sat at "new" from 17 to 22 Dec 2026).
+      delete data(j).steps[dedupeKey]
+      data(j).emails = data(j).emails.filter((x) => x.id !== email.id)
+      await save(j, {}).catch(() => {})
+      throw e
+    }
     return { journey: j }
   }
 
@@ -563,13 +571,14 @@ export function createJourneyEngine(deps) {
 
   async function stepIdentify(j) {
     const f = data(j).facts
+    // Nothing has been read yet: wait, and make no customer record for an email nobody has classified.
+    if (!data(j).requested?.length && !data(j).lastTriage) { await save(j, { waiting_on: 'system' }); return }
     if (!j.customer_id) {
       const r = await deps.identity.resolveCustomer({ businessId: j.business_id, email: j.email_address, name: f.name || null, phone: f.phone || null, address: f.property_address || null })
       j.customer_id = r.customerId
       if (r.created) await activity(j, 'customer_created', 'success', 'New customer record created from the enquiry')
       else if (r.customer) { f.name ||= r.customer.name; f.phone ||= r.customer.phone; if (!f.property_address && r.customer.address) { f.property_address = r.customer.address; f.addressFromRecord = true } }
     }
-    if (!data(j).requested?.length && !data(j).lastTriage) { await save(j, { waiting_on: 'system' }); return }
     const missing = REQUIRED_FOR_QUOTE.filter((k) => (k === 'services' ? !data(j).requested?.length : k === 'property_address' ? !hasStreetAddress(f[k]) : !f[k]))
     if (missing.length) return askCustomer(j, missing.map((m) => ({ key: m, why: m === 'property_address' && f.property_address ? 'the address given has no street number' : 'needed to prepare a quote', question: m === 'property_address' ? 'What is the full street address of the property (number, street and suburb)?' : undefined })))
     await setState(j, 'assessing', { waiting_on: null })
@@ -994,6 +1003,13 @@ export function createJourneyEngine(deps) {
   async function tickOne(j) {
     const businessId = j.business_id
     if (j.waiting_on === 'customer' && !['awaiting_info', 'slots_offered', 'quote_sent'].includes(j.state)) { await save(j, { next_action_at: null }); return false }
+    // An email enquiry that was opened but never read (its first reading failed and the retry window passed) has
+    // nothing to act on: close it instead of waking it every pass.
+    if (j.state === 'new' && j.channel === 'email' && !data(j).lastTriage && !data(j).requested?.length && j.created_at && Date.parse(iso()) - Date.parse(j.created_at) > STALE_UNREAD_MS) {
+      await activity(j, 'journey_closed', 'info', 'Closed: this email was never read by Radar, so nothing was sent or quoted')
+      await setState(j, 'closed', { waiting_on: null, next_action_at: null, blocked_reason: 'never read' })
+      return false
+    }
     if (j.state === 'quote_sent' && j.quote_id) {
       const status = await deps.records.quoteStatus({ businessId, quoteId: j.quote_id })
       if (status === 'accepted') { const accepted = await onQuoteAccepted(j.id); await trackHandoffs(accepted || j); return true }
