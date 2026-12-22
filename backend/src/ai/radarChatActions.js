@@ -304,7 +304,7 @@ export function createChatActions(d, h) {
       const endMin = Number(time.slice(0, 2)) * 60 + Number(time.slice(3)) + Math.round(len * 60)
       if (endMin >= 24 * 60) return { error: 'That job would run past midnight' }
       const endWall = `${date} ${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}:00`
-      const dayActs = (await d.readList(businessId, `/jobactivity.json?$filter=${enc(`activity_was_scheduled eq 1 and active eq 1 and start_date ge '${date} 00:00:00' and start_date le '${date} 23:59:59'`)}`).catch(() => [])) || []
+      const dayActs = ((await d.readList(businessId, `/jobactivity.json?$filter=${enc('activity_was_scheduled eq 1')}`)) || []).filter((a) => String(a.active) !== '0' && String(a.start_date || '').startsWith(date))
       if (dayActs.some((a) => a.job_uuid === j.uuid)) return { status: 'already_booked', date }
       const busy = (s) => dayActs.some((a) => a.staff_uuid === s.uuid && String(a.start_date) < endWall && startWall < String(a.end_date))
       const off = new Set((day.crew_off || []).map((n) => String(n).trim().split(/\s+/)[0].toLowerCase()))

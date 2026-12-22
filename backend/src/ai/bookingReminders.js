@@ -49,7 +49,8 @@ export function createBookingReminders({ db, readList, sendSms, email = null, ga
     if (hour < sendHours[0] || hour >= sendHours[1]) return { checked: 0, results: [], quietHours: true }
     // Bookings starting within the lead time. Overnight catch-up: anything the quiet hours skipped is sent at 8am.
     const from = sm8Wall(t + minNoticeHours * HOUR), to = sm8Wall(t + leadHours * HOUR)
-    const acts = (await readList(businessId, `/jobactivity.json?$filter=${enc(`activity_was_scheduled eq 1 and active eq 1 and start_date ge '${from}' and start_date le '${to}'`)}`)) || []
+    // ServiceM8 rejects date-range filters on bookings (400, seen live 22 Dec 2026): read scheduled bookings and cut here.
+    const acts = ((await readList(businessId, `/jobactivity.json?$filter=${enc('activity_was_scheduled eq 1')}`)) || []).filter((a) => String(a.active) !== '0' && String(a.start_date || '') >= from && String(a.start_date || '') <= to)
     // One reminder per job and start time, however many crew are on it.
     const byJob = new Map()
     for (const a of acts.sort((x, y) => String(x.start_date).localeCompare(String(y.start_date)))) if (a.job_uuid && !byJob.has(a.job_uuid)) byJob.set(a.job_uuid, a)

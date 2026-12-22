@@ -8,10 +8,12 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 /** Title and message for the day's rows (ai_activity_log rows, any order). */
 export function summarise(rows) {
   const names = (xs) => [...new Set(xs.filter(Boolean))]
-  const recap = rows.filter((r) => r.stage === 'email_recap' && r.detail?.quiet)
+  // Rows logged before the quiet flag existed are recognised by their title.
+  const kindOf = (r) => r.detail?.kind || (/^Follow-up sent/.test(r.summary || '') ? 'followup' : /^Review request sent/.test(r.summary || '') ? 'review' : null)
+  const recap = rows.filter((r) => r.stage === 'email_recap')
   const who = (r) => r.detail?.who || String(r.summary || '').split(' · ').slice(1).join(' · ')
-  const followUps = names(recap.filter((r) => r.detail.kind === 'followup').map(who))
-  const reviews = names(recap.filter((r) => r.detail.kind === 'review').map(who))
+  const followUps = names(recap.filter((r) => kindOf(r) === 'followup').map(who))
+  const reviews = names(recap.filter((r) => kindOf(r) === 'review').map(who))
   const reminders = names(rows.filter((r) => r.stage === 'booking_reminder_sent').map((r) => String(r.summary || '').split(' · ').slice(1).join(' · ')))
   const failed = names(rows.filter((r) => r.outcome === 'failed' && /follow|reminder/.test(r.stage || '')).map((r) => r.summary))
   const total = followUps.length + reviews.length + reminders.length
