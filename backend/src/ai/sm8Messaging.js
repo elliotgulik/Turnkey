@@ -59,8 +59,8 @@ export function withEstimateNote(text, on) {
 export function scopeNoteText({ houseWash, extras = [] } = {}) {
   if (!extras.length) return null
   const list = extras.length > 1 ? `${extras.slice(0, -1).join(', ')} and ${extras.at(-1)}` : extras[0]
-  const hw = Number(houseWash) > 0 ? `Just the house wash on its own is $${Math.round(Number(houseWash)).toLocaleString('en-NZ')}, but as` : 'As'
-  return `${hw} I wasn't 100% sure exactly what you're after, I've also included the ${list} I could see on your property. Pick and choose whatever suits, just let me know which ones you'd like and I'll update the quote for you.`
+  const hw = Number(houseWash) > 0 ? `Just the house wash on its own is $${Math.round(Number(houseWash)).toLocaleString('en-NZ')}, but` : 'As I wasn\'t 100% sure exactly what you\'re after,'
+  return `${hw} we wanted to quote everything so you can see what that would look like, so I've also included the ${list}. Pick and choose whatever suits, just let me know which ones you'd like and I'll update the quote for you.`
 }
 export function withScopeNote(text, note) {
   const line = scopeNoteText(note || {})

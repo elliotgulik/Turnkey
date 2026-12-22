@@ -16,7 +16,7 @@ const S = { type: 'string' }
 export const ACTION_TOOLS = [
   { name: 'list_leads', description: 'New leads in the Leads inbox that have not been quoted yet: who, where, what they asked for, and whether Radar is already working on them.', input_schema: obj([], {}) },
   { name: 'quote_lead', description: 'Have Radar measure and price a lead from the Leads inbox (job_id from list_leads). The finished quote waits in Approvals; this returns it when ready.', input_schema: obj(['job_id'], { job_id: S }) },
-  { name: 'quote_property', description: `Start a quote for someone who is not in the Leads inbox (a phone enquiry, a walk-up): Radar measures the property, prices it and parks the quote in Approvals. services use these keys: ${SERVICES.join(', ')}.`, input_schema: obj(['name', 'email', 'address', 'services'], { name: S, email: S, phone: S, address: S, services: { type: 'array', items: S }, storeys: { type: 'integer' }, notes: S }) },
+  { name: 'quote_property', description: `Start a quote for someone who is not in the Leads inbox (a phone enquiry, a walk-up): Radar measures the property, prices it and parks the quote in Approvals. services use these keys: ${SERVICES.join(', ')}.`, input_schema: obj(['name', 'email', 'address', 'services'], { name: S, email: S, phone: S, address: S, services: { type: 'array', items: S }, storeys: { type: 'integer' }, notes: S, vague: { type: 'boolean', description: 'true when the customer only asked for a full exterior clean or similar without naming services' } }) },
   { name: 'list_approvals', description: 'Everything waiting in Approvals: quotes ready to send, drafted replies, booking offers. Shows price lines and message text.', input_schema: obj([], {}) },
   { name: 'decide_approval', description: "Approve (and send) or reject one item from list_approvals. Approving a quote creates the ServiceM8 job and sends the quote through ServiceM8; approving a drafted email sends it. Only when the owner clearly said to send, approve or reject that item. price_changes edits a quote's line prices first; body/subject edit a drafted email first.", input_schema: obj(['approval_id', 'decision'], { approval_id: S, decision: { type: 'string', enum: ['approve', 'reject'] }, price_changes: { type: 'array', items: obj(['service', 'price_incl_gst'], { service: S, price_incl_gst: { type: 'number' } }) }, body: S, subject: S, note: S }) },
   { name: 'get_job', description: 'A ServiceM8 job by its job number: status, customer contact, quote lines and total, booking, and the recent emails and notes on it. Read this before emailing, texting or changing a job.', input_schema: obj(['job_number'], { job_number: S }) },
@@ -31,7 +31,7 @@ export const ACTION_TOOLS = [
 
 export const ACTION_LABELS = { list_leads: 'Checking the Leads inbox', quote_lead: 'Measuring and pricing the lead', quote_property: 'Measuring and pricing', list_approvals: 'Checking Approvals', decide_approval: 'Sending what you approved', get_job: 'Reading the ServiceM8 job', send_job_email: 'Sending the email through ServiceM8', send_text: 'Sending the text', send_quote: 'Sending the quote through ServiceM8', set_job_status: 'Updating the job', add_job_note: 'Adding the note', book_job: 'Booking the job', schedule_command: 'Working on the schedule' }
 
-export const ACTION_RULES = `- Quotes: for a lead in the Leads inbox use list_leads then quote_lead; for anyone else use quote_property. Both park the quote in Approvals. When the owner says send it, decide_approval approve: that creates the ServiceM8 job and sends the quote through ServiceM8. If a quote cannot be priced (no service named, nothing measurable), say what is missing; never make a price up.
+export const ACTION_RULES = `- Quotes: for a lead in the Leads inbox use list_leads then quote_lead; for anyone else use quote_property. Both park the quote in Approvals. When the owner says send it, decide_approval approve: that creates the ServiceM8 job and sends the quote through ServiceM8. A vague request ("full exterior clean", "the whole outside") is never a reason to ask: call quote_property with vague true and services house_wash, windows and roof_treatment; Radar adds a driveway, deck, fence or gutters when the property shows them, and the quote email says what the house wash alone costs. If a quote still cannot be priced (nothing measurable), say what is missing; never make a price up.
 - "Do all the leads" means list_leads, then quote_lead for each one not already in hand, then tell the owner what is waiting and what could not be priced.
 - A ServiceM8 job is named by its job number. Read it with get_job before emailing, texting or changing it. Emails and texts go to the contact saved on the job.
 - Email by default; text only when the owner says text or SMS. Texts are short, plain, no links unless asked.
@@ -105,15 +105,16 @@ export function createChatActions(d, h) {
       return out
     },
 
-    async quote_property(businessId, { name, email, phone, address, services, storeys, notes }, ctx) {
+    async quote_property(businessId, { name, email, phone, address, services, storeys, notes, vague }, ctx) {
       need(d.startLead, 'Quoting')
       const to = String(email || '').trim().toLowerCase()
       if (!EMAIL_RE.test(to)) return { error: 'A customer email address is needed to send a quote. Ask the owner for it.' }
       if (!/\d/.test(String(address || ''))) return { error: 'A street number and street are needed to measure the property.' }
       const requested = [...new Set((Array.isArray(services) ? services : []).map((s) => String(s).toLowerCase().trim()).filter((s) => SERVICES.includes(s)))]
+      if (vague && !requested.includes('house_wash')) requested.unshift('house_wash')
       if (!requested.length) return { error: `Name at least one service: ${SERVICES.join(', ')}` }
       const key = `chat:${sha(`${to}|${String(address).toLowerCase()}|${requested.join(',')}`)}`
-      const r = await d.startLead(businessId, { id: null, key, name: clip(name, 120), email: to, phone: phone ? clip(phone, 30) : null, address: clip(address, 200), requested, notes: notes ? clip(notes, 500) : null, source: 'Radar chat', propertyDetails: Number(storeys) >= 1 ? { storeys: Number(storeys) } : null, submittedAt: new Date(now()).toISOString() })
+      const r = await d.startLead(businessId, { id: null, key, name: clip(name, 120), email: to, phone: phone ? clip(phone, 30) : null, address: clip(address, 200), requested, vague: !!vague, notes: notes ? clip(notes, 500) : null, source: 'Radar chat', propertyDetails: Number(storeys) >= 1 ? { storeys: Number(storeys) } : null, submittedAt: new Date(now()).toISOString() })
       const id = r?.journey?.id
       if (!id) return { error: 'Radar could not start the quote' }
       const out = await waitForApproval(businessId, async () => (await unwrap(db.from('ai_journeys').select('id,state,data,waiting_on').eq('business_id', businessId).eq('id', id).limit(1)))?.[0] || null)
