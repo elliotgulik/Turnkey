@@ -184,7 +184,9 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       const d = await gate({ businessId, step: 'quote_followup', confidence: 0.95, escalations: [], kind: 'email' })
       const who = `#${job.generated_job_id} ${contact.first || job.company_name || contact.email}`
       if (d.action === 'blocked') { r.outcome = 'blocked'; r.reasons = d.reasons; return }
-      if (d.action === 'execute') {
+      // Elliot, 22 Dec 2026: follow-ups always send, no approval. Only the emergency stop, the automation
+      // being switched off (blocked) or shadow mode hold them; pricing_config.quoteFollowUps.autoSend=false restores approvals.
+      if (d.action === 'execute' || (cfg.autoSend !== false && d.action === 'approve')) {
         if (!inHours) { r.outcome = 'waiting_for_hours'; return }
         await email.send({ businessId, kind: 'quote_followup', ...msg, jobUuid: q.jobUuid, jobNumber: job.generated_job_id, idempotencyKey: key(q.jobUuid, step.step) })
         // A record of the send under the same key, so later sweeps see this step as done.
