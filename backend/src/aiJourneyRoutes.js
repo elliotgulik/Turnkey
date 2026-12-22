@@ -818,7 +818,7 @@ export function installJourneyRoutes(app, h) {
         if (Math.floor(now() / 60000) % 10 < 2) await leadProgress.sync(businessId).catch((e) => console.warn('[AI lead progress]', businessId, e.code || e.message))
         if (repliedBadge && Math.floor(now() / 60000) % 10 >= 2 && Math.floor(now() / 60000) % 10 < 4) await repliedBadge.sync(businessId).catch((e) => console.warn('[AI replied badge]', businessId, e.code || e.message))
         // Every ~30 minutes: two email-list reads per sweep is plenty for a day-scale sequence.
-        if (quoteFollowUps && Math.floor(now() / 60000) % 30 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))
+        if (quoteFollowUps && Math.floor(now() / 60000) % 15 < 2) await quoteFollowUps.scan(businessId).catch((e) => console.warn('[AI quote follow-ups]', businessId, e.code || e.message))
         if (new Date(now()).getUTCHours() === 14) await captureOutcomes(businessId).catch(() => {}) // ~03:00 NZDT, once per two-minute tick in that hour is cheap and idempotent
       }
     } catch (e) { console.warn('[AI journey worker]', e.code || e.message) } finally { running = false }
