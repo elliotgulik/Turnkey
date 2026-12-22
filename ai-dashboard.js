@@ -33,7 +33,7 @@
   const EXISTING = { quote_followups: 'ServiceM8 already sends quote follow-ups (4 emails over 14 days). Leave this off so customers don\'t get duplicates.', property_measurement: 'Measurements come from the TurnKey Google Earth extension and the measure page.', schedule_optimisation: 'Uses the Post Office weather planning forecast and thresholds.' }
   const KIND_LABEL = { email_draft: 'Email draft', booking_proposal: 'Proposed booking', quote: 'Generated quote', measurement: 'Measurement', pricing_anomaly: 'Unusual price', schedule_conflict: 'Scheduling conflict', complaint: 'Complaint', failed_automation: 'Failed automation', customer_reply: 'Customer reply to answer' }
   const state = { tab: 'chat', range: 30, loaded: false }
-  const PRIMARY = ['chat', 'overview', 'approvals', 'activity']
+  const PRIMARY = ['chat', 'overview', 'approvals', 'activity', 'automations']
   const SECONDARY = ['journeys', 'quote', 'ml', 'jobtime', 'activation', 'operations']
   const panels = new Map()
   const TAB_INFO = {
@@ -43,6 +43,7 @@
     approvals: ['Approvals', 'Review quotes, replies and bookings before they go out.'],
     quote: ['Quote check', 'Try your measurements without creating or sending a quote.'],
     activity: ['Activity', 'Every quote, email, text, follow-up and booking, from Radar, the team and customers.'],
+    automations: ['Automations', 'Every automation in one place: Radar, Claude scheduled tasks and ServiceM8. Switch them on or off and edit them.'],
     ml: ['Learning', 'Improve estimates with your completed jobs and reviewed prices.'],
     activation: ['Settings', 'Manage your team, accuracy checks and live actions.'],
     operations: ['System health', 'Check background processing and manage message templates.'],
@@ -59,7 +60,7 @@
     }
   }
   function reset() {
-    reads.clear(); panels.clear(); automationsCache = null; root.TK_RADAR_CHAT?.reset()
+    reads.clear(); panels.clear(); automationsCache = null; root.TK_RADAR_CHAT?.reset(); root.TK_RADAR_AUTOMATIONS?.reset()
     clearInterval(refreshTimer); clearTimeout(warmTimer)
     state.tab = 'chat'; state.approvalStatus = null; state.journeyFilter = null; state.activityFilter = null; state.activityType = null; state.activityDays = '7'; state.activityQ = ''
     if (el()) el().replaceChildren()
@@ -160,6 +161,14 @@
       // The chat keeps its own state and polling; the panel cache and 30-second redraws don't apply.
       if (root.TK_RADAR_CHAT) root.TK_RADAR_CHAT.mount(panel.node, { api: rawApi })
       else panel.node.innerHTML = '<p class="ai-muted">Radar chat did not load. Refresh the page.</p>'
+      freshness('')
+      renderStop().catch(() => {})
+      return
+    }
+    if (tab === 'automations') {
+      // Keeps its own state like the chat: a redraw every 30 seconds would close an open editor.
+      if (root.TK_RADAR_AUTOMATIONS) root.TK_RADAR_AUTOMATIONS.mount(panel.node, { api: rawApi })
+      else panel.node.innerHTML = '<p class="ai-muted">Automations did not load. Refresh the page.</p>'
       freshness('')
       renderStop().catch(() => {})
       return
