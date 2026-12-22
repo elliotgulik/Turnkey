@@ -90,7 +90,7 @@ test('fromWall reads ServiceM8 Auckland wall time back to the same instant', () 
 })
 
 test('Draft mode: one follow-up per due quote parks for approval; replied, ServiceM8-followed, booked and young quotes are left alone', async () => {
-  const { f, db, sent, jobReads } = harness()
+  const { f, db, sent, jobReads } = harness({ settings: { autoSend: false } })
   const r = await f.scan('b')
   const by = Object.fromEntries(r.results.map((x) => [x.job, x.outcome]))
   assert.deepEqual(by, { [A]: 'approval', [B]: 'customer_replied', [C]: 'servicem8_automation', [D]: 'status_work_order', [E]: 'not_due' })
@@ -109,7 +109,7 @@ test('Draft mode: one follow-up per due quote parks for approval; replied, Servi
 })
 
 test('a later step replaces an earlier draft nobody sent', async () => {
-  const h = harness()
+  const h = harness({ settings: { autoSend: false } })
   h.db.items.push({ business_id: 'b', status: 'pending', idempotency_key: `quote_followup:${A}:1` })
   await h.f.scan('b')
   assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':1')).status, 'expired')
@@ -142,4 +142,16 @@ test('never two of our emails to one customer within 20 hours', async () => {
   const r = await h.f.scan('b')
   assert.equal(r.results.find((x) => x.job === A).outcome, 'too_soon')
   assert.equal(h.sent.filter((m) => m.jobUuid === A).length, 0)
+})
+
+test('follow-ups send without approval by default (Elliot, 22 Dec 2026); blocked and shadow still hold them', async () => {
+  const h = harness({ action: 'approve' })
+  const r = await h.f.scan('b')
+  assert.equal(r.results.find((x) => x.job === A).outcome, 'sent'); assert.equal(h.sent.length, 1)
+  assert.equal(h.db.items[0].status, 'executed')
+  for (const action of ['blocked', 'shadow']) {
+    const held = harness({ action })
+    await held.f.scan('b')
+    assert.equal(held.sent.length, 0, action)
+  }
 })
