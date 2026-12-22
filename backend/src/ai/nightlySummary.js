@@ -24,21 +24,24 @@ export function summarise(rows) {
   return { title: clip(title, 90), message, total, failed: failed.length }
 }
 
-export function createNightlySummary({ db, notify, log, now = () => Date.now(), hour = 20 }) {
+export function createNightlySummary({ db, notify, log, now = () => Date.now(), hour = 17 }) {
   async function run(businessId, { dryRun = false, force = false } = {}) {
     const t = now(), p = nzParts(t)
     if (!force && Number(p.hour) !== hour) return { skipped: 'not_time' }
     const day = `${p.year}-${p.month}-${p.day}`
-    // Auckland's day so far: at most 24 hours back, cut to rows stamped with today's Auckland date.
+    // The last 24 hours.
     const res = await db.from('ai_activity_log').select('stage,outcome,summary,detail,created_at').eq('business_id', businessId).gte('created_at', new Date(t - 24 * 3600000).toISOString()).in('stage', ['email_recap', 'booking_reminder_sent', 'booking_reminder_failed', 'quote_followup', 'nightly_summary']).limit(2000)
     if (res.error) throw res.error
-    const today = (res.data || []).filter((r) => { const q = nzParts(Date.parse(r.created_at)); return `${q.year}-${q.month}-${q.day}` === day })
-    if (!force && today.some((r) => r.stage === 'nightly_summary')) return { skipped: 'already_sent' }
-    const s = summarise(today)
+    const rows = res.data || []
+    const sameDay = (r) => { const q = nzParts(Date.parse(r.created_at)); return `${q.year}-${q.month}-${q.day}` === day }
+    if (!force && rows.some((r) => r.stage === 'nightly_summary' && sameDay(r))) return { skipped: 'already_sent' }
+    // Everything since yesterday's summary, so a send after 5pm is counted the next afternoon.
+    const s = summarise(rows)
     if (dryRun) return { ...s, day }
     // Claim first: the worker passes every two minutes and must send one summary, not thirty.
     await log(businessId, { automation: 'quote_followups', stage: 'nightly_summary', outcome: 'info', summary: s.title, detail: { day, total: s.total } })
-    await Promise.resolve(notify(db, { business_id: businessId, type: 'general', title: s.title, message: s.message, url: '/index.html?open=ai&tab=activity' })).catch(() => {})
+    // Nothing sent, nothing to say: the owner asked for fewer notifications, not a daily empty one.
+    if (s.total || s.failed) await Promise.resolve(notify(db, { business_id: businessId, type: 'general', title: s.title, message: s.message, url: '/index.html?open=ai&tab=activity' })).catch(() => {})
     return { ...s, day, sent: true }
   }
   return { run }

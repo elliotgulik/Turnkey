@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createRadarChat, closeOpenTools } from './radarChat.js'
+import { createRadarChat, closeOpenTools, dropOldThinking } from './radarChat.js'
 
 const DEFAULTS = { ai_chat_tasks: { attempts: 0, status: 'queued', receipts: [] }, ai_chat_messages: { receipts: [], attachments: [] }, ai_chat_conversations: { transcript: [] } }
 // A small in-memory stand-in for the supabase client: the filters radarChat uses.
@@ -173,4 +173,16 @@ test('search finds a customer and their emails', async () => {
   const r = await chat.tools.search_records(BIZ, { query: 'casey' })
   assert.equal(r.customers[0].id, 'c1')
   assert.equal(r.emails[0].id, 'e1')
+})
+
+test('earlier turns lose their thinking blocks before a new message, keeping text and tool calls', () => {
+  const t = [
+    { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'x' }, { type: 'tool_use', id: 't1', name: 'list_leads', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: '[]' }] },
+    { role: 'assistant', content: [{ type: 'redacted_thinking', data: 'y' }] },
+  ]
+  dropOldThinking(t)
+  assert.deepEqual(t[1].content.map((b) => b.type), ['tool_use'])
+  assert.deepEqual(t[3].content, [{ type: 'text', text: '(no reply)' }])
 })

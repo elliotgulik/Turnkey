@@ -331,6 +331,7 @@ export function createRadarChat(d) {
       // A resumed task carries on from the saved transcript; a new one adds the owner's message first.
       if (!transcript.some((m) => m._ids?.includes(msg.id))) {
         closeOpenTools(transcript)
+        dropOldThinking(transcript)
         const turn = await userTurn(businessId, msg)
         const prev = transcript[transcript.length - 1]
         if (prev?.role === 'user') { prev.content = [...prev.content, ...turn.content]; prev._ids = [...(prev._ids || []), msg.id] } else transcript.push({ ...turn, _ids: [msg.id] })
@@ -420,6 +421,20 @@ export function createRadarChat(d) {
 }
 
 /** A stopped task can leave tool calls without results; the API needs every one answered before the next turn. */
+/**
+ * Thinking blocks are only valid in the exact conversation that produced them. A finished turn replayed later (after a
+ * deploy changed the tools or the instructions) is rejected with "Invalid signature in thinking block", which broke
+ * every older chat (22 Dec 2026). Earlier turns keep their text and tool calls; only the reasoning is dropped.
+ */
+export function dropOldThinking(transcript) {
+  for (const m of transcript) {
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) continue
+    const kept = m.content.filter((b) => b?.type !== 'thinking' && b?.type !== 'redacted_thinking')
+    m.content = kept.length ? kept : [{ type: 'text', text: '(no reply)' }]
+  }
+  return transcript
+}
+
 export function closeOpenTools(transcript) {
   const last = transcript[transcript.length - 1]
   const open = last?.role === 'assistant' ? (last.content || []).filter((b) => b.type === 'tool_use') : []
