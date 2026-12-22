@@ -8,6 +8,7 @@ import { installNoPaidRoutes } from './ai/noPaidRoutes.js'
 import { sessionsFromCheckins, sessionsFromLocations, summariseJob, locationRowsFromStaff } from './ai/jobTime.js'
 import { createQuoteReplyHandler } from './ai/quoteReplies.js'
 import { createQuoteFollowUps, followUpSteps, sm8Wall } from './ai/quoteFollowUps.js'
+import { createExternalAutomations } from './ai/externalAutomations.js'
 import { createRepliedBadge } from './ai/repliedBadge.js'
 import { createQuoteAnswerer } from './ai/quoteAnswers.js'
 import { classifyLine } from './ai/serviceTaxonomy.js'
@@ -703,6 +704,14 @@ export function installJourneyRoutes(app, h) {
     const jobUuids = Array.isArray(req.body?.jobUuids) ? req.body.jobUuids.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 50) : null
     return quoteFollowUps.scan(req.businessId, { dryRun: req.body?.dryRun === true, jobUuids })
   }))
+  // ---------- automations outside Radar (Claude scheduled tasks, ServiceM8's own) ----------
+  // Radar records an owner's change; a Claude session applies it and reports back through sync.
+  const external = createExternalAutomations({ db, now, log })
+  app.get(`${base}/automations/external`, ...guard, route(async (req) => external.list(req.businessId)))
+  app.get(`${base}/automations/external/requests`, ...guard, route(async (req) => external.requests(req.businessId)))
+  app.put(`${base}/automations/external/:source/:id`, ...guard, route(async (req) => { owner(req); return external.request(req.businessId, req.userId, req.params.source, req.params.id, req.body || {}) }))
+  app.post(`${base}/automations/external/sync`, ...guard, route(async (req) => { owner(req); return external.sync(req.businessId, req.body || {}) }))
+
   app.get(`${base}/quote-followups/settings`, ...guard, route(async (req) => {
     const cfg = await followUpConfig(req.businessId)
     return { enabled: cfg.enabled !== false, steps: followUpSteps(cfg) }

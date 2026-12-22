@@ -184,7 +184,7 @@ test('Ask Radar is the first tab; Enquiries and Quote check sit under More; chat
   await page.addScriptTag({content:source('ai-dashboard.js')})
   await page.evaluate(()=>TK_AI_DASHBOARD.render())
   const tabs=await page.locator('.ai-tabs > [data-ai-tab]').evaluateAll(b=>b.map(x=>x.dataset.aiTab))
-  assert.deepEqual(tabs,['chat','overview','approvals','activity'])
+  assert.deepEqual(tabs,['chat','overview','approvals','activity','automations'])
   const more=await page.locator('.ai-more-menu [data-ai-tab]').evaluateAll(b=>b.map(x=>x.dataset.aiTab))
   assert.ok(more.includes('journeys')&&more.includes('quote'))
   await page.getByText('Draft mode',{exact:false}).waitFor()
@@ -200,5 +200,71 @@ test('Ask Radar is the first tab; Enquiries and Quote check sit under More; chat
   await page.waitForTimeout(100)
   const send=await page.locator('#rc-send').boundingBox()
   assert.ok(send.y+send.height<=800,'the message box and Send stay on screen on a phone')
+ }finally{await browser.close()}
+})
+
+test('Automations lists Radar, Claude and ServiceM8 automations; a Claude switch is saved as a request and shown as waiting',async()=>{
+ const browser=await chromium.launch({headless:true})
+ try{
+  const page=await browser.newPage({viewport:{width:1280,height:900}})
+  await page.setContent('<html><head></head><body style="margin:0;padding:16px"><div id="view-ai" class="active"></div></body></html>')
+  await page.addStyleTag({content:source('tokens.css')+source('ai-dashboard.css')+source('radar-chat.css')+source('radar-automations.css')})
+  await page.evaluate(fixture)
+  await page.evaluate(()=>{
+   window.sent=[]
+   const tasks=[
+    {source:'claude_cloud',id:'trig_1',name:'Nightly email recap <img src=x onerror=window.hacked=1>',schedule:'CRON_TZ=Pacific/Auckland 0 18 * * *',enabled:true,status:'Active',last_run_at:'2026-12-21T05:00:00Z',last_result:'Succeeded',next_run_at:'2026-12-22T05:00:00Z',prompt:'Summarise today\'s emails for the owners.',editable:true,desired:{},pending:false,synced_at:'2026-12-22T01:00:00Z'},
+    {source:'claude_cloud',id:'trig_2',name:'Commercial cold outreach',schedule:'CRON_TZ=Pacific/Auckland 37 9 * * 1-5',enabled:false,status:'Paused',prompt:'Send the outreach sequence to the next fifty contacts.',editable:true,desired:{},pending:false,synced_at:'2026-12-22T01:00:00Z'},
+    {source:'servicem8',id:'booking-reminder',name:'Booking reminder text',description:'Texts the customer 20 hours before a booking.',enabled:true,editable:false,desired:{},pending:false,synced_at:'2026-12-22T01:00:00Z'},
+   ]
+   const radar=[['quote_generation','AI Quote Generation'],['quote_followups','Quote Follow-ups']].map(([key,label])=>({key,label,enabled:true,mode:'autonomous',autonomous_unlocked:true,lastExecution:'2026-12-22T00:00:00Z',executions30d:12,errors30d:0,rules:{}}))
+   const original=TK_SALES_PLATFORM.request
+   TK_SALES_PLATFORM.request=(path,options={})=>{
+    if(path==='/api/ai/automations'&&!options.method)return Promise.resolve({global:{emergency_stop:false},automations:radar})
+    if(path==='/api/ai/quote-followups/settings'&&!options.method)return Promise.resolve({enabled:true,steps:[{step:1,days:1,enabled:true,subject:'Your Quote',body:'Hi {{first_name}}'}]})
+    if(path==='/api/ai/automations/external')return Promise.resolve({tables:true,items:tasks})
+    if(options.method==='PUT'){const b=JSON.parse(options.body);sent.push({path,b});
+     const t=tasks.find(x=>path.endsWith('/'+x.source+'/'+x.id));if(t){t.desired=b.cancel?{}:{...t.desired,...b};t.pending=Object.keys(t.desired).length>0;return Promise.resolve({ok:true,pending:t.pending,desired:t.desired})}
+     const a=radar.find(x=>path.endsWith('/'+x.key));if(a)Object.assign(a,b);return Promise.resolve({ok:true})}
+    return original(path,options)
+   }
+  })
+  await page.addScriptTag({content:source('radar-view-cache.js')})
+  await page.addScriptTag({content:source('radar-chat.js')})
+  await page.addScriptTag({content:source('radar-automations.js')})
+  await page.addScriptTag({content:source('ai-dashboard.js')})
+  await page.evaluate(()=>TK_AI_DASHBOARD.render())
+  await page.getByRole('tab',{name:'Automations'}).click()
+  await page.getByText('Commercial cold outreach').waitFor()
+  assert.equal(await page.evaluate(()=>window.hacked),undefined,'task names are escaped')
+  assert.match(await page.locator('.ra-summary').innerText(),/4 of 5 on/)
+  assert.match(await page.locator('[data-ra-ext="claude_cloud|trig_1"]').innerText(),/6pm, every day/)
+  assert.match(await page.locator('[data-ra-ext="claude_cloud|trig_2"]').innerText(),/9:37am, weekdays/)
+  assert.equal(await page.locator('[data-ra-ext="servicem8|booking-reminder"] input').count(),0,'ServiceM8 rows have no switch')
+  // Switching a Claude task records a request and says it is waiting; undo withdraws it.
+  await page.locator('[data-ra-ext="claude_cloud|trig_2"] [data-ra-act=toggle]').check()
+  await page.getByText('Waiting for Claude: switch on').waitFor()
+  assert.deepEqual(await page.evaluate(()=>sent[0]),{path:'/api/ai/automations/external/claude_cloud/trig_2',b:{enabled:true}})
+  await page.locator('[data-ra-ext="claude_cloud|trig_2"] [data-ra-act=undo]').click()
+  await page.getByText('Waiting for Claude').waitFor({state:'detached'})
+  // Editing instructions sends only what changed.
+  await page.locator('[data-ra-ext="claude_cloud|trig_1"] [data-ra-act=edit]').click()
+  await page.locator('.ra-dialog textarea[name=prompt]').fill('Summarise today\'s emails in five lines.')
+  await page.locator('.ra-dialog button[value=save]').click()
+  await page.getByText('Waiting for Claude: new instructions').waitFor()
+  assert.deepEqual(await page.evaluate(()=>sent[sent.length-1].b),{prompt:'Summarise today\'s emails in five lines.'})
+  // A Radar switch saves straight away.
+  await page.locator('[data-ra-radar="quote_generation"] [data-ra-act=toggle]').uncheck()
+  await page.locator('[data-ra-radar="quote_generation"] .ai-switch span').filter({hasText:'Off'}).waitFor()
+  assert.deepEqual(await page.evaluate(()=>sent[sent.length-1]),{path:'/api/ai/automations/quote_generation',b:{enabled:false}})
+  await page.locator('[data-ra-radar="quote_followups"] [data-ra-act=messages]').click()
+  await page.locator('.ra-dialog textarea[name=body1]').waitFor()
+  await page.locator('.ra-dialog button[value=cancel]').click()
+  if(process.env.RA_SHOTS)await page.screenshot({path:process.env.RA_SHOTS+'/automations-1280.png',fullPage:true})
+  for(const width of [320,390,1280]){
+   await page.setViewportSize({width,height:844})
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`automations fits ${width}px`)
+   if(process.env.RA_SHOTS&&width===390)await page.screenshot({path:process.env.RA_SHOTS+'/automations-390.png',fullPage:true})
+  }
  }finally{await browser.close()}
 })
