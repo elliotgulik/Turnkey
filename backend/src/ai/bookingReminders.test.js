@@ -55,24 +55,25 @@ test('falls back to email when ServiceM8 refuses the text; reports a job with no
   assert.equal((await h.r.scan('biz')).results[0].outcome, 'error'); assert.equal(h.logs.at(-1).outcome, 'failed')
 })
 
-test('nightly summary lists the quiet sends once, at 8pm', async () => {
-  const at = '2026-12-22T05:00:00Z'
+test('the daily summary lists the quiet sends once, at 5pm', async () => {
+  const at = '2026-12-22T02:00:00Z'
   const rows = [
     { stage: 'email_recap', outcome: 'info', summary: 'Follow-up sent · Ann #1', detail: { quiet: true, kind: 'followup', who: 'Ann #1' }, created_at: at },
     { stage: 'email_recap', outcome: 'info', summary: 'Follow-up sent · Bob #2', detail: { quiet: true, kind: 'followup', who: 'Bob #2' }, created_at: at },
     { stage: 'email_recap', outcome: 'info', summary: 'Review request sent · Cat #3', detail: { quiet: true, kind: 'review', who: 'Cat #3' }, created_at: at },
     { stage: 'email_recap', outcome: 'info', summary: 'Replied · Sam #1', detail: { quiet: false, kind: 'email' }, created_at: at },
     { stage: 'booking_reminder_sent', outcome: 'success', summary: 'Booking reminder sent by text · #100 Test · 18/12/2026 at 10:00 AM', detail: {}, created_at: at },
-    { stage: 'email_recap', outcome: 'info', summary: 'Follow-up sent · Old #1', detail: { quiet: true, kind: 'followup', who: 'Old #1' }, created_at: '2026-12-21T05:00:00Z' }, // yesterday in Auckland
+    { stage: 'email_recap', outcome: 'info', summary: 'Follow-up sent · Old #1', detail: { quiet: true, kind: 'followup', who: 'Old #1' }, created_at: '2026-12-20T05:00:00Z' }, // before yesterday's summary
   ]
   const s = summarise(rows.slice(0, 5))
   assert.equal(s.title, "Today's automations · 2 follow-ups · 1 booking reminder · 1 review request")
   assert.equal(s.message, 'Follow-ups: Ann #1, Bob #2\nBooking reminders: #100 Test · 18/12/2026 at 10:00 AM\nReview requests: Cat #3')
   const notes = []
-  const q = { select: () => q, eq: () => q, gte: () => q, in: () => q, limit: async () => ({ data: rows, error: null }) }
+  let since = ''
+  const q = { select: () => q, eq: () => q, gte: (c, v) => { since = v; return q }, in: () => q, limit: async () => ({ data: rows.filter((r) => r.created_at >= since), error: null }) }
   const mk = (now) => createNightlySummary({ db: { from: () => q }, notify: async (db, n) => notes.push(n), log: async (b, e) => rows.push({ ...e, created_at: new Date(now).toISOString() }), now: () => now })
   assert.equal((await mk(Date.parse('2026-12-22T03:00:00Z')).run('biz')).skipped, 'not_time') // 4pm
-  const eight = Date.parse('2026-12-22T07:10:00Z') // 8:10pm
+  const eight = Date.parse('2026-12-22T04:10:00Z') // 5:10pm
   const r = await mk(eight).run('biz')
   assert.equal(r.sent, true); assert.equal(r.total, 4); assert.equal(notes.length, 1); assert.doesNotMatch(notes[0].message, /Old #1/)
   assert.equal((await mk(eight + 120000).run('biz')).skipped, 'already_sent'); assert.equal(notes.length, 1)

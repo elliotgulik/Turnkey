@@ -85,7 +85,8 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
     if (error?.code === '23505') return { duplicate: true }
     if (error) throw error
     // Tell the owner's devices a Duet action is waiting; never blocks the journey.
-    if (sendNotification) {
+    // A record of something already sent (an automatic follow-up) is not a decision: no alert (Elliot, 22 Dec 2026).
+    if (sendNotification && item.status !== 'executed') {
       const what = item.kind === 'quote' ? 'Quote ready for your review' : item.kind === 'booking_proposal' ? 'Booking proposal ready for your review' : 'Duet needs a decision'
       await Promise.resolve(sendNotification(db, { business_id: businessId, type: 'duet_approval', title: what, message: String(item.title || '').slice(0, 200) || what, url: '/index.html?open=ai' })).catch(() => {})
     }
