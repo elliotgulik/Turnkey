@@ -2485,7 +2485,11 @@ export function installSalesPlatform(
               .eq("state", "running"),
           );
         } catch (e) {
-          const message = safeError(e);
+          // The calendar sync is an internal task whose failure only staff see: keep the error's code and
+          // first line with it, so a stalled sync says why (timeout, missing function, constraint) instead of only "failed".
+          const hidden = !(e instanceof SM.ServiceM8Error) && e.code !== "AUTH_EXPIRED" && !e.publicMessage;
+          const message = safeError(e) + (hidden && task.kind === "dispatch_seed"
+            ? ` [${String(e.code || e.name || "error").slice(0, 40)}: ${String(e.message || "").split("\n")[0].slice(0, 160)}]` : "");
           const failed = await unwrap(
             db
               .from("integration_tasks")
