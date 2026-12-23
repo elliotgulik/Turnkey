@@ -81,5 +81,6 @@ test('appointment offers and booking confirmations are fixed wording, never a mo
  const offer=await deps.compose(j,'slots',{slots:[{option:1,label:'Monday 4 January, 10am'}]})
  assert.equal(offer.template,true);assert.match(offer.body,/Monday 4 January/)
  assert.equal((await deps.compose(j,'confirmation',{})).template,true)
- await assert.rejects(deps.compose(j,'answer',{question:'x'}),/limit/)
+ // Any other message falls back to the fixed wording when the limit is hit mid-step, as it does with the paid AI off.
+ assert.equal((await deps.compose(j,'answer',{question:'x'})).template,true)
 })

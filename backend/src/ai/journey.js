@@ -553,6 +553,12 @@ export function createJourneyEngine(deps) {
           default: return j
         }
       } catch (e) {
+        // The paid-AI daily limit is not a fault in this enquiry: wait and try again, never hand it to a person for that.
+        if (e?.code === 'AI_LIMIT') {
+          await activity(j, 'journey_error', 'info', 'AI daily limit reached; retrying shortly', { state: j.state })
+          await save(j, { state: 'failed', waiting_on: 'system', blocked_reason: e.message, next_action_at: iso(now() + 30 * 60000), data: { ...data(j), resumeState: j.state === 'failed' ? data(j).resumeState : j.state } })
+          return j
+        }
         const attempts = (data(j).failures = (data(j).failures || 0) + 1)
         await activity(j, 'journey_error', 'failed', `${e.code || e.message}`, { state: j.state })
         if (attempts >= 3 || e.permanent) return escalate(j, `Automation failed ${attempts} times at ${j.state}: ${e.message}`, { key: 'failure' })
