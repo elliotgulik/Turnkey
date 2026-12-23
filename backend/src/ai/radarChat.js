@@ -181,11 +181,25 @@ export function createRadarChat(d) {
       const cfg = (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()).catch(() => null))?.pricing_config?.schedulingRules || {}
       const maxPerDay = Number(cfg.maxJobsPerDay) || 4
       const noBefore = /^\d{4}-\d{2}-\d{2}$/.test(String(cfg.noBookingsBefore || '')) ? cfg.noBookingsBefore : null
+      // TurnKey's calendar is a copy of ServiceM8's and can fall behind, so count the
+      // day's jobs from ServiceM8 itself and use whichever count is higher.
+      let live = null
+      if (d.readList) {
+        try {
+          live = new Map()
+          for (const act of (await d.readList(businessId, `/jobactivity.json?$filter=${encodeURIComponent('activity_was_scheduled eq 1')}`)) || []) {
+            if (String(act.active) === '0' || !act.job_uuid) continue
+            const on = String(act.start_date || '').slice(0, 10)
+            if (!live.has(on)) live.set(on, new Set())
+            live.get(on).add(act.job_uuid)
+          }
+        } catch { live = null }
+      }
       const out = []
       for (let i = 0; i < days; i++) {
         const t = nzMidnight(from_date) + i * DAY + 12 * 3600000
         const date = nzDate(t), day = nzWeekday(t)
-        const booked = bookings.filter((b) => b.date === date).length
+        const booked = Math.max(bookings.filter((b) => b.date === date).length, live?.get(date)?.size || 0)
         const off = staff.filter((s) => (s.unavailable_days || []).some((u) => String(u?.date || u).slice(0, 10) === date)).map((s) => s.display_name)
         const crew = staff.length - off.length
         // Sundays are ordinary working days for Nova (Elliot, 21 Dec 2026).

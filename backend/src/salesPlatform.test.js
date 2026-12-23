@@ -1639,6 +1639,12 @@ test('recurring scheduler dedupes tenants, retries exhausted tasks and never req
   Object.assign(task,{id:id(2402),state:'failed',attempts:12,next_attempt_at:new Date(0).toISOString()});
   await f.worker.scheduleReconciliation();assert.equal(task.state,'pending');assert.equal(task.attempts,0);
   assert.equal(f.db.tables.integration_tasks.length,2);
+  // A run killed mid-way on its last claim is left running with an expired lease.
+  Object.assign(task,{state:'running',attempts:12,lease_until:new Date(0).toISOString()});
+  await f.worker.scheduleReconciliation();assert.equal(task.state,'pending');assert.equal(task.attempts,0);
+  // One still inside its lease is left alone.
+  Object.assign(task,{state:'running',attempts:12,lease_until:new Date(Date.now()+60000).toISOString()});
+  await f.worker.scheduleReconciliation();assert.equal(task.state,'running');assert.equal(task.attempts,12);
 });
 test('official subscription array accepts current callback identity despite a legacy unique_id', async () => {
   const f=seedFixture();

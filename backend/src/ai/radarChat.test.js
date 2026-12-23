@@ -186,3 +186,18 @@ test('earlier turns lose their thinking blocks before a new message, keeping tex
   assert.deepEqual(t[1].content.map((b) => b.type), ['tool_use'])
   assert.deepEqual(t[3].content, [{ type: 'text', text: '(no reply)' }])
 })
+
+test('availability counts the day\'s jobs from ServiceM8 when TurnKey\'s calendar copy is behind', async () => {
+  const db = fakeDb({ ...seed(), calendar_events: [], ai_staff_profiles: [{ business_id: BIZ, staff_key: 's1', display_name: 'Sam', active: true, unavailable_days: [] }, { business_id: BIZ, staff_key: 's2', display_name: 'Alex', active: true, unavailable_days: [] }], businesses: [{ id: BIZ, pricing_config: {} }] })
+  const deps = { db, runInline: true, globalControls: async () => ({}), settingsMap: async () => ({}), enqueueApproval: async () => ({}), email: { send: async () => ({}) }, log: async () => {} }
+  const acts = [
+    { job_uuid: 'j1', staff_uuid: 'a', start_date: '2027-01-05 10:00:00', active: 1 },
+    { job_uuid: 'j1', staff_uuid: 'b', start_date: '2027-01-05 10:00:00', active: 1 },
+    { job_uuid: 'j2', staff_uuid: 'a', start_date: '2027-01-05 13:30:00', active: 1 },
+    { job_uuid: 'j3', staff_uuid: 'a', start_date: '2027-01-05 15:00:00', active: 0 },
+  ]
+  const live = await createRadarChat({ ...deps, readList: async () => acts }).tools.check_availability(BIZ, { from_date: '2027-01-05', to_date: '2027-01-06' })
+  assert.deepEqual(live.days.map((x) => [x.date, x.booked, x.room]), [['2027-01-05', 2, 2], ['2027-01-06', 0, 4]])
+  const down = await createRadarChat({ ...deps, readList: async () => { throw new Error('ServiceM8 down') } }).tools.check_availability(BIZ, { from_date: '2027-01-05', to_date: '2027-01-05' })
+  assert.equal(down.days[0].booked, 0)
+})
