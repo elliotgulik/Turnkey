@@ -71,3 +71,15 @@ test('the calibrated price is preserved as a draft when it breaches the configur
  assert.equal(q.customerTotalInclGst,345);assert.equal(q.belowMinimum,true)
  assert.ok(q.escalations.includes('below_minimum_margin'));assert.ok(q.escalations.includes('uncertain_pricing'))
 })
+
+test('appointment offers and booking confirmations are fixed wording, never a model call', async () => {
+ const db={from(){return {select(){return this},eq(){return this},maybeSingle:async()=>({data:{pricing_config:{}},error:null})}}}
+ const ai={enabled:()=>true,compose:async()=>{throw Object.assign(new Error('Daily paid-AI call limit of 200 reached'),{code:'AI_LIMIT'})}}
+ const templates={compose:async(j,kind,ctx)=>({subject:kind,body:(ctx.slots||[]).map(s=>s.label).join('\n'),template:true,kind})}
+ const deps=createJourneyDeps({db,recommend:async()=>({}),ai,templates})
+ const j={business_id:'A',data:{facts:{name:'Sam Test'}}}
+ const offer=await deps.compose(j,'slots',{slots:[{option:1,label:'Monday 4 January, 10am'}]})
+ assert.equal(offer.template,true);assert.match(offer.body,/Monday 4 January/)
+ assert.equal((await deps.compose(j,'confirmation',{})).template,true)
+ await assert.rejects(deps.compose(j,'answer',{question:'x'}),/limit/)
+})

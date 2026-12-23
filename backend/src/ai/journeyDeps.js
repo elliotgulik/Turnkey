@@ -150,8 +150,11 @@ export function createJourneyDeps(o) {
 
   // ---------- compose ----------
   const templates = o.templates || createTemplateComposer({ db, senderName, labels: LABEL, prepInstructions })
+  // Appointment offers and booking confirmations carry only times the scheduler found, so they are
+  // fixed wording: no model writes a date, and a reached AI limit can never strand an accepted quote.
+  const FIXED_KINDS = new Set(['slots', 'confirmation', 'reschedule'])
   async function compose(j, kind, ctx) {
-    if (!ai.enabled('compose')) return templates.compose(j, kind, ctx)
+    if (!ai.enabled('compose') || FIXED_KINDS.has(kind)) return templates.compose(j, kind, ctx)
     const d = j.data || {}
     const first = (d.facts?.name || '').split(' ')[0] || null
     const sender = await senderName(j.business_id)
