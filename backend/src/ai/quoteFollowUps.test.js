@@ -97,7 +97,7 @@ test('Draft mode: one follow-up per due quote parks for approval; replied, Servi
   assert.equal(sent.length, 0)
   assert.equal(db.items.length, 1)
   const it = db.items[0]
-  assert.equal(it.idempotency_key, `quote_followup:${A}:2`); assert.equal(it.kind, 'email_draft'); assert.equal(it.automation, 'quote_followups')
+  assert.equal(it.idempotency_key, `quote_followup:${A}:2:202612161300`); assert.equal(it.kind, 'email_draft'); assert.equal(it.automation, 'quote_followups')
   assert.equal(it.payload.to, '1111@example.com'); assert.equal(it.payload.subject, 'Your Quote from Nova Exterior')
   assert.match(it.payload.bodyText, /^Hi Shaireen,\n\nJust following up on your quote/); assert.match(it.payload.bodyText, /Regards,\nAnton$/)
   assert.deepEqual(it.payload.servicem8, { jobUuid: A, jobNumber: '763', kind: 'quote_followup', step: 2 })
@@ -113,14 +113,14 @@ test('a later step replaces an earlier draft nobody sent', async () => {
   h.db.items.push({ business_id: 'b', status: 'pending', idempotency_key: `quote_followup:${A}:1` })
   await h.f.scan('b')
   assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':1')).status, 'expired')
-  assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':2')).status, 'pending')
+  assert.equal(h.db.items.find((x) => x.idempotency_key.endsWith(':2:202612161300')).status, 'pending')
 })
 
 test('autonomous: sends through the email router on the job within 8 am to 7 pm, and records it', async () => {
   const h = harness({ action: 'execute' })
   await h.f.scan('b')
   assert.equal(h.sent.length, 1)
-  assert.deepEqual({ to: h.sent[0].to, jobUuid: h.sent[0].jobUuid, kind: h.sent[0].kind, key: h.sent[0].idempotencyKey }, { to: '1111@example.com', jobUuid: A, kind: 'quote_followup', key: `quote_followup:${A}:2` })
+  assert.deepEqual({ to: h.sent[0].to, jobUuid: h.sent[0].jobUuid, kind: h.sent[0].kind, key: h.sent[0].idempotencyKey }, { to: '1111@example.com', jobUuid: A, kind: 'quote_followup', key: `quote_followup:${A}:2:202612161300` })
   assert.equal(h.db.items[0].status, 'executed')
   const night = harness({ action: 'execute', now: Date.parse('2026-12-20T10:00:00Z') }) // 11 pm in Auckland
   const r = await night.f.scan('b')
@@ -168,4 +168,17 @@ test('drafts left waiting from before are released: the due step sends, earlier 
   const rejected = harness()
   rejected.db.items.push({ business_id: 'b', status: 'rejected', idempotency_key: `quote_followup:${A}:2` })
   await rejected.f.scan('b'); assert.equal(rejected.sent.length, 0)
+})
+
+test('a revised quote starts its own sequence; a send whose record was lost is not repeated', async () => {
+  // Records from following up an earlier quote on this job (written before the latest quote email) do not count.
+  const h = harness()
+  h.db.items.push({ business_id: 'b', status: 'executed', idempotency_key: `quote_followup:${A}:2`, created_at: '2026-12-01T00:00:00Z' })
+  await h.f.scan('b')
+  assert.equal(h.sent.length, 1, 'the revised quote still gets its follow-up')
+  // A record written after the latest quote email does count, whichever key form it has.
+  const cur = harness()
+  cur.db.items.push({ business_id: 'b', status: 'executed', idempotency_key: `quote_followup:${A}:2`, created_at: '2099-01-01T00:00:00Z' })
+  await cur.f.scan('b')
+  assert.equal(cur.sent.length, 0)
 })
