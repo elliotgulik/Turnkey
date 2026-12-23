@@ -27,6 +27,8 @@ import { createValidation } from './validation.js'
 import { findSlots, formatNz, nzDateString, DEFAULT_SCHEDULING_RULES } from './scheduling.js'
 import { createWeatherProvider, weatherSettingsFor } from './weatherProvider.js'
 import { SERVICES } from './serviceTaxonomy.js'
+import { equipmentRules, kitsFor, createEquipmentCheck } from './sharedEquipment.js'
+import { wallClock } from './sm8Booking.js'
 import { effortRates, effortQuote } from './effortPricing.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
@@ -279,12 +281,28 @@ export function createJourneyDeps(o) {
         ...reserved.map((b) => ({ staffIds: [b.staff_key], startUtc: b.start_utc, endUtc: b.end_utc })),
       ]
       const wx = await weatherFor(p.businessId)
+      const gearKits = equipmentRules(cfgRow?.pricing_config?.schedulingRules)
+      const gearNeeds = kitsFor({ services: p.job?.services || [] }, gearKits)
       const found = await findSlots({
         rules: cfgRow?.pricing_config?.schedulingRules || {},
         job: p.job, staff: staffRows.map((s) => ({ id: s.staff_key, name: s.display_name, skills: s.skills, independent: s.independent, unavailable: s.unavailable_days })),
         existing, preferences: p.preferences, fromDate: p.fromDate || from, horizonDays: 14,
         weather: p.job.lat != null ? (date) => wx.forDate(p.job.lat, p.job.lng, date) : undefined,
+        limit: gearNeeds.length ? 15 : p.limit,
       })
+      // Shared gear (one set of window cleaning equipment): drop times when it is already out on another job.
+      // If ServiceM8 cannot be read here the times stay; the booking itself re-checks and re-offers.
+      if (gearNeeds.length && o.salesPlatform?.readList && found.slots.length) {
+        const check = createEquipmentCheck({ readList: o.salesPlatform.readList }), cacheMap = new Map(), kept = []
+        let dropped = 0
+        for (const sl of found.slots) {
+          const gear = await check.clash(p.businessId, { needs: gearNeeds, startWall: wallClock(sl.startUtc), endWall: wallClock(sl.endUtc), kits: gearKits, cache: cacheMap }).catch(() => null)
+          if (gear) dropped++; else kept.push(sl)
+          if (kept.length >= (p.limit || 5)) break
+        }
+        found.slots = kept
+        if (dropped) found.rejected = { ...found.rejected, equipment: dropped }
+      } else if (gearNeeds.length) found.slots = found.slots.slice(0, p.limit || 5)
       return { ...found, slots: found.slots.map((s) => ({ ...s, label: formatNz(new Date(s.startUtc)), hhmm: new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.startUtc)) })), horizonDays: 14 }
     },
   }

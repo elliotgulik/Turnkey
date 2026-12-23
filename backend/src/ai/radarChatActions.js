@@ -39,6 +39,9 @@ export const ACTION_RULES = `- Quotes: for a lead in the Leads inbox use list_le
 - A customer who declines: set_job_status Unsuccessful with the reason.
 - After anything that sends, books or changes a record, say exactly what the tool reported: sent, held for approval (and why), or failed (and why).`
 
+import { equipmentRules, kitsFor, createEquipmentCheck } from './sharedEquipment.js'
+import { DEFAULT_SCHEDULING_RULES } from './scheduling.js'
+
 export function createChatActions(d, h) {
   const { db, unwrap, clip, sha, untrusted, log, now, sendGate, hardGate } = h
   const enc = encodeURIComponent
@@ -290,7 +293,8 @@ export function createChatActions(d, h) {
 
     async book_job(businessId, { job_number, date, start_time, hours, staff, unless_booked }, ctx) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return { error: 'date must be YYYY-MM-DD' }
-      const time = /^\d{1,2}:\d{2}$/.test(String(start_time || '')) ? String(start_time).padStart(5, '0') : '10:00'
+      const givenTime = /^\d{1,2}:\d{2}$/.test(String(start_time || ''))
+      const time = givenTime ? String(start_time).padStart(5, '0') : '10:00'
       const len = Math.min(Math.max(Number(hours) || 2, 0.5), 10)
       const j = await job(businessId, job_number)
       if (!j) return noJob(job_number)
@@ -311,6 +315,18 @@ export function createChatActions(d, h) {
       const todayWall = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(now()))
       if (unless_booked && allActs.some((a) => a.job_uuid === j.uuid && String(a.start_date || '').slice(0, 10) >= todayWall)) return { status: 'already_booked' }
       if (dayActs.some((a) => a.job_uuid === j.uuid)) return { status: 'already_booked', date }
+      // Shared gear (one set of window cleaning equipment): it cannot be on two jobs at once, whichever crew has it.
+      const rules = (await (async () => unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))().catch(() => null))?.pricing_config?.schedulingRules || {}
+      const kits = equipmentRules(rules)
+      const lines = ((await d.readList(businessId, `/jobmaterial.json?$filter=${enc(`job_uuid eq '${j.uuid}'`)}`).catch(() => [])) || []).filter((l) => String(l.active ?? '1') !== '0').map((l) => l.name).filter(Boolean)
+      const needs = kitsFor({ texts: lines.length ? lines : [j.job_description] }, kits)
+      const gear = needs.length ? await createEquipmentCheck({ readList: d.readList }).clash(businessId, { jobUuid: j.uuid, needs, startWall, endWall, kits, activities: dayActs }) : null
+      if (gear) {
+        // No time was asked for: try the afternoon start before giving up on the day.
+        const later = (rules.standardStarts || DEFAULT_SCHEDULING_RULES.standardStarts).find((t) => t > time)
+        if (!givenTime && later) return tools.book_job(businessId, { job_number, date, start_time: later, hours, staff, unless_booked }, ctx)
+        return { status: 'not_booked', why: `The ${gear.label} is already out on ${gear.jobNumbers.length ? `job ${gear.jobNumbers.map((n) => `#${n}`).join(', ')}` : 'another job'} at that time` }
+      }
       const busy = (s) => dayActs.some((a) => a.staff_uuid === s.uuid && String(a.start_date) < endWall && startWall < String(a.end_date))
       const off = new Set((day.crew_off || []).map((n) => String(n).trim().split(/\s+/)[0].toLowerCase()))
       const wanted = String(staff || '').trim().toLowerCase()

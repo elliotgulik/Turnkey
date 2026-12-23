@@ -11,6 +11,7 @@
 //     never told "confirmed", and the journey retries later.
 import { formatNz } from './scheduling.js'
 import { planJob, planNote } from './jobPlan.js'
+import { equipmentRules, kitsFor, createEquipmentCheck } from './sharedEquipment.js'
 
 const unwrap = async (q) => { const { data, error } = await q; if (error) throw error; return data }
 
@@ -86,6 +87,17 @@ export function createBookingWriter({ db, sm8, now = () => Date.now(), setupBuff
       try { existing = await staffDayActivities(p.businessId, uuid, p.slot.startUtc, p.slot.endUtc, tz) } catch (e) { await release(p.businessId, ids, 'servicem8_unavailable'); throw Object.assign(new Error('ServiceM8 is unavailable; booking will be retried'), { code: 'SM8_UNAVAILABLE' }) }
       const clash = existing.find((a) => { const as = parseWall(a.start_date, tz), ae = parseWall(a.end_date, tz); return as && ae && overlaps(start - setupBufferMin * 60000, end + setupBufferMin * 60000, as, ae) })
       if (clash) { await release(p.businessId, ids, 'slot_taken'); return { ok: false, reason: 'slot_taken', clashWith: clash.uuid } }
+    }
+    // 3b. shared gear (one set of window cleaning equipment): not on two jobs at once, whichever crew has it
+    if (sm8.readList) {
+      const rules = (await (async () => unwrap(db.from('businesses').select('pricing_config').eq('id', p.businessId).maybeSingle()))().catch(() => null))?.pricing_config?.schedulingRules || {}
+      const kits = equipmentRules(rules)
+      const needs = kitsFor({ services: p.job?.services || [] }, kits)
+      if (needs.length) {
+        let gear
+        try { gear = await createEquipmentCheck({ readList: sm8.readList }).clash(p.businessId, { jobUuid: sj.uuid, needs, startWall: wallClock(p.slot.startUtc, tz), endWall: wallClock(p.slot.endUtc, tz), kits }) } catch (e) { await release(p.businessId, ids, 'servicem8_unavailable'); throw Object.assign(new Error('ServiceM8 is unavailable; booking will be retried'), { code: 'SM8_UNAVAILABLE' }) }
+        if (gear) { await release(p.businessId, ids, 'equipment_taken'); return { ok: false, reason: 'slot_taken', clashWith: `equipment:${gear.key}` } }
+      }
     }
     // 4. write
     const activityUuids = []

@@ -26,7 +26,7 @@ function fakeDb(tables) {
   return { from, tables }
 }
 
-function setup({ global = {}, setting = { enabled: true, mode: 'assisted' }, smsFails = false, bookings = [], staffProfiles = [{ staff_key: 's1', display_name: 'Luca Anderson', unavailable_days: [], active: true }, { staff_key: 's2', display_name: 'Matthew Wright', unavailable_days: [], active: true }] } = {}) {
+function setup({ global = {}, setting = { enabled: true, mode: 'assisted' }, smsFails = false, bookings = [], staffProfiles = [{ staff_key: 's1', display_name: 'Luca Anderson', unavailable_days: [], active: true }, { staff_key: 's2', display_name: 'Matthew Wright', unavailable_days: [], active: true }], lines = {} } = {}) {
   const jobs = { [J1]: { uuid: J1, active: 1, status: 'Quote', generated_job_id: '648', total_invoice_amount: '220.00', job_address: '2 Example Road', job_description: 'Soft wash' }, [J2]: { uuid: J2, active: 1, status: 'Work Order', generated_job_id: '683', total_invoice_amount: '400.00' } }
   const contacts = { [J1]: [{ type: 'JOB', first: 'Sam', last: 'Test', email: 'sam@example.test', mobile: '021 555 0100' }], [J2]: [{ type: 'JOB', first: 'Ollie', email: '', mobile: '' }] }
   const writes = [], emails = [], texts = [], quotes = [], decisions = [], sentApproved = [], approvals = [], leads = [], activities = [...bookings]
@@ -40,7 +40,8 @@ function setup({ global = {}, setting = { enabled: true, mode: 'assisted' }, sms
   })
   const readList = async (b, path) => {
     const p = decodeURIComponent(path)
-    if (p.startsWith('/job.json')) { const n = p.match(/generated_job_id eq '(\d+)'/)?.[1]; return Object.values(jobs).filter((j) => j.generated_job_id === n) }
+    if (p.startsWith('/job.json')) { const u = p.match(/uuid eq '([^']+)'/)?.[1]; if (u && !/generated_job_id/.test(p)) return jobs[u] ? [jobs[u]] : []; const n = p.match(/generated_job_id eq '(\d+)'/)?.[1]; return Object.values(jobs).filter((j) => j.generated_job_id === n) }
+    if (p.startsWith('/jobmaterial.json')) return lines[p.match(/job_uuid eq '([^']+)'/)[1]] || []
     if (p.startsWith('/jobcontact.json')) return contacts[p.match(/job_uuid eq '([^']+)'/)[1]] || []
     if (p.startsWith('/staff.json')) return [{ uuid: S1, first: 'Luca', active: 1 }, { uuid: S2, first: 'Matthew', active: 1 }]
     if (p.startsWith('/jobactivity.json')) return activities
@@ -164,6 +165,18 @@ test('booking writes the visit and moves the quote to Work Order; a clash or a f
   const clash = await busy.t.book_job(BIZ, { job_number: '648', date: '2027-01-08', start_time: '10:00', staff: 'Luca' }, busy.ctx())
   assert.equal(clash.status, 'not_booked')
   assert.equal(busy.writes.length, 0)
+  // One set of window gear: a window job cannot overlap another window job, even with a free crew member.
+  const win = { [J1]: [{ name: 'Exterior Window Cleaning', active: 1 }], [J2]: [{ name: 'Exterior Window Cleaning', active: 1 }] }
+  const other = [{ job_uuid: J2, staff_uuid: S2, start_date: '2027-01-08 10:00:00', end_date: '2027-01-08 12:00:00' }]
+  const kit = setup({ lines: win, bookings: other })
+  const noKit = await kit.t.book_job(BIZ, { job_number: '648', date: '2027-01-08', start_time: '10:00' }, kit.ctx())
+  assert.equal(noKit.status, 'not_booked')
+  assert.match(noKit.why, /window cleaning equipment is already out on job #683/)
+  assert.equal(kit.writes.length, 0)
+  const pm = await kit.t.book_job(BIZ, { job_number: '648', date: '2027-01-08' }, kit.ctx())
+  assert.deepEqual([pm.status, pm.start], ['booked', '2027-01-08 13:30:00'], 'with no time asked for it takes the afternoon start instead')
+  const wash = setup({ lines: { [J2]: win[J2] }, bookings: other })
+  assert.equal((await wash.t.book_job(BIZ, { job_number: '648', date: '2027-01-08', start_time: '10:00' }, wash.ctx())).status, 'booked', 'a soft wash can run beside a window job')
   const away = setup({ staffProfiles: [{ staff_key: 's1', display_name: 'Luca Anderson', unavailable_days: ['2027-01-08'], active: true }] })
   const full = await away.t.book_job(BIZ, { job_number: '648', date: '2027-01-08' }, away.ctx())
   assert.equal(full.status, 'not_booked')

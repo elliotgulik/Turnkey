@@ -115,6 +115,8 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
     for (const e of out) {
       const j = jobs.get(e.related_object_uuid), ts = String(e.timestamp || '')
       if (j && ts > (j.lastOutAt || '')) j.lastOutAt = ts
+      // What we sent after the quote, for reconciling a send whose record was lost (timeout, restart).
+      if (j && ts > j.sentAt && !QUOTE_SUBJECT.test(e.subject || '')) (j.outAfter ||= []).push({ at: ts, subject: String(e.subject || '') })
     }
     return [...jobs.values()]
   }
@@ -124,22 +126,29 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
     return (rows || []).find((x) => /job/i.test(x.type || '') && x.email) || (rows || []).find((x) => x.email) || null
   }
 
-  const key = (jobUuid, step) => `quote_followup:${jobUuid}:${step}`
+  // One sequence per quote sent: the key carries the quote email's time, so a revised quote starts its own
+  // sequence and the old one's records neither block nor chase it. Records written before this (no time
+  // in the key) count only for the quote they followed.
+  const legacyKey = (jobUuid, step) => `quote_followup:${jobUuid}:${step}`
+  const key = (jobUuid, step, sentAt) => `${legacyKey(jobUuid, step)}:${String(sentAt || '').replace(/\D/g, '').slice(0, 12)}`
+  const subjectRe = (tpl) => new RegExp('^\\s*' + String(tpl).split(/\{\{[^}]+\}\}/).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '\\s*$', 'i')
   // Jobs ServiceM8 follows up itself, or that left Quote, stay that way: skip re-reading them for a while.
   const settled = new Map()
   const SETTLED_MS = 12 * 3600000
 
   /** Drafts for earlier steps of this job that nobody sent: a later step replaces them. */
-  async function expireEarlier(businessId, jobUuid, step) {
+  async function expireEarlier(businessId, jobUuid, step, sentAt) {
     const keys = []
-    for (let s = 1; s < step; s++) keys.push(key(jobUuid, s))
+    for (let s = 1; s < step; s++) keys.push(key(jobUuid, s, sentAt), legacyKey(jobUuid, s))
     if (keys.length) await db.from('ai_approval_items').update({ status: 'expired' }).eq('business_id', businessId).eq('status', 'pending').in('idempotency_key', keys)
   }
 
-  async function alreadyDone(businessId, jobUuid, step, autoSend) {
-    const keys = []
-    for (let s = step; s <= QUOTE_FOLLOW_UP_STEPS.length; s++) keys.push(key(jobUuid, s))
-    const rows = await unwrap(db.from('ai_approval_items').select('idempotency_key,status').eq('business_id', businessId).in('idempotency_key', keys))
+  async function alreadyDone(businessId, jobUuid, step, autoSend, sentAt) {
+    const keys = [], legacy = new Set()
+    for (let s = step; s <= QUOTE_FOLLOW_UP_STEPS.length; s++) { keys.push(key(jobUuid, s, sentAt), legacyKey(jobUuid, s)); legacy.add(legacyKey(jobUuid, s)) }
+    const sentMs = fromWall(sentAt)
+    const rows = (await unwrap(db.from('ai_approval_items').select('idempotency_key,status,created_at').eq('business_id', businessId).in('idempotency_key', keys)))
+      .filter((x) => !legacy.has(x.idempotency_key) || !(Date.parse(x.created_at) < sentMs))
     // A draft left waiting from when follow-ups needed approval is not a send: it goes out now.
     if (autoSend) return rows.some((x) => x.status !== 'pending')
     return rows.length > 0
@@ -166,7 +175,11 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       if (!step) { r.outcome = 'not_due'; return }
       r.step = step.step
       if (q.lastOutAt && t - fromWall(q.lastOutAt) < MIN_GAP_MS) { r.outcome = 'too_soon'; return }
-      if (await alreadyDone(businessId, q.jobUuid, step.step, cfg.autoSend !== false)) { r.outcome = 'done'; return }
+      if (await alreadyDone(businessId, q.jobUuid, step.step, cfg.autoSend !== false, q.sentAt)) { r.outcome = 'done'; return }
+      // ServiceM8's own record is the truth for what went out: a follow-up on this job dated after this
+      // step fell due means it (or a later one) was sent, even if our record of it was lost. Never send it twice.
+      const res = steps.filter((x) => x.enabled).map((x) => subjectRe(x.subject))
+      if ((q.outAfter || []).some((e) => fromWall(e.at) >= sentMs + step.days * DAY - 3600000 && res.some((re) => re.test(e.subject)))) { r.outcome = 'done'; r.reconciled = true; return }
       const known = settled.get(q.jobUuid)
       if (known && known.until > t) { r.outcome = known.outcome; r.jobNumber = known.jobNumber; return }
       let job
@@ -190,16 +203,16 @@ export function createQuoteFollowUps({ db, readList, sm8Request, email, gate, en
       // being switched off (blocked) or shadow mode hold them; pricing_config.quoteFollowUps.autoSend=false restores approvals.
       if (d.action === 'execute' || (cfg.autoSend !== false && d.action === 'approve')) {
         if (!inHours) { r.outcome = 'waiting_for_hours'; return }
-        await email.send({ businessId, kind: 'quote_followup', ...msg, jobUuid: q.jobUuid, jobNumber: job.generated_job_id, idempotencyKey: key(q.jobUuid, step.step) })
+        await email.send({ businessId, kind: 'quote_followup', ...msg, jobUuid: q.jobUuid, jobNumber: job.generated_job_id, idempotencyKey: key(q.jobUuid, step.step, q.sentAt) })
         // A record of the send under the same key, so later sweeps see this step as done.
         // A draft of this step left waiting earlier is closed as sent rather than left in Approvals.
-        await db.from('ai_approval_items').update({ status: 'executed' }).eq('business_id', businessId).eq('status', 'pending').eq('idempotency_key', key(q.jobUuid, step.step))
-        await enqueueApproval(businessId, { kind: 'email_draft', automation: 'quote_followups', idempotency_key: key(q.jobUuid, step.step), status: 'executed', priority: 'low', confidence: 0.95, title: `Quote follow-up ${step.step} sent to ${who}`.slice(0, 200), reason: d.reasons?.join(', ') || null, payload: { approvalKind: 'email_draft', ...msg, servicem8: { jobUuid: q.jobUuid, jobNumber: job.generated_job_id, kind: 'quote_followup', step: step.step } } }).catch(() => null)
-        await expireEarlier(businessId, q.jobUuid, step.step)
+        await db.from('ai_approval_items').update({ status: 'executed' }).eq('business_id', businessId).eq('status', 'pending').in('idempotency_key', [key(q.jobUuid, step.step, q.sentAt), legacyKey(q.jobUuid, step.step)])
+        await enqueueApproval(businessId, { kind: 'email_draft', automation: 'quote_followups', idempotency_key: key(q.jobUuid, step.step, q.sentAt), status: 'executed', priority: 'low', confidence: 0.95, title: `Quote follow-up ${step.step} sent to ${who}`.slice(0, 200), reason: d.reasons?.join(', ') || null, payload: { approvalKind: 'email_draft', ...msg, servicem8: { jobUuid: q.jobUuid, jobNumber: job.generated_job_id, kind: 'quote_followup', step: step.step } } }).catch(() => null)
+        await expireEarlier(businessId, q.jobUuid, step.step, q.sentAt)
         r.outcome = 'sent'
       } else {
-        const a = await enqueueApproval(businessId, { kind: 'email_draft', automation: 'quote_followups', idempotency_key: key(q.jobUuid, step.step), priority: 'low', confidence: 0.95, title: `Quote follow-up ${step.step} of ${steps.filter((s) => s.enabled).length} (day ${step.days}) for ${who}`.slice(0, 200), reason: d.reasons?.join(', ') || 'Draft mode', job_id: null, payload: { approvalKind: 'email_draft', ...msg, servicem8: { jobUuid: q.jobUuid, jobNumber: job.generated_job_id, kind: 'quote_followup', step: step.step }, quoteSentAt: q.sentAt } })
-        if (!a?.duplicate) await expireEarlier(businessId, q.jobUuid, step.step)
+        const a = await enqueueApproval(businessId, { kind: 'email_draft', automation: 'quote_followups', idempotency_key: key(q.jobUuid, step.step, q.sentAt), priority: 'low', confidence: 0.95, title: `Quote follow-up ${step.step} of ${steps.filter((s) => s.enabled).length} (day ${step.days}) for ${who}`.slice(0, 200), reason: d.reasons?.join(', ') || 'Draft mode', job_id: null, payload: { approvalKind: 'email_draft', ...msg, servicem8: { jobUuid: q.jobUuid, jobNumber: job.generated_job_id, kind: 'quote_followup', step: step.step }, quoteSentAt: q.sentAt } })
+        if (!a?.duplicate) await expireEarlier(businessId, q.jobUuid, step.step, q.sentAt)
         r.outcome = a?.duplicate ? 'done' : 'approval'
       }
       await log(businessId, { automation: 'quote_followups', stage: 'quote_followup', outcome: r.outcome === 'sent' ? 'success' : 'escalated', summary: `Quote follow-up ${step.step} for ${who}: ${r.outcome === 'sent' ? 'sent through ServiceM8' : 'waiting for approval'}`, detail: { jobUuid: q.jobUuid, step: step.step, quoteSentAt: q.sentAt } }).catch(() => {})
