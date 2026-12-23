@@ -570,7 +570,7 @@ export function installSalesPlatform(
       const tasks = await unwrap(
         db
           .from("integration_tasks")
-          .select("state,attempts,next_attempt_at,last_error")
+          .select("kind,state,attempts,next_attempt_at,last_error")
           .eq("business_id", req.businessId)
           .in("kind", integrationKinds)
           .neq("state", "succeeded"),
@@ -623,6 +623,9 @@ export function installSalesPlatform(
           (x) => x.state === "pending" || x.state === "running",
         ).length,
         failed: tasks.filter((x) => x.state === "failed").length,
+        // Why the calendar copy is behind, when it is: the recurring sync's own state and last failure.
+        calendarSync: tasks.filter((x) => x.kind === "dispatch_seed").map((x) => ({ state: x.state, attempts: x.attempts,
+          nextAttemptAt: x.next_attempt_at, lastError: x.last_error ? String(x.last_error).slice(0, 300) : null })),
         mappings,
         oauthConfigured: oauthReady,
       });
