@@ -41,11 +41,14 @@ export function createAiProvider({ resolved = resolveAiMode(), assistant = null,
   const counters = { day: null, calls: 0, byCapability: {}, refused: 0, lastCallAt: null, lastError: null }
   const dayOf = () => new Date(now()).toISOString().slice(0, 10)
   const roll = () => { const d = dayOf(); if (counters.day !== d) { counters.day = d; counters.calls = 0; counters.byCapability = {}; counters.refused = 0 } }
-  const enabled = (capability) => mode === 'anthropic' && (capability !== 'compose' || resolved.compose === 'llm')
+  const configured = (capability) => mode === 'anthropic' && (capability !== 'compose' || resolved.compose === 'llm')
+  // At the daily limit the paid AI counts as off, so every caller takes its fixed-wording / fixed-rule path
+  // (the same one used with no paid AI) instead of failing and stranding a quote or a reply (24 Dec 2026).
+  const enabled = (capability) => { if (!configured(capability)) return false; roll(); return counters.calls < maxCallsPerDay }
 
   async function call(capability, fn) {
     roll()
-    if (!enabled(capability)) throw aiDisabled(capability, mode === 'none' ? resolved.reason : 'templates are used for customer messages (DUET_AI_COMPOSE is not llm)')
+    if (!configured(capability)) throw aiDisabled(capability, mode === 'none' ? resolved.reason : 'templates are used for customer messages (DUET_AI_COMPOSE is not llm)')
     if (counters.calls >= maxCallsPerDay) { counters.refused++; throw Object.assign(new Error(`Daily paid-AI call limit of ${maxCallsPerDay} reached`), { code: 'AI_LIMIT', permanent: false, retryInMs: 3600000 }) }
     counters.calls++; counters.byCapability[capability] = (counters.byCapability[capability] || 0) + 1; counters.lastCallAt = new Date(now()).toISOString()
     try {

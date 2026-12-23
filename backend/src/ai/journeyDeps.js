@@ -194,7 +194,8 @@ export function createJourneyDeps(o) {
     }
     const styleExamples = await o.styleExamples?.(j.business_id).catch(() => []) || []
     const lessons = await corrections.lessons(j.business_id).catch(() => [])
-    const r = await ai.compose({ kind, senderName: sender, customerFirstName: first, facts: lessons.length ? { ...facts, owner_corrections: lessons } : facts, instructions, subject: d.subject || null, styleExamples })
+    let r
+    try { r = await ai.compose({ kind, senderName: sender, customerFirstName: first, facts: lessons.length ? { ...facts, owner_corrections: lessons } : facts, instructions, subject: d.subject || null, styleExamples }) } catch (e) { if (e?.code === 'AI_LIMIT') return templates.compose(j, kind, ctx); throw e } // limit reached mid-step: fixed wording, never a stalled customer
     await recordSpend(j.business_id, 'compose', r.usage, r.model, j.id).catch(() => {})
     return r
   }
