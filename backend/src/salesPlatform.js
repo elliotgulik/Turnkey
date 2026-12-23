@@ -1670,11 +1670,7 @@ export function installSalesPlatform(
         synced_at: new Date().toISOString() }, { onConflict: "business_id,connection_generation,object_type,local_id" }));
     }
     const byJob = grouped(activities, "job_uuid");
-    // Local profiles/pricing must not wait behind historical event writes.
-    const linked = await reconcileJobs(businessId, c, jobs, checkpoint, { byJob, timeZone, cache, fullImport, reconciliation });
-    for (const job of jobs) {
-      await checkpoint();
-      if (!SM.uuid(job.uuid)) continue;
+    const syncJobEvents = async (job) => {
       await clearResumedSummary(businessId, c, job);
       const activeIds = await persistDispatch(businessId, c, job, byJob.get(job.uuid) || [], timeZone, cache, checkpoint);
       const previous = await unwrap(db.from("calendar_events").select("external_id,details").eq("business_id", businessId)
@@ -1693,6 +1689,26 @@ export function installSalesPlatform(
           await unwrap(db.rpc("sync_servicem8_dispatch_event", { p_business_id: businessId, p_external_id: event.external_id, p_event: null }));
         }
       }
+    };
+    // Upcoming bookings first. The full pass below walks every job and takes many minutes; a restart part-way
+    // (a deploy) used to leave the calendar's coming days stale for as long as restarts kept happening.
+    // Jobs with a booking from yesterday onward are written before anything else, so the days people book
+    // against are right within the first minute of any run.
+    const upcomingDone = new Set();
+    const fromDay = new Date(Date.now() - 36 * 3600000).toISOString().slice(0, 10);
+    const upcomingJobs = new Set(activities.filter(a => String(a.start_date || "").slice(0, 10) >= fromDay).map(a => a.job_uuid));
+    for (const job of jobs) {
+      if (!SM.uuid(job.uuid) || !upcomingJobs.has(job.uuid)) continue;
+      await checkpoint();
+      await syncJobEvents(job);
+      upcomingDone.add(job.uuid);
+    }
+    // Local profiles/pricing must not wait behind historical event writes.
+    const linked = await reconcileJobs(businessId, c, jobs, checkpoint, { byJob, timeZone, cache, fullImport, reconciliation });
+    for (const job of jobs) {
+      await checkpoint();
+      if (!SM.uuid(job.uuid) || upcomingDone.has(job.uuid)) continue;
+      await syncJobEvents(job);
     }
 
     await checkpoint(true);
