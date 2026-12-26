@@ -690,3 +690,42 @@ test('an email enquiry never read is closed after three days instead of being wo
   h.tick(2 * 86400000); await h.engine.tickOne(j)
   assert.equal(j.state, 'closed'); assert.equal(j.blocked_reason, 'never read'); assert.equal(h.sent.length, 0)
 })
+
+test('an approved quote whose ServiceM8 transfer failed is retried by the worker and sent once the transfer lands', async () => {
+  const settled = []
+  const h = harness({ quoteDelivery: 'servicem8', gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  h.deps.approvals.settle = async (a) => { settled.push(a) }
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-r', email: 'r@example.com', name: 'Ray', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash'] })
+  const key = 'job1:gen:quote:fp:cf'
+  h.handoffStatuses[key] = { state: 'failed', done: false, failed: true, url: null, message: 'ServiceM8 rate limit reached' }
+  await assert.rejects(h.engine.onApprovalDecision(journey.id, { status: 'approved', actor: 'elliot' }), (e) => e.willRetry === true && /rate limit/.test(e.message))
+  assert.equal(journey.state, 'quoting')
+  assert.equal(journey.waiting_on, 'system', 'no longer parked on the approval, so the worker picks it up')
+  assert.ok(journey.next_action_at)
+  // Still failing on the first retry: it waits again, and nothing is marked sent.
+  h.tick(3 * 60000)
+  assert.deepEqual(await h.engine.tick('biz'), [])
+  assert.equal(journey.state, 'quoting')
+  assert.equal(journey.data.sendRetry.attempts, 1)
+  // The transfer recovers: the next pass sends the quote and settles the approval.
+  h.handoffStatuses[key] = { state: 'succeeded', done: true, failed: false, url: 'https://go.servicem8.com/OpenJob/abc', message: null }
+  h.tick(6 * 60000)
+  assert.deepEqual(await h.engine.tick('biz'), [journey.id])
+  assert.equal(journey.state, 'quote_sent')
+  assert.equal(journey.data.pendingAction, null)
+  assert.equal(journey.data.sendRetry, null)
+  assert.equal(settled.length, 1)
+  assert.equal(settled[0].result.servicem8Url, 'https://go.servicem8.com/OpenJob/abc')
+  assert.equal(h.handoffs.length, 1, 'the transfer is not queued a second time')
+})
+
+test('a transfer that never recovers goes to a person after the last retry', async () => {
+  const h = harness({ quoteDelivery: 'servicem8', gate: async () => ({ action: 'approve', reasons: ['Draft Only mode'], priority: 'normal' }) })
+  const { journey } = await h.engine.onInboundLead('biz', { id: 'job-s', email: 's@example.com', name: 'Sam', address: '12 Example Street, Takapuna, Auckland', requested: ['house_wash'] })
+  h.handoffStatuses['job1:gen:quote:fp:cf'] = { state: 'failed', done: false, failed: true, url: null, message: 'ServiceM8 rejected the company' }
+  await assert.rejects(h.engine.onApprovalDecision(journey.id, { status: 'approved', actor: 'elliot' }))
+  for (let i = 0; i < 8 && journey.state === 'quoting'; i++) { h.tick(3 * 3600000); await h.engine.tick('biz') }
+  assert.equal(journey.state, 'escalated')
+  assert.match(journey.blocked_reason, /kept failing the transfer \(7 tries\)/)
+  assert.equal(h.sent.length, 0)
+})

@@ -89,6 +89,8 @@ export function factsFromPropertyDetails(pd = {}) {
  * @property {string|null} next_action_at
  */
 
+// Minutes before each retry of an approved quote whose ServiceM8 transfer failed (about four hours in all).
+const SEND_RETRY_MINUTES = [2, 5, 10, 20, 40, 60, 120]
 const STALE_UNREAD_MS = 3 * 86400000 // matches the worker's three-day window for reading an email again
 export function createJourneyEngine(deps) {
   const { store, log, gate, now = () => Date.now() } = deps
@@ -490,7 +492,20 @@ export function createJourneyEngine(deps) {
     }
     if (!pending) { await save(j, { waiting_on: null, next_action_at: iso() }); await advance(j); return j }
     const payload = { ...pending.payload, ...(editedPayload || {}) }
-    const result = await performStep(j, pending.step, payload)
+    let result
+    try { result = await performStep(j, pending.step, payload) }
+    catch (e) {
+      // A failed ServiceM8 transfer keeps retrying in the background (rate limits clear within minutes), but the
+      // enquiry used to stay parked on its approval and never looked again, so the quote was never emailed
+      // (three quotes on 27 Dec 2026). Keep the approved send and let the worker finish it.
+      if (pending.step === 'send_quote' && e?.code === 'HANDOFF_FAILED' && handoffState(j).quote?.state === 'failed') {
+        data(j).sendRetry = { attempts: 0, since: iso(), actor: actor || null, editedPayload: editedPayload || null, error: String(e.message).slice(0, 300) }
+        await save(j, { waiting_on: 'system', blocked_reason: 'ServiceM8 transfer failed; Radar is retrying the send', next_action_at: iso(now() + SEND_RETRY_MINUTES[0] * 60000) })
+        await activity(j, 'quote_send_retry', 'info', 'ServiceM8 transfer failed. Radar will check again and send the quote once the transfer lands')
+        e.willRetry = true
+      }
+      throw e
+    }
     Object.defineProperty(j, 'lastActionResult', { value: result, enumerable: false, configurable: true, writable: true })
     markStep(j, pending.key, { result, decision: 'approved', actor })
     data(j).pendingAction = null
@@ -1001,6 +1016,30 @@ export function createJourneyEngine(deps) {
     return r
   }
 
+  /** An approved quote whose ServiceM8 transfer failed: try the send again; give it to a person after the last try. */
+  async function retryApprovedSend(j) {
+    const pending = data(j).pendingAction, r = data(j).sendRetry
+    r.attempts += 1
+    try {
+      const result = await performStep(j, 'send_quote', { ...pending.payload, ...(r.editedPayload || {}) })
+      markStep(j, pending.key, { result, decision: 'approved', actor: r.actor })
+      data(j).pendingAction = null; data(j).sendRetry = null
+      await save(j, { blocked_reason: null })
+      await activity(j, 'send_quote', 'success', `Approved quote sent on retry ${r.attempts} after the ServiceM8 transfer recovered`)
+      if (deps.approvals.settle) await deps.approvals.settle({ businessId: j.business_id, journeyId: j.id, idempotencyKey: `journey:${j.id}:${pending.key}`.slice(0, 200), result }).catch(() => {})
+      return true
+    } catch (e) {
+      r.error = String(e.message).slice(0, 300)
+      if (r.attempts >= SEND_RETRY_MINUTES.length) {
+        data(j).sendRetry = null
+        await escalate(j, `Quote was approved but ServiceM8 kept failing the transfer (${r.attempts} tries): ${r.error}`, { key: `send_retry:${pending.key}` })
+        return false
+      }
+      await save(j, { waiting_on: 'system', next_action_at: iso(now() + SEND_RETRY_MINUTES[r.attempts] * 60000) })
+      return false
+    }
+  }
+
   /** Worker entry: journeys whose next_action_at has passed. */
   async function tick(businessId, limit = 20) {
     const due = await store.dueJourneys(businessId, iso(), limit)
@@ -1024,6 +1063,7 @@ export function createJourneyEngine(deps) {
       if (status === 'accepted') { const accepted = await onQuoteAccepted(j.id); await trackHandoffs(accepted || j); return true }
       if (status === 'declined') { await setState(j, 'declined', { waiting_on: null, next_action_at: null }); return false }
     }
+    if (j.state === 'quoting' && data(j).sendRetry && data(j).pendingAction?.step === 'send_quote') return retryApprovedSend(j)
     await advance(j)
     await trackHandoffs(j)
     return true

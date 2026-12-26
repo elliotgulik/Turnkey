@@ -128,6 +128,13 @@ export function createJourneyDeps(o) {
     async request(a) {
       return enqueueApproval(a.businessId, { kind: a.kind, automation: a.step === 'send_quote' ? 'quote_generation' : /booking|slots/.test(a.step) ? 'auto_booking' : 'email_assistant', idempotency_key: a.idempotencyKey, priority: a.priority, title: a.title, reason: a.reason, confidence: a.confidence ?? null, customer_id: a.customerId || null, job_id: a.jobId || null, journey_id: a.journeyId, payload: a.payload })
     },
+    /** An approval that failed on the ServiceM8 transfer and was then sent on retry: show it as done. */
+    async settle({ businessId, journeyId, idempotencyKey, result }) {
+      const r = result && typeof result === 'object' ? result : {}
+      const { error } = await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey_retry', delivery: r.delivery || null, servicem8Url: r.servicem8Url || null, servicem8State: r.servicem8State || null, jobId: r.jobId || null } })
+        .eq('business_id', businessId).eq('journey_id', journeyId).eq('idempotency_key', idempotencyKey).eq('status', 'failed')
+      if (error) throw error
+    },
   }
 
   // ---------- triage ----------
