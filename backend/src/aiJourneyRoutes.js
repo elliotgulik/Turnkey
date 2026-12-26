@@ -713,8 +713,10 @@ export function installJourneyRoutes(app, h) {
     return quoteFollowUps.scan(req.businessId, { dryRun: req.body?.dryRun === true, jobUuids })
   }))
   // Replies to Radar's address question arrive in ServiceM8's inbound email: hand them to the waiting enquiry.
-  const infoReplies = h.readServiceM8List ? createInfoReplies({ db, readList: h.readServiceM8List, engine, log, now, notify: h.sendNotification || null }) : null
-  app.post(`${base}/info-replies/scan`, ...guard, route(async (req) => { if (!infoReplies) throw fail('ServiceM8 is not available on this server', 501); return infoReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true }) }))
+  // The ServiceM8 Inbox pages by offset, not by cursor, so it is read through the plain authenticated call (GET only).
+  const readInbox = h.salesPlatform?.request ? async (businessId, offset, limit) => (await h.salesPlatform.request(businessId, `/inboxmessage.json?limit=${Number(limit) || 200}&offset=${Number(offset) || 0}&filter=all`)).data : null
+  const infoReplies = h.readServiceM8List ? createInfoReplies({ db, readList: h.readServiceM8List, readInbox, engine, log, now, notify: h.sendNotification || null }) : null
+  app.post(`${base}/info-replies/scan`, ...guard, route(async (req) => { if (!infoReplies) throw fail('ServiceM8 is not available on this server', 501); return infoReplies.scan(req.businessId, { dryRun: req.body?.dryRun === true, days: req.body?.days }) }))
   // Radar's own pre-booking reminder text (ServiceM8's needs a badge on the job).
   const reminderConfig = async (businessId) => (await unwrap(db.from('businesses').select('pricing_config').eq('id', businessId).maybeSingle()))?.pricing_config?.bookingReminders || {}
   const bookingReminders = h.readServiceM8List && deps.sm8Messaging?.sendSms ? createBookingReminders({ db, readList: h.readServiceM8List, sendSms: (b, m) => deps.sm8Messaging.sendSms(b, m), email: deps.email, gate: deps.gate, log, now, settings: reminderConfig }) : null

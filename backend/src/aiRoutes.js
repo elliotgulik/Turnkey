@@ -321,8 +321,8 @@ export function installAiAutomation(app, { db, requireBusiness, readServiceM8Lis
         if (decision !== 'rejected') await db.from('ai_approval_items').update({ status: 'executed', executed_at: new Date(now()).toISOString(), execution_result: { ok: true, by: 'journey', ...(result || {}) } }).eq('id', data.id).eq('business_id', businessId)
         return { item: { ...data, status: decision === 'rejected' ? 'rejected' : 'executed', journeyHandled: true, result } }
       } catch (e) {
-        await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300) } }).eq('id', data.id).eq('business_id', businessId)
-        throw fail(`Approved, but the action failed: ${e.message}`, 502)
+        await db.from('ai_approval_items').update({ status: 'failed', executed_at: new Date(now()).toISOString(), execution_result: { ok: false, error: String(e.message).slice(0, 300), ...(e.willRetry ? { retrying: true } : {}) } }).eq('id', data.id).eq('business_id', businessId)
+        throw fail(e.willRetry ? `Approved, but ServiceM8 did not take the quote yet. Radar will retry and send it automatically: ${e.message}` : `Approved, but the action failed: ${e.message}`, 502)
       }
     }
     return { item: data }

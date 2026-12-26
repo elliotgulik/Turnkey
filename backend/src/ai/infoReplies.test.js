@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { addressFromReply, createInfoReplies } from './infoReplies.js'
+import { addressFromReply, createInfoReplies, inboxSince, toWall } from './infoReplies.js'
 
 test('addressFromReply reads replies shaped like the ones that went unanswered', () => {
   assert.equal(addressFromReply('12 Example Road, 0871 Sampleton\n\nFrom: NZ Nova Exterior <x@y>\nSent: Monday\nHi Sam, could you send the full street address (number, street and suburb)?', ''), '12 Example Road, 0871 Sampleton')
@@ -56,4 +56,44 @@ test('a customer email with no reply after three hours raises one notification',
   assert.deepEqual(r.unanswered.map((x) => x.emailUuid), ['u1'])
   assert.match(notes[0].title, /No reply yet · waiting@x.nz/); assert.match(notes[0].message, /Friday 8 January/)
   assert.equal((await s.scan('biz')).unanswered.length, 0, 'told once')
+})
+
+test('a reply with no job behind it is read from the ServiceM8 Inbox (27 Dec 2026: answered leads stayed parked)', async () => {
+  const journeys = [{ id: 'j1', email_address: 'c@x.nz', state: 'awaiting_info', data: { facts: {}, questions: { asked } } }]
+  const calls = []
+  const engine = { onStructuredAnswers: async (id, p) => { calls.push([id, p]); journeys[0].state = 'assessing' }, onInboundEmail: async () => { throw new Error('not expected') } }
+  const readList = async () => [] // the job email history has nothing: the lead has no job yet
+  const readInbox = async (b, offset) => (offset ? { messages: [], pagination: { has_more: false } } : { messages: [
+    { uuid: 'i1', message_type: 'email', from_email: 'C@x.nz', timestamp: '2026-12-21T09:56:48+13:00', subject: 'Re: Your enquiry', message_text: 'Hi Anton,\n\nAddress is 19a example road sampleton\n\nThanks\n\nOn Sun, Dec 20, 2026 at 10:23 PM NZ Nova Exterior <m@s> wrote:\n> what is the full street address' },
+    { uuid: 'i2', message_type: 'online_booking', from_email: 'c@x.nz', timestamp: '2026-12-21 10:00:00', message_text: '5 Other Street' },
+  ], pagination: { total: 2, has_more: false } })
+  const s = createInfoReplies({ db: fakeDb(journeys), readList, readInbox, engine, log: async () => {}, now: () => NOW })
+  const r = await s.scan('biz')
+  assert.deepEqual(r.answered, [{ journeyId: 'j1', address: '19a example road sampleton' }])
+  assert.deepEqual(r.sources, { jobEmail: 0, inbox: 1 })
+  assert.equal(calls.length, 1)
+})
+
+test('an Inbox that cannot be read is reported and the job-email replies are still handled', async () => {
+  const journeys = [{ id: 'j1', email_address: 'c@x.nz', state: 'awaiting_info', data: { facts: {}, questions: { asked } } }]
+  const engine = { onStructuredAnswers: async () => { journeys[0].state = 'assessing' }, onInboundEmail: async () => {} }
+  const readList = async (b, path) => (/outbound/.test(decodeURIComponent(path)) ? [] : [{ uuid: 'e1', from_email: 'c@x.nz', timestamp: '2026-12-21 09:56:48', message_text: '12 Example Road, Sampleton' }])
+  const s = createInfoReplies({ db: fakeDb(journeys), readList, readInbox: async () => { throw new Error('Inbox not enabled') }, engine, log: async () => {}, now: () => NOW })
+  const r = await s.scan('biz')
+  assert.equal(r.answered.length, 1)
+  assert.equal(r.sources.inbox, 'failed: Inbox not enabled')
+})
+
+test('inboxSince reads only the recent end, whichever way the Inbox is ordered', async () => {
+  const mk = (n) => ({ uuid: `m${n}`, timestamp: `2026-12-${String(n).padStart(2, '0')} 10:00:00` })
+  const asc = Array.from({ length: 25 }, (_, i) => mk(i + 1)), desc = [...asc].reverse()
+  const pager = (rows, seen) => async (offset, limit) => { seen.push(offset); return { messages: rows.slice(offset, offset + limit), pagination: { total: rows.length, has_more: offset + limit < rows.length } } }
+  let seen = []
+  assert.deepEqual((await inboxSince(pager(asc, seen), '2026-12-23 00:00:00', { pageSize: 5, maxPages: 3 })).map((m) => m.uuid).sort(), ['m23', 'm24', 'm25'])
+  assert.deepEqual(seen, [0, 15, 20])
+  seen = []
+  assert.deepEqual((await inboxSince(pager(desc, seen), '2026-12-23 00:00:00', { pageSize: 5, maxPages: 3 })).map((m) => m.uuid).sort(), ['m23', 'm24', 'm25'])
+  assert.deepEqual(seen, [0], 'the first page already reaches past the window')
+  assert.equal(toWall('2026-12-20T20:56:48Z'), '2026-12-21 09:56:48')
+  assert.equal(toWall('2026-12-21T09:56:48'), '2026-12-21 09:56:48')
 })
