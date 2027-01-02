@@ -786,9 +786,18 @@ export function createJourneyEngine(deps) {
   async function stepOfferSlots(j) {
     const q = data(j).quote, a = data(j).assessment, f = data(j).facts
     if (data(j).acceptance && !handoffState(j).approved) await queueHandoff(j, 'approved')
+    // Already in the calendar (booked by a person or from a reply): the customer has their day, so no times email.
+    const bookedUuid = deps.jobBooked ? sm8JobUuid(j) : null
+    if (bookedUuid && await deps.jobBooked(j.business_id, bookedUuid).catch(() => false)) {
+      await activity(j, 'slots_not_offered', 'info', 'The job already has a booking in ServiceM8, so no booking times were sent')
+      await setState(j, 'closed', { waiting_on: null, next_action_at: null })
+      return
+    }
     const found = await deps.slots.find({ businessId: j.business_id, journeyId: j.id, job: { lat: a.lat, lng: a.lng, elapsedMin: q.duration?.recommendedBookingMin || q.duration?.elapsedMin || 180, crew: null, storeys: a.attributes?.storeys?.value ?? (Number(f.storeys) || null), costExGst: q.estimatedCost ?? null, services: data(j).requested || [], valueExGst: q.recommendedExGst, commercial: (data(j).requested || []).includes('commercial') }, preferences: parsePreferences(f.preferred_times), fromDate: deps.todayNz ? deps.todayNz() : iso().slice(0, 10) })
     if (!found.slots?.length) return escalate(j, `No bookable slot in the next ${found.horizonDays || 14} days (${Object.entries(found.rejected || {}).map(([k, v]) => `${k}: ${v}`).join(', ')})`, { key: 'noslots', kind: 'schedule_conflict' })
-    const offered = found.slots.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score, reasons: s.reasons || [] }))
+    // Two crews free at the same time are one option to the customer, not two.
+    const distinct = found.slots.filter((s, i, all) => all.findIndex((x) => x.startUtc === s.startUtc) === i)
+    const offered = distinct.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score, reasons: s.reasons || [] }))
     const round = (data(j).slotRounds = (data(j).slotRounds || 0) + 1)
     data(j).slots = { offered, offeredAt: iso(), selected: null, round }
     let slotUrl = null

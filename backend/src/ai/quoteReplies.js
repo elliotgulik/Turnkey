@@ -21,6 +21,8 @@ const DECLINE = /\b(no thanks?|not interested|no longer (interested|need|require
 const ACCEPT = /\b(yes please|go ahead|let'?s (do|go|book) (it|this|ahead)|book (us|me|it) in|happy to (proceed|go ahead|book)|accept(ed)?( the| your)? quote|we'?d like to (go ahead|proceed|book)|please (book|proceed|schedule)|that works,? (let'?s|book)|confirm(ed)? (the )?(quote|booking)|sounds good,? (go ahead|book)|keen to (go ahead|book|proceed)|when can you (come|do it|start|fit us in)|what dates? (do you have|are available|suit)|approve(d)?)\b/i
 // "If we go ahead", "I'll contact you again if...", "might go ahead": a maybe, never an acceptance (#726, 17 Dec 2026).
 const CONDITIONAL = /\b(if|whether|when|once|should|might|may|could|thinking (about|of)|considering)\b[^.!?]{0,40}\b(go(ing)? ahead|proceed|book|accept)|\b(contact|get back to|let) you (know|again)?\b[^.!?]{0,20}\b(if|when|once)\b/i
+// "Have not received your quote": apologise and send the quote PDF again in the same reply (Elliot, 2 Jan 2027).
+const NOT_RECEIVED = /\b((have|did|has)(n'?t| not| never)|never|yet to|still (haven'?t|not)|not) (received?|got|get|seen?|come through|arrived?)\b[^.!?]{0,40}\b(quote|email|it|anything)\b|\b(quote|email)\b[^.!?]{0,30}\b(has(n'?t| not)|did(n'?t| not)|never) (arrived?|come through|came through|been received)|\b(can'?t|cannot|could(n'?t| not)) (find|see|open) (the|your|a|any) quote\b|\bno quote (has |was )?(come|arrived|received|attached)/i
 const AUTO_REPLY = /^(auto(matic)?[- ]?reply|out of (the )?office|automatic response|delivery status notification|undeliverable)/i
 
 export const QUOTE_REPLY_TEMPLATES = Object.freeze({
@@ -29,6 +31,14 @@ export const QUOTE_REPLY_TEMPLATES = Object.freeze({
 No worries at all, and thanks for letting us know rather than leaving us guessing. If anything changes down the track, or you'd like a hand with something else at the property, we're here.
 
 All the best,
+{{sender}}` },
+  quote_resend: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
+
+Sorry about that. I've attached your quote to this email so you have it right here.
+
+If it still doesn't come through, let me know and I'll send it another way. Happy to answer any questions once you've had a look.
+
+Cheers,
 {{sender}}` },
   holding: { subject: 'Re: {{subject}}', body: `Hi {{first_name}},
 
@@ -48,6 +58,7 @@ Cheers,
 export function plainText(text) {
   return String(text || '')
     .replace(/\uFEFF/g, '')
+    .replace(/[\u2018\u2019]/g, "'")
     .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"')
@@ -63,9 +74,27 @@ export function classifyQuoteReply({ subject = '', text = '' }) {
   if (DECLINE.test(body)) return { kind: 'decline' }
   const ob = detectObjection(body)
   if (ob) return { kind: 'objection', objection: ob }
+  if (NOT_RECEIVED.test(body)) return { kind: 'not_received' }
   if (ACCEPT.test(body) && !CONDITIONAL.test(body)) return { kind: 'accept' }
   if (sig.escalations.some((e) => ['refund', 'damage', 'complaint'].includes(e))) return { kind: 'other', escalations: sig.escalations }
   return { kind: /\?/.test(body) ? 'question' : 'other', escalations: sig.escalations }
+}
+
+/**
+ * The whole exchange on a job, oldest first, as short plain lines: what we sent and what they said.
+ * Radar reads this before it answers, so a short reply is read against the message it answers and
+ * nothing already said (a day offered, a booking, an answer) is sent twice. Pure.
+ */
+export function conversationFor(emails = [], { max = 14, chars = 500 } = {}) {
+  return [...emails].filter((m) => m && (m.message_text || m.subject))
+    .sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')))
+    .slice(-max)
+    .map((m) => ({ at: String(m.timestamp || '').slice(0, 16), from: String(m.direction || '').toLowerCase() === 'inbound' ? 'customer' : 'us', subject: String(m.subject || '').slice(0, 120), text: stripQuoted(plainText(m.message_text || '')).replace(/\s+/g, ' ').trim().slice(0, chars) }))
+}
+
+/** Has someone here already written back (a "Re:" email) since this customer message arrived? Pure. */
+export function answeredSince(emails = [], e) {
+  return emails.some((m) => String(m.direction || '').toLowerCase() !== 'inbound' && m.uuid !== e.uuid && String(m.timestamp || '') > String(e.timestamp || '') && /^re:/i.test(String(m.subject || '').trim()))
 }
 
 const first = (name) => String(name || '').trim().split(/\s+/)[0] || 'there'
@@ -89,12 +118,21 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   const note = async (businessId, jobUuid, text) => sm8Request(businessId, '/note.json', { method: 'POST', body: { related_object: 'job', related_object_uuid: jobUuid, note: text.slice(0, 1500) } }).catch(() => null)
 
   /** Send now or park for approval, by the email assistant's mode. Returns 'sent' | 'approval' | 'blocked'. */
-  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null, hold = null }) {
+  async function reply(businessId, m, { category, escalations = [], confidence = 0.9, title, extra = {}, priority = null, hold: held = null }) {
+    let hold = held
     const d = await gate({ businessId, step: 'answer_question', confidence, escalations, category, kind: 'email' })
     const payload = { approvalKind: 'email_draft', to: m.to, subject: m.subject, bodyText: m.bodyText, inReplyTo: null, servicem8: { jobUuid: m.jobUuid, jobNumber: m.jobNumber, emailUuid: m.emailUuid, kind: m.kind }, ...extra }
     // A reply that changes the quote goes out on its own only when the change can be applied to the ServiceM8 job first.
+    // A reply that promises the quote PDF only goes out with the PDF on it.
+    let resent = null
+    if (extra.attachQuote && !hold && d.action === 'execute') {
+      resent = quotePdf ? await quotePdf(businessId, m.jobUuid, m.jobNumber).catch(() => null) : null
+      if (!resent?.attachmentUuid && !resent?.bytes) hold = 'Could not attach the quote PDF: open the job and press Send Quote'
+    }
     if (!hold && d.action === 'execute' && (!extra.quoteChange || applyQuoteChange)) {
       let attachments = [], files = []
+      if (resent?.attachmentUuid) attachments = [resent.attachmentUuid]
+      if (resent?.bytes) files = [{ filename: resent.filename, mimeType: 'application/pdf', contentBase64: Buffer.from(resent.bytes).toString('base64') }]
       if (extra.quoteChange) {
         await applyQuoteChange(businessId, m.jobUuid, extra.quoteChange)
         const pdf = quotePdf ? await quotePdf(businessId, m.jobUuid, m.jobNumber).catch(() => null) : null
@@ -113,9 +151,13 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
   }
 
   /** One inbound email on a Quote job. Returns what was done. */
-  async function handle(businessId, e, job, { booked = false } = {}) {
+  async function handle(businessId, e, job, { booked = false, thread = [] } = {}) {
     const sender = await senderName(businessId)
     const c = classifyQuoteReply({ subject: e.subject, text: e.message_text || '' })
+    // Read the whole exchange first. If one of us has already written back since this message, a second answer
+    // would be a double email (Louise #848 and Amokura #881, 1-2 Jan 2027).
+    if (c.kind !== 'auto_reply' && answeredSince(thread, e)) return { kind: c.kind, action: 'already_answered' }
+    const conversation = conversationFor(thread)
     const name = first(job.contactFirst || job.company_name)
     const subject = /^re:/i.test(e.subject || '') ? e.subject : `Re: ${e.subject || `Your quote #${job.generated_job_id}`}`
     const base = { to: e.from_email, jobUuid: job.uuid, jobNumber: job.generated_job_id, emailUuid: e.uuid, kind: c.kind }
@@ -152,8 +194,11 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
         if (b?.status !== 'already_booked') await note(businessId, job.uuid, `Customer said ${ch.confirmedDay}${ch.confirmedTime ? ` ${ch.confirmedTime}` : ''} works, but Radar did not book it: ${b?.why || b?.error || 'unknown reason'}. Book it by hand or offer another day.`).catch(() => {})
       }
     }
-    if (booked) c.kind = /\?/.test(e.message_text || '') ? 'question' : 'other'
-    if (c.kind === 'decline') {
+    if (booked && c.kind !== 'not_received') c.kind = /\?/.test(e.message_text || '') ? 'question' : 'other'
+    if (c.kind === 'not_received') {
+      status = await reply(businessId, fill('quote_resend'), { category: 'general', hold, title: `Quote not received: resend the PDF to ${who}`, extra: { attachQuote: true, customerText: stripQuoted(plainText(e.message_text || '')).slice(0, 2000) } })
+      action = 'quote_resent'
+    } else if (c.kind === 'decline') {
       await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Unsuccessful' } })
       await note(businessId, job.uuid, `Customer declined the quote by email on ${sm8Wall(now())}; marked Unsuccessful by Radar.`)
       action = 'marked_unsuccessful'
@@ -171,7 +216,9 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       // A job marked Unsuccessful comes back to Quote first so it can be booked.
       if (reopened) await sm8Request(businessId, `/job/${job.uuid}.json`, { method: 'POST', body: { status: 'Quote' } })
       const flow = onAccepted ? await onAccepted(businessId, job.uuid).catch((err) => ({ started: false, error: err.message })) : { started: false }
-      status = await reply(businessId, fill('accept_ack'), { category: 'quote_acceptance', title: flow.started ? `Quote accepted: ${who} (Radar is offering times)` : `Quote accepted: reply to ${who} and book it`, extra: { nextStep: flow.started ? 'Radar offers times and books it when they choose.' : 'Book the job in ServiceM8 (Work Order) and send times.' } })
+      // The booking-times email is the answer: a "we'll come back with days" on top of it is a double email.
+      const timesSent = flow.started && flow.journey?.state === 'slots_offered'
+      status = timesSent ? 'sent' : await reply(businessId, fill('accept_ack'), { category: 'quote_acceptance', title: flow.started ? `Quote accepted: ${who} (Radar is offering times)` : `Quote accepted: reply to ${who} and book it`, extra: { nextStep: flow.started ? 'Radar offers times and books it when they choose.' : 'Book the job in ServiceM8 (Work Order) and send times.' } })
       await note(businessId, job.uuid, `Customer accepted the quote by email on ${sm8Wall(now())}${reopened ? ' (job was Unsuccessful; reopened by Radar)' : ''}. ${flow.started ? 'Radar is offering booking times and will book it when they choose.' : 'Book it and change the status to Work Order.'}`)
       action = reopened ? 'reopened_accepted' : 'accepted'
     } else {
@@ -184,7 +231,7 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       // never sent unseen); only an email aimed at the assistant itself is left for a person.
       const injected = esc.includes('prompt_injection')
       if (answerer && !injected) {
-        try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
+        try { drafted = await answerer.answer(businessId, { job, email: { subject: e.subject, text: customerText }, firstName: name, senderName: sender, conversation }) } catch (err) { if (err.code !== 'AI_DISABLED') await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: 'failed', summary: `Could not draft an answer for quote #${job.generated_job_id}: ${err.message}` }).catch(() => {}) }
       }
       if (drafted?.body?.trim()) {
         const check = [drafted.needsHuman && (drafted.needsHumanReason || 'Claude was unsure'), esc.length && esc.join(', ')].filter(Boolean).join('; ')
@@ -256,7 +303,8 @@ export function createQuoteReplyHandler({ db, readList, sm8Request, email, gate,
       try {
         const contacts = await readList(businessId, `/companycontact.json?$filter=${encodeURIComponent(`company_uuid eq '${job.company_uuid}' and active eq 1`)}`).catch(() => [])
         const contact = contacts.find((x) => String(x.email || '').toLowerCase() === String(e.from_email).toLowerCase()) || contacts.find((x) => ['1', 1, true].includes(x.is_primary_contact)) || contacts[0]
-        const r = await handle(businessId, e, { ...job, contactFirst: contact?.first || '' }, { booked })
+        const thread = await readList(businessId, `/email.json?$filter=${encodeURIComponent(`related_object_uuid eq '${job.uuid}'`)}`).catch(() => [])
+        const r = await handle(businessId, e, { ...job, contactFirst: contact?.first || '' }, { booked, thread: Array.isArray(thread) ? thread : [] })
         await db.from('ai_quote_replies').update({ kind: r.kind, action: r.action, status: r.status || null, handled_at: new Date(now()).toISOString() }).eq('business_id', businessId).eq('email_uuid', e.uuid)
         await log(businessId, { automation: 'email_assistant', stage: 'quote_reply', outcome: r.action === 'marked_unsuccessful' ? 'success' : r.kind === 'other' || r.kind === 'question' ? 'escalated' : 'success', summary: `Reply to quote #${job.generated_job_id} read as ${r.kind}${r.action && r.action !== r.kind ? ` (${r.action})` : ''}; answer ${r.status === 'sent' ? 'sent' : r.status === 'approval' ? 'waiting for approval' : r.status || 'none'}`, detail: { jobUuid: job.uuid, emailUuid: e.uuid } }).catch(() => {})
         handled.push({ email: e.uuid, job: job.generated_job_id, ...r })

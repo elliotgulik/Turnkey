@@ -80,7 +80,7 @@ ${SIGN_OFF}`,
     subject: 'Booking options for {{property_address}}',
     body: `Hi {{first_name}},
 
-Thanks for approving the quote. Here are the next available times (about {{duration}} on site):
+Thanks for approving the quote. Here are the next available times ({{duration}} on site):
 
 {{slot_lines}}
 
