@@ -626,6 +626,10 @@ export function installSalesPlatform(
         // Why the calendar copy is behind, when it is: the recurring sync's own state and last failure.
         calendarSync: tasks.filter((x) => x.kind === "dispatch_seed").map((x) => ({ state: x.state, attempts: x.attempts,
           nextAttemptAt: x.next_attempt_at, lastError: x.last_error ? String(x.last_error).slice(0, 300) : null })),
+        // Why transfers are failing, grouped by reason, so a stuck quote can be diagnosed without database access.
+        failureReasons: Object.entries(tasks.filter((x) => x.state === "failed").reduce((m, x) => {
+          const k = x.kind + ": " + String(x.last_error || "no reason recorded").slice(0, 200); m[k] = (m[k] || 0) + 1; return m;
+        }, {})).map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count).slice(0, 12),
         mappings,
         oauthConfigured: oauthReady,
       });

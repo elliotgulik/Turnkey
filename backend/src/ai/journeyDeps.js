@@ -311,7 +311,7 @@ export function createJourneyDeps(o) {
         found.slots = kept
         if (dropped) found.rejected = { ...found.rejected, equipment: dropped }
       } else if (gearNeeds.length) found.slots = found.slots.slice(0, p.limit || 5)
-      return { ...found, slots: found.slots.map((s) => ({ ...s, label: formatNz(new Date(s.startUtc)), hhmm: new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.startUtc)) })), horizonDays: 14 }
+      return { ...found, slots: found.slots.map((s) => ({ ...s, staffIds: s.staffIds?.length ? s.staffIds : (s.crew?.ids || []), label: formatNz(new Date(s.startUtc)), hhmm: new Intl.DateTimeFormat('en-NZ', { timeZone: 'Pacific/Auckland', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(s.startUtc)) })), horizonDays: 14 }
     },
   }
 

@@ -797,7 +797,7 @@ export function createJourneyEngine(deps) {
     if (!found.slots?.length) return escalate(j, `No bookable slot in the next ${found.horizonDays || 14} days (${Object.entries(found.rejected || {}).map(([k, v]) => `${k}: ${v}`).join(', ')})`, { key: 'noslots', kind: 'schedule_conflict' })
     // Two crews free at the same time are one option to the customer, not two.
     const distinct = found.slots.filter((s, i, all) => all.findIndex((x) => x.startUtc === s.startUtc) === i)
-    const offered = distinct.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds, label: s.label, score: s.score, reasons: s.reasons || [] }))
+    const offered = distinct.slice(0, SLOT_OFFER_COUNT).map((s, i) => ({ option: i + 1, startUtc: s.startUtc, endUtc: s.endUtc, staffIds: s.staffIds?.length ? s.staffIds : (s.crew?.ids || []), label: s.label, score: s.score, reasons: s.reasons || [] }))
     const round = (data(j).slotRounds = (data(j).slotRounds || 0) + 1)
     data(j).slots = { offered, offeredAt: iso(), selected: null, round }
     let slotUrl = null
@@ -834,6 +834,15 @@ export function createJourneyEngine(deps) {
     const s = data(j).slots, q = data(j).quote, f = data(j).facts
     const chosen = s?.offered?.find((o) => o.option === Number(s.selected)) || s?.offered?.find((o) => o.startUtc === s.selected)
     if (!chosen) { data(j).slots = null; return setState(j, 'accepted', { waiting_on: null }) }
+    if (!chosen.staffIds?.length) {
+      // Times offered before 2 Jan 2027 were saved without their crew, so the booking had nobody to give the job to
+      // ("no staff on slot", three bookings in a row). Find who is free at that time now; if nobody is, offer new times.
+      const a = data(j).assessment || {}
+      const again = await deps.slots.find({ businessId: j.business_id, journeyId: j.id, job: { lat: a.lat, lng: a.lng, elapsedMin: q.duration?.recommendedBookingMin || q.duration?.elapsedMin || 180, crew: null, storeys: a.attributes?.storeys?.value ?? (Number(f.storeys) || null), costExGst: q.estimatedCost ?? null, services: data(j).requested || [], valueExGst: q.recommendedExGst, commercial: (data(j).requested || []).includes('commercial') }, preferences: parsePreferences(f.preferred_times), fromDate: String(chosen.startUtc).slice(0, 10), limit: 15 }).catch(() => ({ slots: [] }))
+      const same = (again.slots || []).find((x) => x.startUtc === chosen.startUtc && x.staffIds?.length)
+      if (!same) { data(j).slots = null; await activity(j, 'slot_crew_missing', 'info', `No crew could be confirmed for ${chosen.label}; offering new times`); return setState(j, 'accepted', { waiting_on: null, next_action_at: iso() }) }
+      chosen.staffIds = same.staffIds
+    }
     if (chosen.reasons?.includes('weather not checked')) {
       // Re-check now; if the forecast is still unavailable the booking stays unconfirmed and a person decides.
       const wx = deps.slots.weatherForSlot ? await deps.slots.weatherForSlot({ businessId: j.business_id, lat: data(j).assessment?.lat, lng: data(j).assessment?.lng, slot: chosen }).catch(() => ({ unknown: true })) : { unknown: true }
