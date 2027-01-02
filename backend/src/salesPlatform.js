@@ -1063,6 +1063,14 @@ export function installSalesPlatform(
         .map(publicVersion) });
     }),
   );
+  // Each failed transfer with its reason, newest first, so one stuck quote can be found and fixed.
+  app.get("/api/sales/servicem8/failures", requireBusiness, admin, wrap(async (req, res) => {
+    const rows = await unwrap(db.from("integration_tasks").select("kind,state,attempts,created_at,next_attempt_at,last_error,dedupe_key,payload")
+      .eq("business_id", req.businessId).eq("kind", "handoff").eq("state", "failed").order("created_at", { ascending: false }).limit(200));
+    res.set("Cache-Control", "no-store");
+    res.json({ failures: rows.map((x) => ({ key: x.dedupe_key, jobId: x.payload?.jobId || null, quoteId: x.payload?.quoteId || null, mode: x.payload?.mode || null,
+      attempts: x.attempts, createdAt: x.created_at, nextAttemptAt: x.next_attempt_at, error: String(x.last_error || "").slice(0, 500) })) });
+  }));
   app.post(
     "/api/sales/servicem8/retry",
     requireBusiness,
@@ -1073,21 +1081,13 @@ export function installSalesPlatform(
       const health = connectionHealth(c);
       if (!health.serverConfigured) throw fail("Configure " + health.configurationMissing.join(", ") + " on the backend before retrying.", 503);
       if (health.reconnectRequired) throw fail("Reconnect ServiceM8 before retrying transfers.", 409);
-      await unwrap(
-        db
-          .from("integration_tasks")
-          .update({
-            state: "pending",
-            attempts: 0,
-            lease_until: null,
-            lease_token: null,
-            last_error: null,
-            next_attempt_at: new Date().toISOString(),
-          })
-          .eq("business_id", req.businessId)
-          .in("kind", integrationKinds)
-          .eq("state", "failed"),
-      );
+      // One transfer by its key, when given: retrying everything replays weeks of old failures at once.
+      const oneKey = typeof req.body?.key === "string" && req.body.key ? req.body.key.slice(0, 600) : null;
+      let retry = db.from("integration_tasks")
+        .update({ state: "pending", attempts: 0, lease_until: null, lease_token: null, last_error: null, next_attempt_at: new Date().toISOString() })
+        .eq("business_id", req.businessId).in("kind", integrationKinds).eq("state", "failed");
+      if (oneKey) retry = retry.eq("dedupe_key", oneKey);
+      await unwrap(retry);
       res.json({ ok: true });
     }),
   );
@@ -2510,12 +2510,14 @@ export function installSalesPlatform(
           const hidden = !(e instanceof SM.ServiceM8Error) && e.code !== "AUTH_EXPIRED" && !e.publicMessage;
           const message = safeError(e) + (hidden && task.kind === "dispatch_seed"
             ? ` [${String(e.code || e.name || "error").slice(0, 40)}: ${String(e.message || "").split("\n")[0].slice(0, 160)}]` : "");
+          // ServiceM8's own short reason for a rejected transfer (which field it refused), so a stuck quote can be fixed.
+          const why = task.kind === "handoff" && e.providerReason ? ` [ServiceM8: ${String(e.providerReason).slice(0, 160)}]` : "";
           const failed = await unwrap(
             db
               .from("integration_tasks")
               .update({
                 state: "failed",
-                last_error: message,
+                last_error: message + why,
                 next_attempt_at: new Date(
                   Date.now() +
                     Math.min(3600000, 30000 * 2 ** Math.min(task.attempts, 8)),
