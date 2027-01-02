@@ -39,6 +39,12 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 export function installJourneyRoutes(app, h) {
   const { db, base, guard, route, requireBusiness, globalControls, settingsMap, log, enqueueApproval, now } = h
   const deps = h.deps || createJourneyDeps({ db, assistant: h.assistant, recommend: h.recommend, globalControls, settingsMap, log, enqueueApproval, now, getValidAccessToken: h.getValidAccessToken, gmail: h.gmail, salesPlatform: h.salesPlatform, frontendOrigin: h.frontendOrigin, weatherFetch: h.weatherFetch, fetchImpl: h.fetchImpl, styleExamples: h.styleExamples })
+  // A job that already has a booking coming up is never offered times again (Louise #848, 1 Jan 2027).
+  if (!deps.jobBooked && h.readServiceM8List) deps.jobBooked = async (businessId, jobUuid) => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Pacific/Auckland' }).format(new Date(now()))
+    const acts = await h.readServiceM8List(businessId, `/jobactivity.json?$filter=${encodeURIComponent(`job_uuid eq '${jobUuid}' and active eq 1 and activity_was_scheduled eq 1`)}`)
+    return (acts || []).some((a) => String(a.start_date || '').slice(0, 10) >= today)
+  }
   const engine = createJourneyEngine(deps)
   const converter = h.converter || createLeadConverter({ db, now })
   const worker = h.worker || createDuetWorker({ db, engine, converter, globalControls, settingsMap, log, sendNotification: h.sendNotification || null, now, pollMs: h.workerPollMs, version: h.version })
@@ -177,6 +183,9 @@ export function installJourneyRoutes(app, h) {
         quoteApplied = await applyQuoteChange({ request: (path, opts) => h.salesPlatform.request(businessId, path, opts), jobUuid, plan: p.quoteChange, actor: 'approved in TurnKey' })
         if (deps.sm8Messaging) pdf = await deps.sm8Messaging.quoteDocument(businessId, jobUuid, p.servicem8?.jobNumber || null).catch((e) => ({ error: String(e.message).slice(0, 200) }))
       }
+      // A "quote not received" reply carries the quote PDF itself.
+      if (!pdf && p.attachQuote && jobUuid && deps.sm8Messaging) pdf = await deps.sm8Messaging.quoteDocument(businessId, jobUuid, p.servicem8?.jobNumber || null).catch((e) => ({ error: String(e.message).slice(0, 200) }))
+      if (p.attachQuote && !pdf?.attachmentUuid && !pdf?.bytes) throw fail('Could not attach the quote PDF. Open the job in ServiceM8 and press Send Quote instead.', 502)
       const files = pdf?.bytes ? [{ filename: pdf.filename, mimeType: 'application/pdf', contentBase64: Buffer.from(pdf.bytes).toString('base64') }] : []
       const r = await deps.email.send({ businessId: businessId, customerId: item.customer_id || null, attachments: pdf?.attachmentUuid ? [pdf.attachmentUuid] : [], files, kind: p.servicem8?.kind ? 'quote_reply' : (p.command?.template || 'reply'), to: p.to, subject: p.subject || 'Nova Exterior', bodyText: p.bodyText, threadId: p.threadId || null, jobUuid, jobNumber: p.servicem8?.jobNumber || null, idempotencyKey: `approval:${item.id}` })
       await unwrap(db.from('ai_approval_items').update({ status: 'executed', executed_at: stamp, updated_at: stamp, execution_result: { ok: true, via: r?.via || 'gmail', ref: r?.id || null, jobUuid, diaryCopy: r?.diaryCopy ?? null, servicem8Reason: r?.servicem8Reason || null, quoteApplied, quotePdf: pdf?.attachmentUuid ? 'attached' : pdf?.error || null } }).eq('id', item.id).eq('business_id', businessId))

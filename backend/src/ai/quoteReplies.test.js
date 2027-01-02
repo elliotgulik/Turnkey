@@ -213,3 +213,79 @@ test('a customer who names the one day that works is booked into ServiceM8 and t
   await mk({ status: 'booked' }).handle('biz', { ...email, uuid: 'e-day3', message_text: 'Late January would be good.' }, job)
   assert.equal(booked.length, n)
 })
+
+// ----- 2 Jan 2027: read the whole exchange, no double emails, quote PDF on "not received" -----
+import { conversationFor, answeredSince } from './quoteReplies.js'
+
+test('classify: a curly apostrophe decline is a decline, and "not received the quote" is its own kind', () => {
+  const c = (t) => classifyQuoteReply({ subject: 'Re: Nova Exterior Quote', text: t }).kind
+  assert.equal(c('Thank you for your quote. I won\u2019t go ahead at this time.'), 'decline')
+  assert.equal(c('Thank you for your email. Have not received your quote.'), 'not_received')
+  assert.equal(c('Hi Anton I did not receive quote. Please advise.'), 'not_received')
+  assert.equal(c("I haven't got the quote yet"), 'not_received')
+  assert.equal(c('Yes I have your quote, will look next week'), 'other')
+})
+
+test('conversationFor and answeredSince: oldest first, ours and theirs, and a Re: from us after their message counts as answered', () => {
+  const thread = [
+    { uuid: 'o2', direction: 'outbound', subject: 'Re: Quote', message_text: 'How about Thursday 7 January at 10am?', timestamp: '2026-12-29 13:41:00' },
+    { uuid: 'i1', direction: 'inbound', subject: 'Re: Quote', message_text: 'I would like to book', timestamp: '2026-12-29 12:56:00' },
+    { uuid: 'i2', direction: 'inbound', subject: 'Re: Quote', message_text: 'Yes that is fine', timestamp: '2026-12-29 13:42:00' },
+    { uuid: 'f1', direction: 'outbound', subject: 'Your Quote from Nova Exterior', message_text: 'Just checking in', timestamp: '2026-12-29 13:50:00' },
+  ]
+  const conv = conversationFor(thread)
+  assert.deepEqual(conv.map((m) => m.from), ['customer', 'us', 'customer', 'us'])
+  assert.match(conv[1].text, /Thursday 7 January/)
+  assert.equal(answeredSince(thread, thread[1]), true, 'we wrote back after their first message')
+  assert.equal(answeredSince(thread, thread[2]), false, 'a scheduled follow-up is not an answer')
+})
+
+function replyRig({ gateAction = 'execute', pdf = { attachmentUuid: 'att-1', bytes: null, filename: 'q.pdf' }, onAccepted = null, answerer = null } = {}) {
+  const sent = [], approvals = [], writes = []
+  const h = createQuoteReplyHandler({ db: null, readList: async () => [], sm8Request: async (b, path, opts) => { writes.push({ path, opts }); return { data: {} } }, email: { send: async (m) => { sent.push(m); return { via: 'servicem8' } } }, gate: async () => ({ action: gateAction, reasons: ['Draft mode'] }), enqueueApproval: async (b, item) => { approvals.push(item); return { id: 'a1' } }, senderName: async () => 'Anton', log: async () => {}, now: () => Date.parse('2027-01-02T00:00:00Z'), quotePdf: pdf ? async () => pdf : async () => { throw new Error('no pdf') }, onAccepted, answerer })
+  return { h, sent, approvals, writes }
+}
+const jobX = { uuid: 'job-9', generated_job_id: 881, status: 'Quote', company_name: 'Amy Test', contactFirst: 'Amy' }
+const mail = (text, extra = {}) => ({ uuid: 'e-9', from_email: 'amy@example.com', subject: 'Re: Your Quote from Nova Exterior', message_text: text, timestamp: '2027-01-02 07:53:00', direction: 'inbound', ...extra })
+
+test('"have not received your quote": an apology goes back with the quote PDF attached', async () => {
+  const { h, sent } = replyRig()
+  const r = await h.handle('b1', mail('Thank you for your email. Have not received your quote.'), jobX)
+  assert.equal(r.action, 'quote_resent'); assert.equal(r.status, 'sent')
+  assert.deepEqual(sent[0].attachments, ['att-1'])
+  assert.match(sent[0].bodyText, /Sorry about that/); assert.match(sent[0].bodyText, /attached your quote/)
+})
+
+test('"not received": with no PDF to attach nothing is sent; it waits for a person', async () => {
+  const { h, sent, approvals } = replyRig({ pdf: null })
+  const r = await h.handle('b1', mail('I did not receive the quote'), jobX)
+  assert.equal(sent.length, 0); assert.equal(r.status, 'approval')
+  assert.match(approvals[0].reason, /Could not attach the quote PDF/)
+  assert.equal(approvals[0].payload.attachQuote, true)
+})
+
+test('a message one of us already answered gets no second email', async () => {
+  const { h, sent, approvals, writes } = replyRig()
+  const e = mail('I won\u2019t go ahead at this time.')
+  const thread = [e, { uuid: 'o-1', direction: 'outbound', subject: 'Re: Your Quote from Nova Exterior', message_text: 'Thanks for letting us know', timestamp: '2027-01-02 08:10:00' }]
+  const r = await h.handle('b1', e, jobX, { thread })
+  assert.equal(r.action, 'already_answered')
+  assert.equal(sent.length + approvals.length + writes.length, 0)
+})
+
+test('an acceptance whose booking-times email already went gets no extra "we will come back with days"', async () => {
+  const { h, sent } = replyRig({ onAccepted: async () => ({ started: true, journey: { state: 'slots_offered' } }) })
+  const r = await h.handle('b1', mail('Yes please go ahead, book us in.'), jobX)
+  assert.equal(r.action, 'accepted'); assert.equal(sent.length, 0)
+  const parked = replyRig({ onAccepted: async () => ({ started: true, journey: { state: 'accepted' } }) })
+  await parked.h.handle('b1', mail('Yes please go ahead, book us in.'), jobX)
+  assert.equal(parked.sent.length, 1, 'times still waiting for approval: the short acknowledgement goes')
+})
+
+test('the answer drafter is given the whole conversation', async () => {
+  let got = null
+  const { h } = replyRig({ answerer: { answer: async (b, p) => { got = p; return { body: 'Hi Amy,\n\nThursday still stands.\n\nCheers,\nAnton', facts: {}, needsHuman: false } } } })
+  const e = mail('Is this a double up?')
+  await h.handle('b1', e, jobX, { thread: [{ uuid: 'o-0', direction: 'outbound', subject: 'Re: Quote', message_text: 'How about Thursday 7 January at 10am?', timestamp: '2027-01-01 10:00:00' }, e] })
+  assert.equal(got.conversation.length, 2); assert.match(got.conversation[0].text, /Thursday 7 January/)
+})
