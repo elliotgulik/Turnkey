@@ -61,8 +61,10 @@ export const TRIAGE_SCHEMA = {
         acceptance: { anyOf: [{ type: 'string', enum: ['accepted', 'declined'] }, { type: 'null' }], description: 'Only for a quote that was sent: an explicit go-ahead or a clear no' },
         answers: {
           type: 'object', additionalProperties: false,
-          required: ['storeys', 'access', 'driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'roof_material', 'wall_material', 'roof_pitch', 'building_scope', 'unit', 'solar_panels'],
-          properties: Object.fromEntries(['storeys', 'access', 'driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'roof_material', 'wall_material', 'roof_pitch', 'building_scope', 'unit', 'solar_panels'].map((k) => [k, { type: ['string', 'null'], description: 'Verbatim or lightly normalised answer; null if not given' }])),
+          // Optional plain strings, not nullable ones: the API caps how many union-typed parameters one schema may hold,
+          // and 13 nullable answers pushed this schema over it (every lead reply failed to read, 26 Dec 2026 - 2 Jan 2027).
+          required: [],
+          properties: Object.fromEntries(['storeys', 'access', 'driveway_m2', 'deck_m2', 'fence_m', 'fence_sides', 'windows_count', 'roof_material', 'wall_material', 'roof_pitch', 'building_scope', 'unit', 'solar_panels'].map((k) => [k, { type: 'string', description: 'Verbatim or lightly normalised answer; leave the key out if not given' }])),
         },
         additional_services: { type: 'array', items: { type: 'string', enum: ['house_wash', 'roof_treatment', 'driveway', 'deck', 'fence', 'gutter', 'windows', 'commercial', 'spider', 'solar'] }, description: 'Services the customer newly asks to add to an existing quote' },
         photos_attached: { type: 'boolean' },
